@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { scrap } from '../../src/render/view';
+import { alwaysAnswer, scrap } from '../../src/render/view';
 
 describe('clearing away the start and the finish', () => {
   it('leaves nothing of them on the graphics card', () => {
@@ -15,5 +15,18 @@ describe('clearing away the start and the finish', () => {
     for (const d of made) (d as THREE.EventDispatcher<{ dispose: object }>).addEventListener('dispose', () => gone.add(d));
     scrap(new THREE.Group().add(new THREE.Group().add(cloth), truss));
     expect(gone).toEqual(new Set(made));
+  });
+});
+
+describe('a card that has been taken away', () => {
+  it('still answers when three asks what was the matter with a shader', () => {
+    // It says null, which three takes for words, and falls over in the middle of drawing.
+    let gone = false;
+    const said = (_: object): string => (gone ? null as unknown as string : 'ERROR: 0:1');
+    const gl = { getProgramInfoLog: said, getShaderInfoLog: said };
+    alwaysAnswer(gl);
+    expect([gl.getProgramInfoLog({}), gl.getShaderInfoLog({})]).toEqual(['ERROR: 0:1', 'ERROR: 0:1']);
+    gone = true;
+    expect([gl.getProgramInfoLog({}), gl.getShaderInfoLog({})]).toEqual(['', '']);
   });
 });

@@ -268,6 +268,7 @@ export class GameView {
   riding = false;
   /** The browser has taken the graphics away, and nothing that is drawn will be seen. */
   blind = false;
+  private losses = 0;
   /** Called when it does, and again if it gives them back. */
   onBlind: ((blind: boolean) => void) | null = null;
 
@@ -304,6 +305,7 @@ export class GameView {
       powerPreference: 'high-performance',
       stencil: false,
     });
+    alwaysAnswer(this.renderer.getContext());
     // After three's own listeners, which ask for it back and start afresh when it comes.
     canvas.addEventListener('webglcontextlost', this.lose);
     canvas.addEventListener('webglcontextrestored', this.regain);
@@ -511,10 +513,7 @@ export class GameView {
     this.camSide = Math.sign(world.localRacer.lateral || 1);
   }
 
-  /**
-   * Warming up only saves time, so nobody is kept on the loading screen because it
-   * failed - as it does if the graphics are taken away while a race is being built.
-   */
+  /** Warming up only saves time, so nobody is kept on the loading screen because it failed. */
   private getReady(): void {
     try {
       this.warm();
@@ -572,6 +571,7 @@ export class GameView {
 
   private readonly lose = (): void => {
     this.blind = true;
+    this.losses++;
     this.onBlind?.(true);
   };
 
@@ -583,11 +583,12 @@ export class GameView {
   private readonly regain = async (): Promise<void> => {
     // Still loading, if there is nothing to draw with yet, and all of this is still to come.
     if (this.post) {
+      const { losses } = this;
       this.post.prepare(this.scene, this.camera);
       sendAhead(this.renderer, this.scene);
       await picturesBack();
-      // Lost again since. There will be another of these when it is back.
-      if (this.renderer.getContext().isContextLost()) return;
+      // Lost again since, and perhaps found again: there is another of these to see to that.
+      if (losses !== this.losses) return;
       this.lightFromSky();
       this.getReady();
     }
@@ -1571,6 +1572,19 @@ export class GameView {
     disposeCarGeometry();
     this.renderer.dispose();
   }
+}
+
+/**
+ * A card that has been taken away has nothing to say about a shader, not even that
+ * there is nothing the matter with it, and three falls over the first time it asks.
+ * That is in the middle of drawing, so whatever was being drawn is never put back as
+ * it was: the shadows stay switched off, or the signs stay lifted out of the scene,
+ * long after the graphics have come back.
+ */
+export function alwaysAnswer(gl: Pick<WebGL2RenderingContext, 'getProgramInfoLog' | 'getShaderInfoLog'>): void {
+  const { getProgramInfoLog, getShaderInfoLog } = gl;
+  gl.getProgramInfoLog = (program) => getProgramInfoLog.call(gl, program) ?? '';
+  gl.getShaderInfoLog = (shader) => getShaderInfoLog.call(gl, shader) ?? '';
 }
 
 /** Let go of everything a group is made of, and where the copies of each thing stood. */
