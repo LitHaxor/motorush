@@ -1069,6 +1069,22 @@ describe('World: being out of the race is not being out of the room', () => {
     expect(w.localRacer.finishTime).toBeNull();
   });
 
+  it('gives you no time for sliding over the line after you are wasted', () => {
+    // At speed the slide is fifteen metres and more, and getting back on past the
+    // line used to put a finish time against your name under the word WASTED.
+    const w = new World({ seed: 9 });
+    startRace(w);
+    for (const r of w.rivals) r.s = 3000;
+    for (const c of w.traffic.cars) c.s = 1000;
+    Object.assign(w.localRacer, { s: w.raceDistance - 8, lateral: 4.5, speed: 60, health: 0 });
+    w.step(DT, INPUT());
+    expect(w.state).toBe('wasted');
+    for (let t = 0; t < 12; t += DT) w.step(DT, INPUT());
+    expect(w.localRacer.s).toBeGreaterThan(w.raceDistance);
+    expect(w.localRacer.finishTime).toBeNull();
+    expect(w.fieldStillRacing).toBe(true);
+  });
+
   it('still reports a live standings board once you are out', () => {
     const w = new World({ seed: 42 });
     w.authority = false;

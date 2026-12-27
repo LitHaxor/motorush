@@ -872,11 +872,16 @@ export class World implements AiWorldView {
 
     // --- integrate ----------------------------------------------------------
     const ctx = { raceDistance: this.raceDistance, elapsed: this.elapsed, cars: this.traffic.cars };
+    // Wasted a few metres short, you slide over the line on your back. The board
+    // has you down as out of the race, and that is not to win you a time on it.
+    const mine = this.isOver ? { ...ctx, raceDistance: Infinity } : ctx;
     for (const r of field) {
       if (this.fieldFrozen && r !== this.localRacer) continue;
       // Their machine has already moved this one.
       if (believed.has(r.id)) continue;
-      const evs = stepRacer(r, this.track, inputs.get(r) ?? NEUTRAL_INPUT, dt, ctx);
+      const evs = stepRacer(
+        r, this.track, inputs.get(r) ?? NEUTRAL_INPUT, dt, r === this.localRacer ? mine : ctx,
+      );
       for (const e of evs) {
         events.push(e);
         if (e.type === 'crash' && e.racer === this.localRacer) this.addHeat(POLICE.crashHeat);
