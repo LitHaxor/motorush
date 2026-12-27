@@ -188,10 +188,16 @@ class Press {
     const aside = gl.getExtension('KHR_parallel_shader_compile');
     const until = performance.now() + PATIENCE;
     while (aside && !gl.getProgramParameter(program, aside.COMPLETION_STATUS_KHR)) {
-      if (gl.isContextLost() || performance.now() > until) throw new Error('the shader is not ready');
+      if (gl.isContextLost() || performance.now() > until) this.shut('the shader is not ready');
       await nap(4);
     }
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`no shader: ${gl.getProgramInfoLog(program)}`);
+  }
+
+  /** Give up on packing altogether, so that nothing else has to wait to find out. */
+  private shut(why: string): never {
+    this.open = false;
+    throw new Error(why);
   }
 
   private async hand(): Promise<() => void> {
@@ -211,18 +217,20 @@ class Press {
   async pack(
     kinds: readonly Kind[], settings: Settings, source: () => Promise<Source>,
   ): Promise<THREE.CompressedTexture[] | null> {
-    if (!this.open) return null;
     const letGo = await this.hand();
     const made: THREE.CompressedTexture[] = [];
     try {
+      // It may have been shut while this one waited its turn.
+      if (!this.open) return null;
       const from = await source();
       if (!fits(from.width, from.height)) return null;
       await this.allReady(kinds, !!from.layers);
       for (const kind of kinds) made.push(this.room(kind, from, settings));
       (await this.fill(made, kinds, from)).forEach((off, i) => {
         if (off < GOOD_ENOUGH) return;
-        if (off > NONSENSE) this.open = false;
-        throw new Error(`${kinds[i]} came out ${off.toFixed(1)} off`);
+        const why = `${kinds[i]} came out ${off.toFixed(1)} off`;
+        if (off > NONSENSE) this.shut(why);
+        throw new Error(why);
       });
       made.forEach((texture, i) => this.keepFull(texture, kinds[i]!, source));
       return made;
@@ -417,7 +425,7 @@ class Press {
     for (;;) {
       const state = gl.clientWaitSync(work, 0, 0);
       if (state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED) break;
-      if (state === gl.WAIT_FAILED || performance.now() > until) throw new Error('the card never finished');
+      if (state === gl.WAIT_FAILED || performance.now() > until) this.shut('the card never finished');
       await nap(2);
     }
     gl.deleteSync(work);
@@ -531,12 +539,14 @@ class Opener extends THREE.Loader {
   readonly isImageBitmapLoader = true;
 
   override load(url: string, onLoad: (image: ImageBitmap) => void, _: unknown, onError?: (err: unknown) => void): void {
-    void (async () => {
+    const open = async (): Promise<ImageBitmap> => {
       const file = await (await fetch(url)).blob();
       const image = await decode(file, false);
       files.set(image, file);
       return image;
-    })().then(onLoad, onError);
+    };
+    // An ordinary image does as well for everything but packing.
+    open().then(onLoad, () => new THREE.ImageLoader().load(url, onLoad as never, undefined, onError));
   }
 }
 
