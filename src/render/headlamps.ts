@@ -180,6 +180,18 @@ const APPLY = /* glsl */ `
 			}
 		}
 		reflectedLight.directDiffuse += lampGlow * BRDF_Lambert( material.diffuseColor );
+		#ifdef THROWS_BACK
+		{
+			// The first lamp in the list is the one the eye is behind.
+			vec4 mine = lampAt( 0 );
+			vec3 v = lampHere - mine.xyz;
+			float d = length( v );
+			float straight = dot( v / max( d, 0.01 ), lampToward( 0 ).xyz );
+			float behindIt = smoothstep( 16.0, 7.0, distance( cameraPosition, mine.xyz ) );
+			reflectedLight.directDiffuse += material.diffuseColor * mine.w * behindIt * THROWS_BACK
+				* smoothstep( 0.45, 0.9, straight ) * smoothstep( 4.0, 50.0, d ) / ( 40.0 + d );
+		}
+		#endif
 		for ( int i = 0; i < ${FLAMES}; i ++ ) {
 			vec4 flame = flameAt( i );
 			if ( flame.w <= 0.0 ) break;
@@ -193,6 +205,20 @@ const APPLY = /* glsl */ `
 	}
 #endif
 `;
+
+/**
+ * Glass beads in road paint, the sheeting on a sign and the studs along a barrier send
+ * light back the way it came, whichever way they face. So they are bright a long way
+ * past where a headlight shows anything else, to whoever is behind that headlight and
+ * nobody else. `share` is how much of it comes back.
+ */
+export function throwBack<T extends THREE.MeshStandardMaterial>(material: T, share: number): T {
+  material.defines = { ...material.defines, THROWS_BACK: share.toFixed(2) };
+  return material;
+}
+
+/** What road paint throws back. */
+export const PAINT_BACK = 0.5;
 
 interface Chunks { declare: string; apply: string }
 
@@ -251,8 +277,11 @@ export interface Shining {
 export class Headlamps {
   private readonly near: { who: Shining; gap: number }[] = [];
 
-  /** Whoever comes first in the list always has lights. */
-  update(vehicles: Iterable<Shining>, eye: THREE.Vector3, look: THREE.Vector3, night: number): void {
+  /**
+   * Whoever comes first in the list always has lights. `shown` is how strongly what is
+   * in front of them shows, against the red behind.
+   */
+  update(vehicles: Iterable<Shining>, eye: THREE.Vector3, look: THREE.Vector3, night: number, shown = 1): void {
     const { near } = this;
     near.length = 0;
     if (night > 0) {
@@ -289,7 +318,7 @@ export class Headlamps {
       at.set(spots.head.x, spots.head.y, spots.head.z, 1).applyMatrix4(frame);
       tail.set(spots.tail.x, spots.tail.y, spots.tail.z, 1).applyMatrix4(frame);
       toward.set(-e[8]! / long, -e[9]! / long, -e[10]! / long, spots.half);
-      at.w = HEAD_POWER * power * share;
+      at.w = HEAD_POWER * power * share * shown;
       tail.w = TAIL_POWER * (1 + brake * 4) * share;
       this.block(one.who, at, toward, SHINE.block[i]!, SHINE.size[i]!);
     }

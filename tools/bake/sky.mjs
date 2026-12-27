@@ -1,6 +1,9 @@
 // Turns HDR photographs of skies into something small enough to ship.
 //
-//     node tools/bake/sky.mjs <folder of .hdr files> name=file.hdr ...
+//     node tools/bake/sky.mjs <folder of .hdr files> name=file.hdr[:most] ...
+//
+// `most` is as bright as anything in it may be. A moon burns a hole ten times its own
+// width in a photograph of the night, and the game draws a moon of its own.
 //
 // Prints where the sun is and what colour each part of the sky averages out to,
 // which src/render/palette.ts needs: the light, the fog and the water have to
@@ -29,8 +32,8 @@ await page.goto(`http://127.0.0.1:${server.address().port}/sky.html`);
 await page.waitForFunction(() => window.bake);
 mkdirSync(join(root, 'public/sky'), { recursive: true });
 for (const job of jobs) {
-  const [name, file] = job.split('=');
-  const { image, info } = await page.evaluate((f) => window.bake(f), file);
+  const [name, file, most] = job.split(/[=:]/);
+  const { image, info } = await page.evaluate(([f, m]) => window.bake(f, m), [file, most ? +most : Infinity]);
   const bytes = Buffer.from(image, 'base64');
   writeFileSync(join(root, `public/sky/${name}.webp`), bytes);
   console.log(name, `${(bytes.length / 1024).toFixed(0)} KB`, JSON.stringify(info));

@@ -83,9 +83,13 @@ const blended = (a: number, b: number, t: number): number =>
 export function underWeather(hour: SkyPreset, kind: WeatherKind): SkyPreset {
   const { change } = WEATHERS[kind];
   if (!change) return hour;
-  // The hour still tells through the cloud: grey by day, violet at dusk.
-  const dim = hour.key === 'highnoon' ? 1 : hour.key === 'goldenhour' ? 0.72 : 0.42;
-  const grey = new THREE.Color(change.grey).multiplyScalar(dim).getHex();
+  // The hour still tells through the cloud: grey by day, violet at dusk, and by night
+  // whatever of the moon gets through, which is blue.
+  const dim = hour.daylight;
+  const { tint = 0xffffff } = hour.photo;
+  const grey = new THREE.Color(change.grey).multiplyScalar(dim).multiply(new THREE.Color(tint)).getHex();
+  // Until dusk a cloud is as light as the sky was. After it there is nothing to be light with.
+  const cloud = new THREE.Color(0xaab4c0).multiplyScalar(Math.min(1, dim / 0.42)).getHex();
   const fog = blended(hour.fog, grey, change.pull);
   return {
     ...hour,
@@ -93,7 +97,7 @@ export function underWeather(hour: SkyPreset, kind: WeatherKind): SkyPreset {
     haze: fog,
     horizon: blended(hour.horizon, grey, change.pull),
     zenith: blended(hour.zenith, grey, change.pull),
-    ambient: blended(hour.ambient, 0xaab4c0, 0.6),
+    ambient: blended(hour.ambient, cloud, 0.6),
     ambientIntensity: hour.ambientIntensity * change.ambient * (0.6 + dim * 0.4),
     sun: blended(hour.sun, 0xdfe6ee, 0.7),
     sunIntensity: hour.sunIntensity * change.sun,
@@ -101,11 +105,12 @@ export function underWeather(hour: SkyPreset, kind: WeatherKind): SkyPreset {
     exposure: hour.exposure * change.exposure,
     night: Math.max(hour.night, change.night),
     motes: hour.motes * 0.2,
-    photo: { key: change.photo, sun: change.bearing, gain: change.sky * dim, disc: 0 },
+    photo: { key: change.photo, sun: change.bearing, gain: change.sky * dim, disc: 0, tint },
     mist: change.mist,
     grade: {
       low: [hour.grade.low[0] - 0.006, hour.grade.low[1], hour.grade.low[2] + 0.008],
       high: [hour.grade.high[0] * 0.3, hour.grade.high[1] * 0.3, hour.grade.high[2] * 0.3 + 0.006],
+      drain: hour.grade.drain,
     },
   };
 }

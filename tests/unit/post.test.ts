@@ -87,6 +87,16 @@ describe('the glow', () => {
     // A lamp still glows with all it has.
     expect(passed(9)).toBe(9);
   });
+
+  it('is round: what it is spread by has come to nothing where it stops', () => {
+    // Cut off while it is still going strong, across and then down, it is a square.
+    const { bloom } = new Post(null as never, SKY_PRESETS[0]!);
+    for (const { uniforms } of bloom.separableBlurMaterials) {
+      const curve = uniforms.gaussianCoefficients!.value as number[];
+      expect(curve.at(-1)! / curve[0]!).toBeLessThan(0.3);
+      for (let i = 1; i < curve.length; i++) expect(curve[i]!).toBeLessThan(curve[i - 1]!);
+    }
+  });
 });
 
 describe('the grade', () => {

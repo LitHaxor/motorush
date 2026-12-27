@@ -205,7 +205,8 @@ export function buildWater(track: Track, ground: Ground, preset: SkyPreset): Wat
     zenith: { value: new THREE.Color(preset.zenith) },
     horizon: { value: new THREE.Color(preset.horizon) },
     haze: { value: new THREE.Color(preset.haze) },
-    sunColor: { value: new THREE.Color(preset.sun) },
+    // What glitters is as bright as whatever is up there, and the moon is not the sun.
+    sunColor: { value: new THREE.Color(preset.sun).multiplyScalar(preset.moon ? preset.sunIntensity * 0.4 : 1) },
     sunDir: { value: new THREE.Vector3(...preset.sunDir).normalize() },
     fogColor: { value: new THREE.Color(preset.fog) },
     fogDensity: { value: preset.fogDensity },

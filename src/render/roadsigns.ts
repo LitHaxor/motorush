@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Track } from '../sim/track';
+import { throwBack } from './headlamps';
 
 export interface SignSpot {
   s: number;
@@ -67,7 +68,7 @@ export class Prints {
     let print = this.made.get(name);
     if (!print) {
       const map = texture();
-      print = new THREE.MeshStandardMaterial({
+      print = throwBack(new THREE.MeshStandardMaterial({
         map,
         alphaTest: 0.5,
         roughness: 0.42,
@@ -77,7 +78,7 @@ export class Prints {
         emissive: 0xffffff,
         emissiveMap: map,
         emissiveIntensity: 0.2,
-      });
+      }), 1);
       this.made.set(name, print);
     }
     return print;
