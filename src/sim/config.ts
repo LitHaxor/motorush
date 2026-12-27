@@ -428,11 +428,13 @@ export interface DifficultyPreset {
 // Nitrous gives a rival a way back to you, so the field rides closer together
 // than it used to and everybody spends longer over the police's idea of a speed
 // limit. Aggression and police came down for the harder two when it went in,
-// which leaves about as many finished races as there were before.
+// which leaves about as many finished races as there were before. So did traffic,
+// once cars stopped parking behind one another: the same number of them, all
+// moving, is a good many more to miss.
 export const DIFFICULTY: Record<DifficultyKey, DifficultyPreset> = {
   easy: { label: 'ROOKIE', rivalSkill: 0.9, traffic: 0.65, aggression: 0.6, distance: RACE_DISTANCE, police: 1.4 },
-  normal: { label: 'RASHER', rivalSkill: 1.0, traffic: 0.9, aggression: 0.75, distance: RACE_DISTANCE, police: 1.45 },
-  hard: { label: 'OUTLAW', rivalSkill: 1.02, traffic: 1.05, aggression: 1.0, distance: RACE_DISTANCE, police: 1.5 },
+  normal: { label: 'RASHER', rivalSkill: 1.0, traffic: 0.82, aggression: 0.75, distance: RACE_DISTANCE, police: 1.45 },
+  hard: { label: 'OUTLAW', rivalSkill: 1.02, traffic: 0.88, aggression: 1.0, distance: RACE_DISTANCE, police: 1.5 },
 };
 
 export const POLICE = {
@@ -448,8 +450,7 @@ export const POLICE = {
   hitHeat: 7,
   crashHeat: 5,
   copHitHeat: 20,
-  // Slowly, or every corner is an amnesty: nobody is speeding on the way round one.
-  heatDecay: 2.1,
+  heatDecay: 3.0,
   spawnBehind: 65,
   /**
    * How it actually works: the patrol shadows you and waits. Go down anywhere
