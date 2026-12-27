@@ -117,22 +117,28 @@ export const BIKE = {
   steerSpeed: 12.5,
   steerLowSpeed: 0.34, // fraction of that at a standstill
   /** How soon it is going across the road as fast as it was asked to, in seconds. */
-  settle: 0.16,
+  settle: 0.22,
   /**
-   * And the most it will hurry to, m/s²: the bars can only ask for so much lean, and
-   * for this share of it when they are barely turned.
+   * And the most it will hurry to, m/s², for this share of it when the bars are barely
+   * turned, and this share when it is only coming back.
    */
-  flick: 19,
+  flick: 18,
   nudge: 0.12,
+  calm: 0.6,
   /** How quickly hands put the bars over, and let them come back, in full locks a second. */
-  hands: [3.6, 8] as [number, number],
-  /** How quickly it rolls from side to side, in radians a second, at a walk and flat out. */
-  roll: [7.5, 4.4] as [number, number],
+  hands: [3.6, 6] as [number, number],
+  /** How quickly it can be laid over, at a walk and flat out, m/s² of turning a second. */
+  roll: [190, 130] as [number, number],
+  /** Radians over for each m/s² of moving across, and how soon it gets there, per second. */
+  nod: 0.022,
+  supple: 11,
   /** What the tyres will hold round a bend, in the dry, m/s². */
   grip: 27,
   /** Share of a bend the camber looks after, fading out between these two, per metre. */
   camber: 0.72,
   camberUntil: [1 / 130, 1 / 60] as [number, number],
+  /** Speed a tyre that has let go scrubs off, m/s², by the time it is well past it. */
+  slideDrag: 9,
   /** What is left of it on dirt. */
   dirt: 0.6,
   /** How much of that is gone with the brakes full on. */
@@ -243,6 +249,8 @@ export const CRASH = {
    * a guardrail is not a crash, it is an annoyance.
    */
   barrierCrashSpeed: 18,
+  /** The same at a street corner, where everybody meets it at a glancing angle. */
+  cornerCrashSpeed: 37,
   /** Minimum gap between barrier scrapes doing damage. */
   scrapeInterval: 0.4,
   playerDownTime: 2.3,

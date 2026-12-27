@@ -116,6 +116,9 @@ export interface Racer {
   bogged: number;
   /** Metres a second across the road, to the right: a bike leant over is going somewhere. */
   across: number;
+  /** What leaning is doing about the bend, and for the rider, m/s². See `turn`. */
+  hold: number;
+  push: number;
   /** Where the bars are, -1 to 1. A key is all or nothing, and hands are not. */
   bars: number;
   /** 1 to 6, and seconds left of changing up. */

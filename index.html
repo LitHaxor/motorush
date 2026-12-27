@@ -48,6 +48,7 @@
       </div>
 
       <div class="hud__corner hud__corner--br">
+        <div class="helped" id="hud-help" hidden>AUTO BRAKE</div>
         <div class="speedo">
           <span class="speedo__value" id="hud-speed">0</span>
           <span class="speedo__side">
@@ -170,6 +171,14 @@
               <div class="choices choices--pair" role="radiogroup" aria-label="Racing line">
                 <button class="choice is-active" data-line="on" role="radio" aria-checked="true">ON</button>
                 <button class="choice" data-line="off" role="radio" aria-checked="false">OFF</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="field__label">AUTO BRAKE</span>
+              <div class="choices choices--pair" role="radiogroup" aria-label="Brake for corners by itself">
+                <button class="choice is-active" data-brakes="on" role="radio" aria-checked="true">ON</button>
+                <button class="choice" data-brakes="off" role="radio" aria-checked="false">OFF</button>
               </div>
             </div>
             </div>

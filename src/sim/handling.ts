@@ -53,6 +53,9 @@ export interface Leaning {
   lean: number;
   /** Metres a second across the road, to the right, as the road sees it. */
   across: number;
+  /** What leaning is doing about the bend, and what it is doing for the rider, m/s². */
+  hold: number;
+  push: number;
 }
 
 /**
@@ -60,15 +63,30 @@ export interface Leaning {
  * speed across the road, and `outward` is what the bend throws them out with, m/s².
  * Hands back how far past the grip that is, as a share of it: 0 is holding, and more is
  * running wide.
+ *
+ * Holding a bend and moving over in it are both leaning, but they do not look alike. A
+ * corner is a bike laid over for as long as it lasts. Moving over is a nod to one side
+ * and a smaller one back, and to work it out as the same lean had them flung from one
+ * ear to the other for every change of lane.
  */
 export function turn(r: Leaning, bars: number, outward: number, grip: number, speed: number, dt: number): number {
-  const hurry = BIKE.flick * (BIKE.nudge + (1 - BIKE.nudge) * Math.max(Math.abs(bars) ** 1.5, Math.min(1, Math.abs(r.across) / 5)));
-  const ask = clamp((bars * steerRate(speed) - r.across) / BIKE.settle, -hurry, hurry);
-  const need = ask - outward;
-  const held = clamp(need, -grip, grip);
+  const held = clamp(-outward, -grip, grip);
   const roll = BIKE.roll[0] + (BIKE.roll[1] - BIKE.roll[0]) * clamp(speed / BIKE.maxSpeed, 0, 1);
-  r.lean += clamp(Math.atan(held / UPRIGHT) - r.lean, -roll * dt, roll * dt);
-  r.across += (UPRIGHT * Math.tan(r.lean) + outward) * dt;
+  r.hold += clamp(held - r.hold, -roll * dt, roll * dt);
+
+  const hurry = BIKE.flick * Math.max(
+    BIKE.nudge + (1 - BIKE.nudge) * Math.abs(bars) ** 1.5,
+    // Coming back from wherever they were off to, which is done with less of a rush.
+    BIKE.calm * Math.min(1, Math.abs(r.across) / 1.8),
+  );
+  const ask = clamp((bars * steerRate(speed) - r.across) / BIKE.settle, -hurry, hurry);
+  // Out of whatever the bend has left.
+  const spare = Math.max(0, grip - Math.abs(r.hold)) + grip * 0.25;
+  r.push += clamp(clamp(ask, -spare, spare) - r.push, -roll * 0.6 * dt, roll * 0.6 * dt);
+
+  r.across += (r.hold + r.push + outward) * dt;
+  const over = Math.atan(r.hold / UPRIGHT) + r.push * BIKE.nod;
+  r.lean += (over - r.lean) * (1 - Math.exp(-BIKE.supple * dt));
   return Math.max(0, Math.abs(outward) / grip - 1);
 }
 

@@ -17,13 +17,13 @@ const tremor = makeNoise(0x7e11);
 export const roughness = (speedNorm: number, offRoad: boolean): number =>
   offRoad ? clamp(speedNorm * 1.6, 0, 1) : speedNorm * speedNorm * 0.14;
 
-/** Front wheel shimmy in radians. `id` keeps the field from shaking in step. */
+/**
+ * Front wheel shimmy in radians, on ground that would shake one. Tarmac does not: at
+ * speed it had every bike in sight twitching its bars six times a second. `id` keeps the
+ * field from shaking in step.
+ */
 export const barWobble = (time: number, id: number, rough: number): number =>
-  tremor.at(time * 9, id * 7.3 + 0.5) * rough * 0.1;
-
-/** What the springs have not taken up of the road, in metres, by where on it they are. */
-export const roadBuzz = (s: number, speed: number): number =>
-  tremor.at(s * 0.45, 31.5) * 0.011 * clamp(speed / 30, 0, 1);
+  tremor.at(time * 7, id * 7.3 + 0.5) * Math.max(0, rough - 0.15) * 0.08;
 
 /**
  * Camera shake from two sources: trauma, added on impact and decaying on its

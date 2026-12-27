@@ -210,6 +210,11 @@ button { font-family: inherit; cursor: pointer; }
 }
 .pill--weapon { color: #ffbe6b; border-color: rgba(255,190,107,0.5); }
 
+.helped {
+  font-size: 10px; letter-spacing: 0.2em; color: var(--hot-2); padding: 3px 8px; border-radius: 6px;
+  background: rgba(0,0,0,0.45); border: 1px solid rgba(255,176,32,0.35);
+}
+.helped[hidden] { display: none; }
 .speedo { display: flex; align-items: baseline; gap: 6px; }
 .speedo__value {
   font-family: var(--display);
@@ -641,8 +646,12 @@ body.is-film .screen--splash .logo { display: flex; font-size: clamp(28px, 9.4vm
 .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .choices--pair { grid-template-columns: repeat(2, 1fr); }
 /* Side by side, so the switch does not push the start button off a short screen. */
-.menu__row { display: grid; grid-template-columns: 3fr 2fr; gap: 14px; }
-@media (max-width: 520px) { .menu__row { grid-template-columns: 1fr; } }
+.menu__row { display: grid; grid-template-columns: 7fr 4fr 4fr; gap: 12px; }
+.menu__row .choice { padding-inline: 2px; }
+@media (max-width: 520px) {
+  .menu__row { grid-template-columns: 1fr 1fr; }
+  .menu__row > :first-child { grid-column: 1 / -1; }
+}
 /* Finding a room and opening one are the same sort of thing, and side by side they
    leave the title above them clear. */
 @media (min-width: 640px) {

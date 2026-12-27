@@ -100,7 +100,7 @@ describe('turning', () => {
     // It is over before it has gone anywhere.
     expect(first.across).toBeLessThan(1);
     const later = across(50, 0.3);
-    expect(later.lean).toBeGreaterThan(0.45);
+    expect(later.lean).toBeGreaterThan(0.25);
     expect(later.across).toBeGreaterThan(first.across + 2);
   });
 
@@ -114,10 +114,29 @@ describe('turning', () => {
       most = Math.max(most, Math.abs(tap.lean));
     }
     // Not over on its ear and back again, for a tenth of a second of an arrow key.
-    expect(most * 57.3).toBeLessThan(25);
+    expect(most * 57.3).toBeLessThan(9);
     expect(tap.lateral).toBeGreaterThan(0.15);
     expect(tap.lateral).toBeLessThan(1.6);
-    expect(across(60, 0.6).lean * 57.3).toBeGreaterThan(30);
+    expect(across(60, 0.45).lean * 57.3).toBeGreaterThan(16);
+  });
+
+  it('does not fling a bike from one ear to the other', () => {
+    // The arrow held for as long as it takes to change lanes.
+    const track = strip();
+    const r = createRacer({ id: 1, kind: 'player', speed: 60, lateral: 0, s: 100 });
+    const leans: number[] = [];
+    for (let t = 0; t < 2.5; t += DT) {
+      stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 0.6, steer: t < 0.42 ? 1 : 0 }, DT);
+      r.s = 100;
+      leans.push(r.lean * 57.3);
+    }
+    expect(r.lateral).toBeGreaterThan(3);
+    expect(r.lateral).toBeLessThan(5.5);
+    // Over to one side, a good deal less to the other, and then it is over with.
+    expect(Math.max(...leans)).toBeLessThan(26);
+    expect(Math.min(...leans)).toBeGreaterThan(-Math.max(...leans) * 0.7);
+    const moves = leans.map((l, i) => Math.sign(Math.round((l - (leans[i - 1] ?? 0)) * 20))).filter(Boolean);
+    expect(moves.filter((m, i) => i > 0 && m !== moves[i - 1]).length).toBeLessThanOrEqual(3);
   });
 
   it('gets a bike over to the next lane in about a second', () => {
@@ -131,7 +150,7 @@ describe('turning', () => {
     const track = strip();
     const r = across(50, 0.6, track);
     for (let t = 0; t < 1.4; t += DT) { stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 0.6 }, DT); r.s = 100; }
-    expect(Math.abs(r.lean)).toBeLessThan(0.05);
+    expect(Math.abs(r.lean)).toBeLessThan(0.07);
     expect(Math.abs(r.across)).toBeLessThan(0.3);
   });
 });
@@ -175,6 +194,13 @@ describe('a corner', () => {
     expect(round(24, holds(24) * 1.7).round).toBe(false);
   });
 
+  it('costs a bike speed to slide, and its rail is a scrape at any sort of sensible pace', () => {
+    const fast = round(24, 34, { throttle: 0 });
+    expect(fast.r.state).toBe('ride');
+    // Straight on into it at full tilt is another matter.
+    expect(round(24, 60).r.state).toBe('down');
+  });
+
   it('will not be braked for once you are in it', () => {
     // As fast as it will hold, and then a hand on the lever.
     const speed = holds(24) * 0.95;
@@ -186,7 +212,9 @@ describe('a corner', () => {
   it('is slower in the wet', () => {
     const speed = holds(24) * 0.9;
     expect(round(24, speed).furthest).toBeLessThan(1.3);
-    expect(round(24, speed, {}, 0.7).furthest).toBeGreaterThan(2);
+    expect(round(24, speed).slid).toBe(0);
+    expect(round(24, speed, {}, 0.7).slid).toBeGreaterThan(0.1);
+    expect(round(24, speed, {}, 0.7).furthest).toBeGreaterThan(round(24, speed).furthest + 0.3);
     // And there is further to stop in.
     const dry = ride(50, { brake: 1 }, (r) => r.speed < 0.2).metres;
     expect(ride(50, { brake: 1 }, (r) => r.speed < 0.2, strip(0.75)).metres).toBeGreaterThan(dry * 1.15);
