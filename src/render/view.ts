@@ -253,6 +253,7 @@ export class GameView {
   private aftermath: Aftermath | null = null;
   /** Whether the tank has gone up yet, once. */
   private blown = false;
+  private burning = false;
   private realTime = 0;
   /**
    * Where the camera is aiming across the road, smoothed.
@@ -618,35 +619,38 @@ export class GameView {
     this.world = world;
     const { weather } = world;
     const nextPreset = underWeather(pickSky(world.seed), weather);
-    if (nextPreset.key !== this.preset.key || weather !== this.weather) {
-      const before = this.preset.photo.key;
-      this.weather = weather;
-      this.preset = nextPreset;
-      this.scene.remove(this.sky.mesh);
-      this.sky.dispose();
-      this.sky = createSky(this.preset, this.skies.get(this.preset.photo.key) ?? null);
-      // Off the card, not out of the game: it goes back when it is next that hour.
-      // One of these is the size of ten of the packed pictures.
-      if (before !== this.preset.photo.key) this.skies.get(before)?.dispose();
-      this.scene.add(this.sky.mesh);
-      this.lightFromSky();
-      (this.scene.fog as THREE.FogExp2).color.set(this.preset.fog);
-      (this.scene.fog as THREE.FogExp2).density = this.preset.fogDensity;
-      this.cullRadius = cullRadius(this.preset.fogDensity);
-      this.sun.color.set(this.preset.sun);
-      this.sun.intensity = this.preset.sunIntensity;
-      this.hemi.color.set(this.preset.ambient);
-      this.hemi.groundColor.set(this.preset.hemiGround);
-      this.hemi.intensity = this.preset.ambientIntensity * FILL;
-      this.post.setSky(this.preset);
-      this.air.setSky(this.preset);
-      this.lightParticles();
-      this.renderer.toneMappingExposure = this.preset.exposure;
-    }
+    if (nextPreset.key !== this.preset.key || weather !== this.weather) this.setSky(nextPreset, weather);
     this.shake.reset();
     this.exhausts.reset();
     this.buildWorld();
     this.getReady();
+  }
+
+  /** Everything about the sky and the light it gives, which can be changed on any road. */
+  private setSky(preset: SkyPreset, weather: WeatherKind): void {
+    const before = this.preset.photo.key;
+    this.weather = weather;
+    this.preset = preset;
+    this.scene.remove(this.sky.mesh);
+    this.sky.dispose();
+    this.sky = createSky(this.preset, this.skies.get(this.preset.photo.key) ?? null);
+    // Off the card, not out of the game: it goes back when it is next that hour.
+    // One of these is the size of ten of the packed pictures.
+    if (before !== this.preset.photo.key) this.skies.get(before)?.dispose();
+    this.scene.add(this.sky.mesh);
+    this.lightFromSky();
+    (this.scene.fog as THREE.FogExp2).color.set(this.preset.fog);
+    (this.scene.fog as THREE.FogExp2).density = this.preset.fogDensity;
+    this.cullRadius = cullRadius(this.preset.fogDensity);
+    this.sun.color.set(this.preset.sun);
+    this.sun.intensity = this.preset.sunIntensity;
+    this.hemi.color.set(this.preset.ambient);
+    this.hemi.groundColor.set(this.preset.hemiGround);
+    this.hemi.intensity = this.preset.ambientIntensity * FILL;
+    this.post.setSky(this.preset);
+    this.air.setSky(this.preset);
+    this.lightParticles();
+    this.renderer.toneMappingExposure = this.preset.exposure;
   }
 
   private teardownWorld(): void {
@@ -1483,10 +1487,46 @@ export class GameView {
     this.surround();
   }
 
+  /** On to another scene of the menu's film, with nothing left over from the last. */
+  beginScene(angles: readonly string[], weather: WeatherKind): void {
+    this.director?.begin(angles);
+    if (weather !== this.weather) this.setSky(underWeather(pickSky(this.world.seed), weather), weather);
+    this.exhausts.reset();
+    this.burning = false;
+    this.shake.reset();
+    this.post.cut();
+  }
+
+  /** Which shot it is being filmed with. */
+  get angle(): string | undefined {
+    return this.director?.shot;
+  }
+
+  /** The tank of whoever is being filmed goes up. */
+  explode(): void {
+    const rig = this.bikeRigs.get(this.world.localRacer.id);
+    if (!rig) return;
+    rig.chassis.getWorldPosition(this.tmpVec);
+    this.exhausts.followBlaze(this.tmpVec, 0);
+    this.exhausts.blast(this.tmpVec, this.particles);
+    this.burning = true;
+  }
+
   private film(director: Director, dt: number): void {
     const p = this.world.localRacer;
-    const { s, lateral } = this.crashes?.seen(p) ?? p;
-    const { at, look, fov, cut } = director.film({ s, lateral, speed: p.speed, height: p.hop }, this.world.track, dt);
+    let { s, lateral } = this.crashes?.seen(p) ?? p;
+    let height = p.hop;
+    // Whoever has come off is what there is to look at, wherever they have got to.
+    const body = this.crashes?.thrown(p, this.tmpVec);
+    if (body) {
+      ({ s, lateral } = locate(this.world.track, body.x, body.z, s));
+      height = Math.max(0, body.y - this.world.track.sampleAt(s, this.tmpSample).y - 0.4);
+    }
+    if (this.burning) {
+      const rig = this.bikeRigs.get(p.id);
+      if (rig) this.exhausts.followBlaze(rig.chassis.getWorldPosition(this.tmpVec), dt);
+    }
+    const { at, look, fov, cut } = director.film({ s, lateral, speed: p.speed, height }, this.world.track, dt);
     if (cut) this.post.cut();
     this.camera.position.copy(at);
     this.camera.lookAt(look);

@@ -515,6 +515,8 @@ body.is-film #stage {
   /* The blur fades the edges, so they are put out of sight. */
   transform: scale(1.02);
 }
+body.is-film #stage { transition: opacity 0.3s ease; }
+body.is-film.is-dipping #stage { opacity: 0; }
 body.is-film .art--splash {
   /* The other screens frost whatever is behind them. This one is there to be seen. */
   background-color: transparent;

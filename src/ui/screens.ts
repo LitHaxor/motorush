@@ -433,6 +433,11 @@ export class Screens {
     document.body.classList.toggle('is-film', on);
   }
 
+  /** To black, and back: from one road to another. */
+  dip(on: boolean): void {
+    document.body.classList.toggle('is-dipping', on);
+  }
+
   /**
    * Somebody lying in the road, on film: the colour going out of it, and then the word.
    * It stays grey behind the board afterwards, until this is turned off.

@@ -45,6 +45,8 @@ export const SHOTS: readonly Shot[] = [
   { name: 'crane', seconds: 6.5, at: (k) => [-8 - 8 * k, 0.6, 1.6 + 8.5 * k], look: () => [4, 0, 0.8], fov: 46 },
   // Bolted to the frame.
   { name: 'wheel', seconds: 4.5, at: (k) => [-2.4 + 0.3 * k, -1.25, 0.46], look: () => [6, 0.2, 1], fov: 60 },
+  // Behind and to one side of somebody going down the road on their back.
+  { name: 'spill', seconds: 6, at: (k) => [-7 + 2.5 * k, 3 - 1.4 * k, 1.5 - 0.7 * k], look: () => [1.5, 0, 0.5], fov: 48 },
   // Looking back at them from the air.
   { name: 'drone', seconds: 6, at: (k) => [13 - 5 * k, -2.6 + 4 * k, 6.4 - 1.6 * k], look: () => [-0.6, 0, 0.7], fov: 40 },
 ];
@@ -63,6 +65,8 @@ export class Director {
   private readonly out: Framing = { at: new THREE.Vector3(), look: new THREE.Vector3(), fov: 45, cut: false };
   private readonly spot = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
   private queue: number[] = [];
+  /** What it may choose from. */
+  private angles = SHOTS.map((_, i) => i).filter((i) => SHOTS[i]!.name !== 'spill');
   private now = -1;
   private left = 0;
   /** They weave about, and a camera on a car does not. */
@@ -88,10 +92,11 @@ export class Director {
     if (shot.standing) this.place(at, track, this.stand.s, this.stand.lateral, shot.at(k)[2]);
     else {
       const [along, across, up] = shot.at(k);
-      this.place(at, track, who.s + along, this.lateral + across, up);
+      // Up a little with somebody who has left the ground, and no further than that.
+      this.place(at, track, who.s + along, this.lateral + across, up + Math.min(2, who.height) * 0.4);
     }
     const [along, across, up] = shot.look(k);
-    this.place(look, track, who.s + along, this.lateral + across, up + who.height * 0.7);
+    this.place(look, track, who.s + along, this.lateral + across, up + who.height * 0.85);
     // Long while they are far off and wide as they come by, as whoever was holding
     // it would.
     this.out.fov = shot.standing
@@ -101,6 +106,13 @@ export class Director {
     return this.out;
   }
 
+  /** Start again on a new scene, from any of these angles. */
+  begin(angles: readonly string[]): void {
+    this.angles = SHOTS.map((_, i) => i).filter((i) => angles.includes(SHOTS[i]!.name));
+    this.queue = [];
+    this.left = 0;
+  }
+
   /** Start again with a new shot, whatever was being filmed. */
   cut(): void {
     this.left = 0;
@@ -108,13 +120,13 @@ export class Director {
 
   private next(who: Subject, track: Track): void {
     if (!this.queue.length) {
-      this.queue = SHOTS.map((_, i) => i);
+      this.queue = [...this.angles];
       for (let i = this.queue.length - 1; i > 0; i--) {
         const j = Math.floor(this.random() * (i + 1));
         [this.queue[i], this.queue[j]] = [this.queue[j]!, this.queue[i]!];
       }
       // Round again, but not with the one that has just been on.
-      if (this.queue[0] === this.now) this.queue.push(this.queue.shift()!);
+      if (this.queue.length > 1 && this.queue[0] === this.now) this.queue.push(this.queue.shift()!);
     }
     this.now = this.queue.shift()!;
     const shot = SHOTS[this.now]!;
