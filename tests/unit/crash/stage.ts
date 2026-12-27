@@ -1,0 +1,103 @@
+// A race with the crash physics attached and nothing drawn: just enough of a
+// view to see where everything would have been.
+
+import * as THREE from 'three';
+import { World } from '../../../src/sim/world';
+import { buildGround } from '../../../src/render/ground';
+import type { BikeRig } from '../../../src/render/bikemesh';
+import type { CarRig } from '../../../src/render/carmesh';
+import { J, poseRiding, restSkeleton, type RiderRig } from '../../../src/render/rider';
+import { Crashes } from '../../../src/render/physics/crashes';
+import { startJolt } from './jolt';
+
+export const DT = 1 / 60;
+
+export function fakeBike(): BikeRig {
+  const root = new THREE.Group();
+  const chassis = new THREE.Group();
+  root.add(chassis);
+  return {
+    root, chassis,
+    steering: new THREE.Group(), frontWheel: new THREE.Group(), rearWheel: new THREE.Group(),
+    setDive() {}, contactShadows: [], brakeLight: new THREE.MeshStandardMaterial(),
+    headlight: new THREE.Sprite(), lightBar: null,
+    seatOffset: new THREE.Vector3(0, 0.83, 0.3), dispose() {},
+  };
+}
+
+export function fakeRider(): RiderRig {
+  return {
+    root: new THREE.Group(), skeleton: restSkeleton(), apply() {}, setClubVisible() {}, dispose() {},
+  };
+}
+
+export class Stage {
+  readonly scene = new THREE.Scene();
+  readonly bikes = new Map<number, BikeRig>();
+  readonly riders = new Map<number, RiderRig>();
+  readonly cars = new Map<number, CarRig>();
+  world!: World;
+
+  private constructor(readonly crashes: Crashes) {}
+
+  static async open(): Promise<Stage> {
+    return new Stage(new Crashes(await startJolt(), { sparks() {}, dust() {}, smoke() {} }));
+  }
+
+  enter(seed: number): World {
+    this.crashes.leave();
+    for (const rider of this.riders.values()) rider.root.removeFromParent();
+    this.bikes.clear();
+    this.riders.clear();
+    this.cars.clear();
+    this.world = new World({ seed, difficulty: 'hard' });
+    this.crashes.enter(
+      this.world, buildGround(this.world.track, this.world.biomes, null), [],
+      { bikes: this.bikes, riders: this.riders, cars: this.cars },
+    );
+    return this.world;
+  }
+
+  /** One frame, in the order the view does it. */
+  frame(dt = DT): void {
+    const { world, crashes } = this;
+    crashes.update(dt);
+    for (const r of world.field) {
+      let bike = this.bikes.get(r.id);
+      let rider = this.riders.get(r.id);
+      if (!bike || !rider) {
+        bike = fakeBike();
+        rider = fakeRider();
+        this.bikes.set(r.id, bike);
+        this.riders.set(r.id, rider);
+        this.scene.add(bike.root);
+        bike.chassis.add(rider.root);
+      }
+      const slip = crashes.slip(r);
+      const p = world.track.toWorld(r.s + slip.s, r.lateral + slip.lateral);
+      bike.root.position.set(p.x, p.y + r.hop, p.z);
+      bike.root.rotation.set(0, p.heading, 0);
+      if (crashes.show(r, bike, rider, this.scene)) continue;
+      bike.chassis.position.set(0, 0, 0);
+      bike.chassis.rotation.set(0, 0, 0);
+      if (rider.root.parent !== bike.chassis) {
+        rider.root.removeFromParent();
+        bike.chassis.add(rider.root);
+      }
+      rider.root.position.copy(bike.seatOffset);
+      rider.root.rotation.set(0, 0, 0);
+      poseRiding(rider.skeleton, { tuck: 0, lean: 0, brake: 0, swingDir: 0, swing: 0 });
+    }
+  }
+
+  /** Where a rider's hips are, as drawn. */
+  hips(id: number, out = new THREE.Vector3()): THREE.Vector3 {
+    const rider = this.riders.get(id)!;
+    rider.root.updateWorldMatrix(true, false);
+    return out.copy(rider.skeleton[J.pelvis]).applyMatrix4(rider.root.matrixWorld);
+  }
+
+  close(): void {
+    this.crashes.dispose();
+  }
+}

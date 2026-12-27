@@ -34,6 +34,7 @@ import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
 import { Exhausts } from './exhaust';
+import { Crashes } from './physics/crashes';
 import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
@@ -226,6 +227,8 @@ export class GameView {
   private readonly particles = new ParticleField();
   /** Read by the sound, so that what is heard is what is seen. */
   readonly exhausts = new Exhausts();
+  /** Real physics for everything that hits anything. Null where it will not run. */
+  private crashes: Crashes | null = null;
   private readonly shake = new CameraShake(
     window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -313,7 +316,7 @@ export class GameView {
     const preset = view.preset;
     // All side by side. Every one of them falls back to something, and none waits for ever.
     const props = loadModels();
-    const [textures, models, turfLeaves, town, [plants, treeLeaves], skies, masonry] = await Promise.all([
+    const [textures, models, turfLeaves, town, [plants, treeLeaves], skies, masonry, crashes] = await Promise.all([
       loadGroundTextures(view.renderer, { grass: preset.grass, grassAccent: preset.grassAccent }),
       props,
       loadTurfLeaves(),
@@ -321,7 +324,9 @@ export class GameView {
       loadPlants(view.renderer).then(async (all) => [all, all ? null : await loadTreeLeaves()] as const),
       loadSkies([...SKY_PRESETS.map((s) => s.key), 'overcast', 'storm', 'mist']),
       loadMasonry(view.renderer),
+      Crashes.load(view.particles),
     ]);
+    view.crashes = crashes;
     view.textures = textures;
     view.models = models;
     view.town = town;
@@ -376,6 +381,7 @@ export class GameView {
     this.air = new Air(p);
     hideFromMirror(this.air.group);
     this.scene.add(this.air.group);
+    if (this.crashes) this.scene.add(this.crashes.group);
     hideFromMirror(this.rain.group);
     this.scene.add(this.rain.group);
     hideFromMirror(this.exhausts.group);
@@ -478,6 +484,9 @@ export class GameView {
       if (this.crowd) lit.push(this.crowd.group);
       lampsOnto(lit, this.scenery.towns.glow);
     }
+    this.crashes?.enter(world, ground, this.scenery.solids, {
+      bikes: this.bikeRigs, riders: this.riderRigs, cars: this.carRigs,
+    });
 
     this.camLateral = world.localRacer.lateral;
     this.camLookCentre = 0;
@@ -555,6 +564,7 @@ export class GameView {
   }
 
   private teardownWorld(): void {
+    this.crashes?.leave();
     // Tags first: they are children of the bike roots, so disposing the rigs
     // out from under them would leak a canvas texture per rider per race.
     for (const tag of this.nameTags.values()) {
@@ -696,10 +706,12 @@ export class GameView {
   handleEvents(events: readonly SimEvent[]): void {
     const player = this.world.localRacer;
     for (const e of events) {
+      this.crashes?.handle(e);
       switch (e.type) {
         case 'crash': {
+          // With physics running, sparks come off whatever actually scrapes.
           const at = this.worldPos(e.racer, 0.5);
-          this.particles.sparks(at, e.racer === player ? 34 : 18, 0xffc061);
+          if (!this.crashes) this.particles.sparks(at, e.racer === player ? 34 : 18, 0xffc061);
           if (e.racer === player) this.shake.add(0.75);
           else if (this.near(e.racer)) this.shake.add(0.16);
           break;
@@ -755,6 +767,7 @@ export class GameView {
   render(dt: number, playerInput?: Readonly<RacerInput>): void {
     this.time += dt;
     this.playerBrake = playerInput?.brake ?? 0;
+    this.crashes?.update(dt);
     this.syncRacers(dt);
     this.syncTraffic();
     this.syncPickups(dt);
@@ -891,7 +904,8 @@ export class GameView {
     const fx = this.crashFx.get(r.id);
     if (!rider || !ragdoll || !fx) return;
 
-    const p = track.toWorld(r.s, r.lateral, this.tmpSample);
+    const slip = this.crashes?.slip(r);
+    const p = track.toWorld(r.s + (slip?.s ?? 0), r.lateral + (slip?.lateral ?? 0), this.tmpSample);
     // r.hop lifts the whole rig, so the rider and their shadow go up with it.
     bike.root.position.set(p.x, p.y + r.hop, p.z);
     bike.root.rotation.y = p.heading;
@@ -901,6 +915,8 @@ export class GameView {
     const isDown = r.state === 'down';
     const down = damp(this.downAnim.get(r.id) ?? 0, isDown ? 1 : 0, isDown ? 12 : 5, dt);
     this.downAnim.set(r.id, down);
+
+    if (this.crashes?.show(r, bike, rider, this.scene)) return;
 
     // ---------------------------------------------------------- the bike
     bike.frontWheel.rotation.x = -r.wheelAngle;
@@ -1154,6 +1170,7 @@ export class GameView {
       pool = [];
       this.carPool.set(rig.type.key, pool);
     }
+    this.crashes?.mend(rig);
     // Cap the pool so a long race cannot leak rigs.
     if (pool.length < 8) pool.push(rig);
     else rig.dispose();
@@ -1179,6 +1196,7 @@ export class GameView {
     // Oncoming cars face the other way down the track, and a hill the other way up.
     rig.root.rotation.set(this.pitchAt(car.s) * car.dir, p.heading + (car.dir === 1 ? 0 : Math.PI), 0, 'YXZ');
     rig.drive(car.s * car.dir, car.brake);
+    this.crashes?.poseCar(rig, car.id);
   }
 
   private syncPickups(dt: number): void {
@@ -1275,6 +1293,8 @@ export class GameView {
   private updateCamera(dt: number, playerInput?: Readonly<RacerInput>): void {
     const world = this.world;
     const p = world.localRacer;
+    // Where they are drawn, which after a crash is not quite where they are.
+    const seen = this.crashes?.seen(p) ?? p;
     const track = world.track;
     const speedNorm = clamp(p.speed / BIKE.maxSpeed, 0, 1);
 
@@ -1289,14 +1309,14 @@ export class GameView {
      * fork. No rider can steer that far in a frame, so a jump this large is not
      * steering, and the camera simply goes with it.
      */
-    const moved = Math.abs(p.lateral - this.camLateral);
+    const moved = Math.abs(seen.lateral - this.camLateral);
     this.camLateral = moved > CAM.teleportLateral
-      ? p.lateral
-      : damp(this.camLateral, p.lateral, 3.4, dt);
+      ? seen.lateral
+      : damp(this.camLateral, seen.lateral, 3.4, dt);
     const down = this.downAnim.get(p.id) ?? 0;
     const back = CAM.back + speedNorm * CAM.backSpeedGain + down * 2.4;
 
-    const behind = track.toWorld(p.s - back, this.camLateral, this.tmpSample);
+    const behind = track.toWorld(seen.s - back, this.camLateral, this.tmpSample);
     const height = CAM.height + down * 1.5;
     this.camera.position.set(behind.x, behind.y + height, behind.z);
 
@@ -1305,14 +1325,14 @@ export class GameView {
     // the ROAD is the island, though - biasing toward that swings the camera
     // off the carriageway and leaves the rider at the edge of frame. Aim at
     // the middle of the carriageway they are actually on.
-    const lookMedian = track.medianAt(p.s + CAM.lookAhead);
+    const lookMedian = track.medianAt(seen.s + CAM.lookAhead);
     // Faded in with the island rather than switched on by it. Testing
     // `median > 0` made this a step: one frame the aim point was the
     // centreline, the next it was half a carriageway to the side, and the
     // camera was thrown sideways at the mouth of every split - and again
     // where it closed. Over the first few metres of island the two blend.
     const opening = clamp(lookMedian / CAM.splitBlend, 0, 1);
-    this.camSide = damp(this.camSide, Math.sign(p.lateral || 1), CAM.sideRate, dt);
+    this.camSide = damp(this.camSide, Math.sign(seen.lateral || 1), CAM.sideRate, dt);
     const target = this.camSide * (lookMedian + track.halfWidth * 0.5) * opening;
     // Deliberately NOT damped on top of this. The ramp already makes the
     // target continuous, and the island itself opens over a hundred metres of
@@ -1321,8 +1341,8 @@ export class GameView {
     // and swung further per frame than it had any need to.
     const lookCentre = target;
     this.camLookCentre = target;
-    const lookLateral = lookCentre + (p.lateral - lookCentre) * 0.55;
-    const ahead = track.toWorld(p.s + CAM.lookAhead, lookLateral, this.tmpSample);
+    const lookLateral = lookCentre + (seen.lateral - lookCentre) * 0.55;
+    const ahead = track.toWorld(seen.s + CAM.lookAhead, lookLateral, this.tmpSample);
     this.tmpVec2.set(ahead.x, ahead.y + CAM.lookHeight, ahead.z);
 
     const riding = p.state !== 'down';
@@ -1428,6 +1448,10 @@ export class GameView {
     for (const [id, bike] of this.bikeRigs) {
       if (bike.root.visible) movers.add(id, this.tmpVec.copy(bike.root.position).setY(bike.root.position.y + 0.95), 1.5);
     }
+    for (const r of this.world.field) {
+      const at = this.crashes?.thrown(r, this.tmpVec);
+      if (at) movers.add(20_000 + r.id, at, 1.1);
+    }
     for (const [id, car] of this.carRigs) {
       if (car.root.visible) movers.add(10_000 + id, this.tmpVec.copy(car.root.position).setY(car.root.position.y + 1.2), 3);
     }
@@ -1449,6 +1473,7 @@ export class GameView {
   dispose(): void {
     this.teardownWorld();
     this.line.dispose();
+    this.crashes?.dispose();
     this.particles.dispose();
     this.exhausts.dispose();
     this.air.dispose();

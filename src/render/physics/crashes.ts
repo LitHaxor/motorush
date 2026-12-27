@@ -1,0 +1,562 @@
+// Everything that happens when things hit each other, as the view sees it.
+//
+// The simulation says who went down, and when they are back up. This says what
+// it looked like in between. It only ever reads the simulation: online, every
+// browser has to agree about a crash, and no two would agree about where a
+// wing mirror ended up.
+
+import * as THREE from 'three';
+import type { World } from '../../sim/world';
+import type { Racer, SimEvent, WeaponType } from '../../sim/types';
+import { clamp, damp } from '../../sim/mathx';
+import type { BikeRig } from '../bikemesh';
+import type { CarRig } from '../carmesh';
+import type { Ground } from '../ground';
+import type { ParticleField } from '../particles';
+import { makeSkeleton, restSkeleton, type RiderRig, type Skeleton } from '../rider';
+import { BIKE_BITS } from './bodies';
+import { Bits } from './bits';
+import { Shell, Traffic } from './cars';
+import { loadJolt, PhysicsWorld, STEP, type Contact, type JoltModule, type Tag } from './engine';
+import { measure, Person, personFilter } from './person';
+import { Lie, type Spot } from './place';
+import { Spill, type Throw } from './spill';
+import { closeSlip, slideDistance, throwDistance, throwSpeed } from './steer';
+import { Surroundings, type Solidity } from './surroundings';
+import { Wreck } from './wreck';
+
+/** Bodies kept ready. More riders than this down at once and one goes without. */
+const MOST_DOWN = 6;
+/** Crashes further away than this are left to the simple version. */
+const EARSHOT = 135;
+/** Steps to run in one frame at most, however long the frame took. */
+const MOST_STEPS = 4;
+/** Sparks and dust are spent on the hardest contacts first, up to this many. */
+const MOST_SPARKS = 46;
+
+export interface Rigs {
+  bikes: ReadonlyMap<number, BikeRig>;
+  riders: ReadonlyMap<number, RiderRig>;
+  cars: ReadonlyMap<number, CarRig>;
+}
+
+/** What is remembered about each rider between frames. */
+interface Memory {
+  state: Racer['state'];
+  s: number;
+  lateral: number;
+  speed: number;
+  /** Sideways speed, which the simulation has no need of. */
+  drift: number;
+  lean: number;
+  spill: Spill | null;
+  /** Down, but too far away or one too many to be done properly. */
+  simple: boolean;
+  /** Drawn position less simulated, still being closed. */
+  slip: Spot;
+  /** Where a camera following them ought to think they are. */
+  seen: Spot & { live: boolean };
+}
+
+interface Knock {
+  dir: number;
+  weapon: WeaponType;
+  fatal: boolean;
+}
+
+interface Impact {
+  carSpeed: number | null;
+  cause: 'traffic' | 'barrier' | null;
+}
+
+const V = (): THREE.Vector3 => new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
+const v = V();
+const at = V();
+const spin = V();
+const turn = new THREE.Quaternion();
+const forward = V();
+const right = V();
+const spot: Spot = { s: 0, lateral: 0 };
+const pose: Skeleton = makeSkeleton();
+const NO_SLIP: Readonly<Spot> = { s: 0, lateral: 0 };
+const jitter = (by: number): number => (Math.random() - 0.5) * 2 * by;
+
+export class Crashes {
+  readonly group = new THREE.Group();
+  private readonly world: PhysicsWorld;
+  private readonly bits: Bits;
+  private readonly people: Person[] = [];
+  private readonly wrecks: Wreck[] = [];
+  private readonly memory = new Map<number, Memory>();
+  private readonly knocks = new Map<number, Knock>();
+  private readonly impacts = new Map<number, Impact>();
+
+  private race: World | null = null;
+  private lie: Lie | null = null;
+  private around: Surroundings | null = null;
+  private traffic: Traffic | null = null;
+  private rigs: Rigs | null = null;
+  private clock = 0;
+  private lastElapsed = 0;
+  private busyBefore = false;
+  /** Milliseconds the last frame's physics took, for the profiler. */
+  cost = 0;
+
+  /** Null if this browser cannot run it; the view has a simpler way to crash. */
+  static async load(particles: ParticleField): Promise<Crashes | null> {
+    const J = await loadJolt();
+    if (!J) return null;
+    try {
+      return new Crashes(J, particles);
+    } catch (err) {
+      console.warn('[motorush] physics would not start, using the simple crashes', err);
+      return null;
+    }
+  }
+
+  constructor(J: JoltModule, private readonly particles: Pick<ParticleField, 'sparks' | 'dust' | 'smoke'>) {
+    this.world = new PhysicsWorld(J);
+    this.bits = new Bits(this.world);
+    this.group.name = 'crashes';
+    this.group.add(this.bits.group);
+    // All made now, behind the loading screen, and never again.
+    const filter = personFilter(this.world);
+    const build = measure(restSkeleton());
+    for (let i = 0; i < MOST_DOWN; i++) {
+      const tag = (surface: Tag['surface']): Tag => ({ surface, listen: true, owner: null });
+      const body = tag('body');
+      const person = new Person(this.world, build, body, filter, i + 1);
+      body.owner = person;
+      this.people.push(person);
+      const metal = tag('metal');
+      const wreck = new Wreck(this.world, metal);
+      metal.owner = wreck;
+      this.wrecks.push(wreck);
+    }
+  }
+
+  /** A new race: a new road to land on. */
+  enter(race: World, ground: Ground, standing: readonly Solidity[], rigs: Rigs): void {
+    this.leave();
+    this.race = race;
+    this.rigs = rigs;
+    this.lie = new Lie(race.track, race.biomes, ground);
+    this.around = new Surroundings(this.world, this.lie, race.obstacles, standing);
+    this.traffic = new Traffic(this.world, this.lie, this.bits);
+    this.lastElapsed = race.elapsed;
+    this.clock = 0;
+    // The first stretch is wanted at once, and there is a loading screen up.
+    for (let s = 0; s < 160; s += 60) this.around.ensure(s);
+  }
+
+  leave(): void {
+    for (const m of this.memory.values()) m.spill?.end();
+    this.memory.clear();
+    this.knocks.clear();
+    this.impacts.clear();
+    this.around?.dispose();
+    this.traffic?.dispose();
+    this.bits.clear();
+    this.race = null;
+    this.lie = null;
+    this.around = null;
+    this.traffic = null;
+  }
+
+  // ---------------------------------------------------------------- events
+  handle(e: SimEvent): void {
+    if (e.type === 'hit') {
+      this.knocks.set(e.victim.id, { dir: e.dir, weapon: e.weapon, fatal: e.fatal });
+    } else if (e.type === 'crash') {
+      this.impacts.set(e.racer.id, {
+        cause: e.cause, carSpeed: e.car ? e.car.speed * e.car.dir : null,
+      });
+    }
+  }
+
+  // ----------------------------------------------------------------- frame
+  /** Once a frame, before anything is posed. */
+  update(dt: number): void {
+    const { race, around, traffic, rigs } = this;
+    if (!race || !around || !traffic || !rigs) return;
+    const began = performance.now();
+    const focus = race.localRacer.s;
+
+    for (const r of race.field) this.remember(r, dt, focus);
+    for (const [id, m] of this.memory) {
+      if (race.field.some((r) => r.id === id)) continue;
+      m.spill?.end();
+      this.memory.delete(id);
+    }
+    this.knocks.clear();
+    this.impacts.clear();
+
+    const spills: [Racer, Memory, Spill][] = [];
+    const crashing: number[] = [];
+    for (const r of race.field) {
+      const m = this.memory.get(r.id)!;
+      if (!m.spill) continue;
+      spills.push([r, m, m.spill]);
+      crashing.push(m.spill.bikeSpot(r, spot).s);
+    }
+    around.follow(focus, crashing);
+    traffic.follow(race.traffic.cars, (s) =>
+      Math.abs(s - focus) < 90 || crashing.some((c) => Math.abs(s - c) < 55));
+
+    const steps = this.stepsFor(race, dt);
+    const busy = spills.length > 0 || this.bits.loose > 0 || this.anythingLoose();
+    // Cars are not carried along while nothing is going on, so they have some
+    // catching up to do, and must not sweep the road clear doing it.
+    if (busy && !this.busyBefore) traffic.catchUp();
+    this.busyBefore = busy;
+    if (busy) {
+      for (let i = steps; i > 0; i--) {
+        traffic.guide(i * STEP);
+        for (const [r, , spill] of spills) spill.guide(r);
+        this.world.step();
+        for (const [r, , spill] of spills) spill.settle(r);
+        traffic.settle();
+        this.feel();
+      }
+    }
+    this.bits.update(steps);
+
+    for (const [r, m, spill] of spills) {
+      spill.advance(r, dt);
+      if (spill.stage === 'done') {
+        spill.end();
+        m.spill = null;
+      }
+    }
+    for (const r of race.field) this.follow(r, this.memory.get(r.id)!, dt);
+    this.cost = performance.now() - began;
+  }
+
+  private anythingLoose(): boolean {
+    return this.world.awakeCount > (this.traffic?.size ?? 0);
+  }
+
+  /**
+   * Keep step with the simulation rather than with the clock. If it took two
+   * steps this frame and physics took one, everything on the floor would judder
+   * against the camera.
+   */
+  private stepsFor(race: World, dt: number): number {
+    const passed = Math.round((race.elapsed - this.lastElapsed) / STEP);
+    this.lastElapsed = race.elapsed;
+    if (passed > 0) {
+      this.clock = 0;
+      return Math.min(MOST_STEPS, passed);
+    }
+    if (race.state === 'racing') return 0;
+    this.clock += dt;
+    const steps = Math.floor(this.clock / STEP);
+    this.clock -= steps * STEP;
+    return Math.min(MOST_STEPS, steps);
+  }
+
+  private remember(r: Racer, dt: number, focus: number): void {
+    let m = this.memory.get(r.id);
+    if (!m) {
+      m = {
+        state: r.state, s: r.s, lateral: r.lateral, speed: r.speed, drift: 0, lean: r.lean,
+        spill: null, simple: false, slip: { s: 0, lateral: 0 }, seen: { s: r.s, lateral: r.lateral, live: false },
+      };
+      this.memory.set(r.id, m);
+    }
+    const wasDown = m.state === 'down';
+    const isDown = r.state === 'down';
+
+    if (isDown && !wasDown && !m.spill && !m.simple) this.crash(r, m, focus);
+    if (!isDown && wasDown) {
+      m.simple = false;
+      // Back on it: wherever the bike is drawn, it sets off from there.
+      if (m.spill) {
+        m.spill.bikeSpot(r, spot);
+        m.slip.s = spot.s - r.s;
+        m.slip.lateral = spot.lateral - r.lateral;
+      }
+    }
+    if (m.spill?.lost(r)) {
+      m.spill.end();
+      m.spill = null;
+      m.simple = isDown;
+      m.slip.s = 0;
+      m.slip.lateral = 0;
+      m.seen.live = false;
+    }
+
+    if (r.state === 'ride' && dt > 0) {
+      const drift = (r.lateral - m.lateral) / dt;
+      if (Math.abs(drift) < 25) m.drift = damp(m.drift, drift, 14, dt);
+      m.speed = r.speed;
+      m.lean = r.lean;
+      closeSlip(m.slip, r.speed, dt);
+    }
+    m.s = r.s;
+    m.lateral = r.lateral;
+    m.state = r.state;
+  }
+
+  // ----------------------------------------------------------------- crash
+  private crash(r: Racer, m: Memory, focus: number): void {
+    const { lie, rigs } = this;
+    const bike = rigs!.bikes.get(r.id);
+    const rider = rigs!.riders.get(r.id);
+    const person = this.people.find((p) => !p.active && !this.busy(p));
+    const wreck = this.wrecks.find((w) => !w.active && !this.busy(w));
+    if (!bike || !rider || !person || !wreck || Math.abs(r.s - focus) > EARSHOT) {
+      m.simple = true;
+      return;
+    }
+    this.around!.ensure(r.s);
+
+    rider.root.updateWorldMatrix(true, false);
+    for (let i = 0; i < pose.length; i++) {
+      pose[i].copy(rider.skeleton[i]).applyMatrix4(rider.root.matrixWorld);
+    }
+    const { body, frame } = this.kick(r, m, lie!);
+    m.spill = new Spill(lie!, person, wreck, r, m.speed);
+    m.spill.begin(pose, bike, m.speed, body, frame);
+    m.seen.s = r.s + m.slip.s;
+    m.seen.lateral = r.lateral + m.slip.lateral;
+    m.seen.live = true;
+    m.slip.s = 0;
+    m.slip.lateral = 0;
+    rider.setClubVisible(false, 0);
+  }
+
+  private busy(what: Person | Wreck): boolean {
+    for (const m of this.memory.values()) {
+      if (m.spill && (m.spill.person === what || m.spill.wreck === what)) return true;
+    }
+    return false;
+  }
+
+  /** How everything is moving the instant after, by what sort of crash it was. */
+  private kick(r: Racer, m: Memory, lie: Lie): { body: Throw; frame: Throw } {
+    const h = lie.track.headingAt(r.s);
+    forward.set(-Math.sin(h), 0, -Math.cos(h));
+    right.set(Math.cos(h), 0, -Math.sin(h));
+    const sev = clamp(r.downSeverity || 0.6, 0.2, 1);
+    const was = Math.max(m.speed, r.speed, 4);
+    const pace = clamp(was / 45, 0.25, 1.25);
+    const impact = this.impacts.get(r.id);
+    const knock = this.knocks.get(r.id);
+    // Off the bike fast enough to come down about where the simulation has them.
+    const thrown = r.riderThrowTarget || throwDistance(was);
+    const go = throwSpeed(slideDistance(r.speed, r.downTimer || 1) + thrown, was);
+    // And the bike, which has further to slide and longer to do it in.
+    const roll = throwSpeed(slideDistance(r.speed, 9), was);
+
+    const body: Throw = { velocity: V(), spin: V() };
+    const frame: Throw = { velocity: V(), spin: V() };
+    const move = (t: Throw, along: number, side: number, up: number): void => {
+      t.velocity.set(0, up, 0).addScaledVector(forward, along).addScaledVector(right, side);
+    };
+    /** Tip the top of something over this way. */
+    const tip = (t: Throw, along: number, side: number, yaw = 0): void => {
+      v.set(0, 0, 0).addScaledVector(forward, along).addScaledVector(right, side);
+      t.spin.crossVectors(UP, v).addScaledVector(UP, yaw);
+    };
+
+    if (impact?.cause === 'traffic') {
+      // Stopped dead by a car; the rider is not.
+      const car = impact.carSpeed ?? 0;
+      const side = clamp(m.drift * 0.4, -3, 3) + jitter(1.2);
+      move(body, Math.max(go, Math.min(was, Math.max(0, car) + 7)), side, 2.6 + 2.9 * sev * pace);
+      tip(body, 4.5 + 3.5 * pace, side * 0.6, jitter(2));
+      // Not at full tilt into a lorry: a car's length a frame helps nobody.
+      move(frame, Math.min(was, car + 24), side * 0.3, 0.6 + pace);
+      tip(frame, 2 + 2 * pace, jitter(1.6), jitter(2.4));
+    } else if (impact?.cause === 'barrier') {
+      const out = Math.sign(r.lateral || 1);
+      const rail = Math.abs(r.lateral) > lie.railAt(r.s) - 1.6;
+      // Into a rail you go over the top of it. Into a tree you just stop.
+      const over = rail ? 2.6 + 2.8 * sev * pace : clamp(m.drift, -4, 4) * 0.4;
+      const side = rail ? out * over : over + jitter(1);
+      move(body, go * (rail ? 0.95 : 0.8), side, rail ? 3.9 + 1.4 * pace : 2.4 + 2.2 * pace);
+      tip(body, rail ? 2.5 : 5.5, side * 1.5, jitter(2));
+      move(frame, rail ? roll : was * 0.9, rail ? out * (2.5 + 2 * pace) : 0, 0.7 + 0.9 * pace);
+      tip(frame, 0.6, rail ? out * -1.2 : jitter(2), out * (1.5 + 2 * pace) + jitter(1.5));
+    } else if (knock && Math.random() > 0.35) {
+      // Off the side they were hit toward, and the bike the other way.
+      const force = knock.weapon === 'fist' ? 3 : 4.6;
+      move(body, go, knock.dir * force, 1.9 + 1.1 * pace);
+      tip(body, 1.5, knock.dir * (3 + 2 * pace), jitter(2.5));
+      move(frame, roll, -knock.dir * 1.1, 0.35);
+      tip(frame, 0, -knock.dir * (1.8 + pace), jitter(1.2));
+    } else {
+      // The back steps out, grips, and spits them over the top.
+      const side = knock?.dir ?? (Math.sign(m.drift || m.lean || jitter(1)) || 1);
+      move(body, go, side * (1.6 + 1.6 * pace), 3.6 + 2.6 * pace);
+      tip(body, 3 + 2 * pace, side * (2 + 2 * pace), jitter(2.5));
+      move(frame, roll, side * 1.4, 1.2 + 1.5 * pace);
+      tip(frame, jitter(1), side * (3 + 3.5 * pace), side * -(1.5 + 1.5 * pace));
+    }
+    return { body, frame };
+  }
+
+  // -------------------------------------------------------------- contacts
+  /** Turn what touched into what you see and hear flying off it. */
+  private feel(): void {
+    const { contacts } = this.world;
+    let budget = MOST_SPARKS;
+    for (let i = 0; i < this.world.touching; i++) {
+      const c = contacts[i];
+      const { a, b } = c;
+      if (a.owner instanceof Shell || b.owner instanceof Shell) {
+        const other = a.owner instanceof Shell ? b : a;
+        const weight = other.surface === 'metal' ? 185
+          : other.surface === 'body' ? 45 : other.surface === 'car' ? 900 : 12;
+        if (other.surface !== 'tarmac' && other.surface !== 'earth') {
+          this.traffic!.struck(c, weight, this.rigs!.cars);
+        }
+      }
+      const wreck = a.owner instanceof Wreck ? a.owner : b.owner instanceof Wreck ? b.owner : null;
+      const other = wreck && a.owner === wreck ? b : a;
+      at.set(c.x, c.y, c.z);
+      if (wreck) {
+        if (c.fresh && c.hit > 3) this.breakOff(wreck, c);
+        budget -= this.scrape(c, other, budget);
+      } else if (a.surface === 'body' || b.surface === 'body') {
+        const on = a.surface === 'body' ? b : a;
+        // Leather on tarmac smokes a little. On dirt it ploughs.
+        if (on.surface === 'earth' && c.slip > 4 && Math.random() < 0.35) {
+          this.particles.dust(at, 1);
+        } else if (on.surface === 'tarmac' && c.slip > 12 && Math.random() < 0.05) {
+          this.particles.smoke(at, 1, 0x6d6a64);
+        }
+      } else if (c.slip > 5 && Math.random() < 0.3) {
+        budget -= this.scrape(c, b.surface === 'car' ? a : b, budget);
+      }
+    }
+  }
+
+  /** Metal along something. Returns how many sparks it cost. */
+  private scrape(c: Contact, against: Tag, budget: number): number {
+    const effort = c.slip + c.hit * 2.5;
+    if (against.surface === 'earth' || against.surface === 'wood' || against.surface === 'soft') {
+      if (effort > 5 && Math.random() < 0.5) this.particles.dust(at, effort > 16 ? 2 : 1);
+      return 0;
+    }
+    if (effort < 4 || budget <= 0) return 0;
+    const count = Math.min(budget, Math.ceil(clamp(effort * (c.fresh ? 0.55 : 0.22), 1, 16)));
+    // They fall to a floor a little under where they start.
+    at.y += 0.27;
+    this.particles.sparks(at, count, 0xffb257);
+    if (c.fresh && c.hit > 6) this.particles.smoke(at, 2, 0x8f8c86);
+    return count;
+  }
+
+  private breakOff(wreck: Wreck, c: Contact): void {
+    at.set(c.x, c.y, c.z);
+    for (const index of wreck.breakOff(c.hit, at)) {
+      const { kind, at: from, count } = BIKE_BITS[index];
+      const owner = this.race!.field.find((r) => this.memory.get(r.id)?.spill?.wreck === wreck);
+      for (let n = 0; n < count; n++) {
+        v.set(...from).applyQuaternion(wreck.turn).add(wreck.at);
+        v.x += jitter(0.1);
+        v.z += jitter(0.1);
+        turn.copy(wreck.turn);
+        if (count > 1) turn.set(jitter(1), jitter(1), jitter(1), jitter(1)).normalize();
+        const out = at.copy(wreck.velocity).multiplyScalar(0.75 + Math.random() * 0.35);
+        out.add(spin.set(jitter(3), 1.5 + Math.random() * 3.5, jitter(3)));
+        this.bits.throw(
+          kind, v, turn, out, spin.set(jitter(18), jitter(18), jitter(18)),
+          kind === 'fairing' ? owner?.color ?? 0xffffff : 0xffffff,
+        );
+      }
+    }
+  }
+
+  // --------------------------------------------------------------- drawing
+  /** Is this rider's crash being done properly? Then the view need not. */
+  has(r: Racer): boolean {
+    return Boolean(this.memory.get(r.id)?.spill);
+  }
+
+  /** Draw a rider who is off, or getting back on. False if there is nothing to do. */
+  show(r: Racer, bike: BikeRig, rider: RiderRig, scene: THREE.Object3D): boolean {
+    const m = this.memory.get(r.id);
+    if (!m?.spill || !this.lie) return false;
+    const { track } = this.lie;
+    if (r.state === 'down' || r.state === 'busted') {
+      m.spill.show(bike, rider, scene, null);
+    } else {
+      const p = track.toWorld(r.s + m.slip.s, r.lateral + m.slip.lateral);
+      m.spill.show(bike, rider, scene, { at: at.set(p.x, p.y, p.z), heading: p.heading });
+    }
+    bike.frontWheel.rotation.x = -r.wheelAngle - m.spill.wreck.frontAngle;
+    bike.rearWheel.rotation.x = -r.wheelAngle - m.spill.wreck.rearAngle;
+    return true;
+  }
+
+  /** How far to draw a rider from where the simulation has them. */
+  slip(r: Racer): Readonly<Spot> {
+    return this.memory.get(r.id)?.slip ?? NO_SLIP;
+  }
+
+  /** Where a camera should think this rider is. The same thing, unless they crashed. */
+  seen(r: Racer): Readonly<Spot> {
+    const m = this.memory.get(r.id);
+    return m?.seen.live ? m.seen : r;
+  }
+
+  private follow(r: Racer, m: Memory, dt: number): void {
+    const { seen } = m;
+    if (!seen.live) return;
+    if (m.spill) m.spill.bikeSpot(r, spot);
+    if (!m.spill || r.state === 'ride') {
+      spot.s = r.s + m.slip.s;
+      spot.lateral = r.lateral + m.slip.lateral;
+    }
+    if (Math.abs(spot.s - seen.s) > 40) {
+      seen.live = false;
+      return;
+    }
+    // Moving at the bike's own pace, so that easing never means lagging.
+    seen.s = damp(seen.s + r.speed * dt, spot.s, 5, dt);
+    seen.lateral = damp(seen.lateral, spot.lateral, 5, dt);
+    if (m.spill || m.slip.s || m.slip.lateral) return;
+    if (Math.abs(seen.s - r.s) < 0.04 && Math.abs(seen.lateral - r.lateral) < 0.04) seen.live = false;
+  }
+
+  /** The middle of a rider who is off their bike, for whatever wants to track it. */
+  thrown(r: Racer, out: THREE.Vector3): THREE.Vector3 | null {
+    const spill = this.memory.get(r.id)?.spill;
+    return spill ? out.copy(spill.pose[1]) : null;
+  }
+
+  poseCar(rig: CarRig, id: number): void {
+    const car = this.race?.traffic.cars.find((c) => c.id === id);
+    if (car) this.traffic?.pose(rig, car);
+  }
+
+  /** This bodywork is about to be another car. */
+  mend(rig: CarRig): void {
+    this.traffic?.mend(rig);
+  }
+
+  /** For the tests and the profiler. */
+  get tally(): { bodies: number; awake: number; memory: number; bits: number; spills: number; chunks: number } {
+    return {
+      bodies: this.world.bodyCount,
+      awake: this.world.awakeCount,
+      memory: this.world.memoryUsed,
+      bits: this.bits.loose,
+      spills: [...this.memory.values()].filter((m) => m.spill).length,
+      chunks: this.around?.size ?? 0,
+    };
+  }
+
+  dispose(): void {
+    this.leave();
+    this.bits.dispose();
+    for (const p of this.people) p.destroy();
+    for (const w of this.wrecks) w.destroy();
+    this.world.dispose();
+    this.group.removeFromParent();
+  }
+}

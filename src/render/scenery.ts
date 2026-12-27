@@ -17,6 +17,7 @@ import { bridgeLamps } from './bridges';
 import { expresswayLamps } from './expressway';
 import { islandPlants } from './roundabouts';
 import { hideFromMirror } from './water';
+import type { Solidity } from './physics/surroundings';
 import { makeSignTexture, makeCheckerTexture, makeZebraTexture, makeBarkTexture } from './textures';
 import { instanceModel, type ModelLibrary } from './models';
 import type { PbrSet } from './assets';
@@ -39,6 +40,8 @@ export interface SceneryHandle {
   towns: Towns | null;
   /** Where people are talking, for whoever does the sound. */
   murmur: THREE.Vector3[];
+  /** Everything solid that was put up in here, for things to crash into. */
+  solids: Solidity[];
   /**
    * Hide the scenery chunks the fog has already swallowed. Frustum culling
    * alone will not do it: the view is a long thin cone, so a tree four
@@ -180,6 +183,7 @@ export function buildScenery(
   const group = new THREE.Group();
   group.name = 'scenery';
   const disposables: { dispose(): void }[] = [];
+  const solids: Solidity[] = [];
   // Widest the road ever gets, so nothing is planted where a fork will open.
   const maxMedian = track.divided.reduce(
     (m, d) => Math.max(m, d.halfWidth + (d.expressway ? TRACK.express.widen : 0)), 0,
@@ -438,6 +442,11 @@ export function buildScenery(
       q.setFromAxisAngle(up, r.rot).premultiply(tilt);
       sc.setScalar(unit);
       buckets[idx].push(m4.compose(v, q, sc).clone());
+      const half = [size.x * 0.4, size.y * 0.45, size.z * 0.4].map((d) => d * unit);
+      solids.push({
+        shape: 'box', half, turn: q.clone(),
+        at: new THREE.Vector3(0, half[1], 0).applyQuaternion(q).add(v),
+      });
     });
     boulders.forEach((boulder, i) => {
       if (rock) for (const p of boulder.parts) disposables.push(p.geometry, p.material);
@@ -523,6 +532,9 @@ export function buildScenery(
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
     poles.setMatrixAt(standing, dummy.matrix);
+    solids.push({
+      shape: 'post', half: [0.15, 4.25], at: dummy.position.clone(), turn: dummy.quaternion.clone(),
+    });
 
     const head = track.toWorld(s, roadEdge + 0.6);
     dummy.position.set(head.x, p.y + 8.4, head.z);
@@ -569,6 +581,9 @@ export function buildScenery(
         pos.z - Math.sin(board.rotation.y) * off,
       );
       group.add(leg);
+      solids.push({
+        shape: 'box', half: [0.15, 2.5, 0.15], at: leg.position.clone(), turn: leg.quaternion.clone(),
+      });
     }
     disposables.push(mat, tex);
   }
@@ -616,6 +631,7 @@ export function buildScenery(
     lamps,
     towns,
     murmur: towns?.murmur ?? [],
+    solids,
     cull(x, z, radius) {
       towns?.cull(x, z, radius);
       cullScenery(x, z, radius);

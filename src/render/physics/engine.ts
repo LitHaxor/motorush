@@ -94,6 +94,8 @@ export interface Piece {
   at: readonly [number, number, number];
   /** A quaternion. Left out, it is not turned. */
   turn?: readonly [number, number, number, number];
+  /** Made for this alone, and let go of once it is part of the whole. */
+  once?: boolean;
 }
 
 export interface SolidOptions {
@@ -378,14 +380,16 @@ export class PhysicsWorld {
     return shape;
   }
 
-  box(hx: number, hy: number, hz: number): Jolt.Shape {
+  /** `once` for sizes nothing else will share: those are not kept. */
+  box(hx: number, hy: number, hz: number, once = false): Jolt.Shape {
     // Rounded edges make for steadier contacts, but not on something thinner
     // than the rounding.
     const round = Math.min(0.03, Math.min(hx, hy, hz) * 0.4);
-    return this.cached(`box ${hx} ${hy} ${hz}`, () => {
+    const make = (): Jolt.Shape => {
       this.v2.Set(hx, hy, hz);
       return this.held(new this.J.BoxShape(this.v2, round));
-    });
+    };
+    return once ? make() : this.cached(`box ${hx} ${hy} ${hz}`, make);
   }
 
   /** Upright, `half` being half the straight part. */
@@ -396,9 +400,10 @@ export class PhysicsWorld {
   }
 
   /** Upright. */
-  cylinder(half: number, radius: number): Jolt.Shape {
-    return this.cached(`cylinder ${half} ${radius}`, () =>
-      this.held(new this.J.CylinderShape(half, radius, Math.min(0.03, half * 0.4, radius * 0.4))));
+  cylinder(half: number, radius: number, once = false): Jolt.Shape {
+    const make = (): Jolt.Shape =>
+      this.held(new this.J.CylinderShape(half, radius, Math.min(0.03, half * 0.4, radius * 0.4)));
+    return once ? make() : this.cached(`cylinder ${half} ${radius}`, make);
   }
 
   /** Several shapes as one. `key` names it, so it is only ever built once. */
@@ -420,6 +425,7 @@ export class PhysicsWorld {
     // Before the settings go, because they hold the only other claim on it.
     const shape = this.held(result.Get());
     J.destroy(settings);
+    for (const piece of pieces) if (piece.once) piece.shape.Release();
     return shape;
   }
 
