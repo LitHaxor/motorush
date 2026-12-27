@@ -719,8 +719,16 @@ export class World implements AiWorldView {
     // predicting their own crossing sends `finished` a round trip before we
     // have called it, and taking that would both hand out the flag on request
     // and leave the rider stamped with no time against their name.
-    if (claim.state === 'ride' || claim.state === 'down') r.state = claim.state;
-    r.riderPhase = claim.riderPhase;
+    //
+    // Nor may a claim stand them up from a fall they have not heard about. We
+    // called it, the word is still on its way, and everything they say until it
+    // lands was said by somebody still riding. Their fall is not over until they
+    // have had it, which they show by saying so.
+    const unheard = r.state === 'down' && r.riderPhase === 'tumble' && claim.state === 'ride';
+    if (!unheard) {
+      if (claim.state === 'ride' || claim.state === 'down') r.state = claim.state;
+      r.riderPhase = claim.riderPhase;
+    }
     return true;
   }
 

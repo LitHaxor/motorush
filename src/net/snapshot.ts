@@ -1,6 +1,6 @@
 // Turning the host's world into something that fits down a wire, and back.
 
-import { NITROUS } from '../sim/config';
+import { BIKE, NITROUS } from '../sim/config';
 import { fillNitrous } from '../sim/nitrous';
 import { isBoosting } from '../sim/racer';
 import { CAR_TYPES } from '../sim/traffic';
@@ -267,6 +267,11 @@ export function reconcileLocalRacer(
   options: ReconcileOptions = {},
 ): void {
   const { snapMetres = 6, rate = 6, owned = false } = options;
+  // How far behind the host's copy of a bike we ride ourselves can be with
+  // nothing wrong: what is covered flat out in the longest delay we put up with.
+  // Not what is covered at the speed we are doing now, or braking for a corner
+  // turns an ordinary delay into a desync and throws us back up the road.
+  const allowed = owned ? Math.max(snapMetres, BIKE.maxSpeed * OWNED_LAG_SECONDS) : snapMetres;
 
   // Our own crossing, a round trip ahead of the host's word for it.
   //
@@ -280,9 +285,26 @@ export function reconcileLocalRacer(
   // disagreement bigger than that is a desync, and then the host wins as it
   // does everywhere else.
   if (owned && racer.state === 'finished' && snapshot.state === 'ride') {
-    if (Math.abs(snapshot.s - racer.s) <= Math.max(snapMetres, racer.speed * OWNED_LAG_SECONDS)) {
+    if (Math.abs(snapshot.s - racer.s) <= allowed) return;
+  }
+
+  // Our own fall, the same way.
+  //
+  // We hit the barrier on our own machine, and the host has not heard. Its next
+  // frame said `ride`, from before the wall, and taking that stood us up and put
+  // us back in front of it at full speed, every frame, for good: held to the
+  // barrier with no crash, no way off it and nothing on the screen to say why.
+  //
+  // So falling and getting up are ours once they have begun, wherever we were
+  // told of them from, and a frame that still has us on the ground after we are
+  // back on the bike is an echo. A fresh fall is not one: that says `tumble`.
+  if (owned && Math.abs(snapshot.s - racer.s) <= allowed) {
+    if (racer.state === 'down' && (snapshot.state === 'ride' || snapshot.state === 'down')) {
+      racer.health = snapshot.health;
+      racer.place = snapshot.place;
       return;
     }
+    if (racer.state === 'ride' && snapshot.state === 'down' && snapshot.riderPhase !== 'tumble') return;
   }
 
   // The host counts our tank too, and it is the host's count that decides
@@ -331,11 +353,10 @@ export function reconcileLocalRacer(
    * rider backwards continuously on any real connection: the harder the link,
    * the worse the rubber-band.
    *
-   * So the allowance is made from the speed we are actually doing. What is
-   * left catches a genuine disagreement - the host refusing our claims and
-   * simulating us somewhere else - which no amount of latency explains.
+   * So `allowed` makes room for that. What is left catches a genuine
+   * disagreement - the host refusing our claims and simulating us somewhere
+   * else - which no amount of latency explains.
    */
-  const allowed = owned ? Math.max(snapMetres, racer.speed * OWNED_LAG_SECONDS) : snapMetres;
   if (error > allowed) {
     racer.s = snapshot.s;
     racer.lateral = snapshot.lateral;
