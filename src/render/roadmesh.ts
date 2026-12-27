@@ -60,6 +60,34 @@ export function withKerbFaces(bands: Band[], drop: number | ((s: number) => numb
   ];
 }
 
+/** How far the island between two carriageways stands over the tarmac. */
+const MEDIAN_KERB = 0.06;
+
+/**
+ * The island between the carriageways: its bands, kerbs included, and how high
+ * it stands.
+ *
+ * It is up from the first centimetre there is of it. The tarmac either side is
+ * already parting by then, and while the strip lay flat until it was a hand's
+ * breadth wide, a line of sky showed down the middle of the road between the
+ * two, at both ends of every split.
+ */
+export function island(track: Track): { bands: Band[]; height: (s: number) => number } {
+  const open = (s: number): boolean => track.medianAt(s) > 0;
+  // Several columns across, so a wide one is not two long thin triangles.
+  const columns = 6;
+  const top: Band[] = Array.from({ length: columns + 1 }, (_, i) => {
+    const f = (i / columns) * 2 - 1; // -1 .. 1
+    return { lateral: (s: number) => f * track.medianAt(s), u: (f + 1) / 2 };
+  });
+  return {
+    // The faces go on below the tarmac, so their bottom edge is buried rather than
+    // z-fighting the asphalt they meet.
+    bands: withKerbFaces(top, (s) => (open(s) ? -(MEDIAN_KERB + 0.02) : 0)),
+    height: (s) => (open(s) ? MEDIAN_KERB : -0.02),
+  };
+}
+
 /**
  * Build a strip that follows the track. `bands` are lateral offsets across the
  * strip; `vScale` is how many metres of track one texture tile covers.
@@ -346,18 +374,7 @@ export function buildRoad(
   patchGround(medianMat, patches, PATCH_TINTS.grass, null, textures.dry);
   disposables.push(medianMat);
   if (track.divided.length) {
-    // Several columns across, so a wide island is not two long thin triangles.
-    const columns = 6;
-    const top: Band[] = Array.from({ length: columns + 1 }, (_, i) => {
-      const f = (i / columns) * 2 - 1; // -1 .. 1
-      return {
-        lateral: (s: number) => f * track.medianAt(s),
-        u: (f + 1) / 2,
-      };
-    });
-    // Slightly proud of the tarmac, like a raised grass median.
-    const raised = (s: number) => track.medianAt(s) > 0.05;
-    const MEDIAN_KERB = 0.06;
+    const { bands, height } = island(track);
     // City stretches get a paved island instead (below). Build the grass one
     // only where it belongs rather than laying concrete over the top of it:
     // overlapping them left the grass kerb face showing as a thin green line
@@ -370,16 +387,9 @@ export function buildRoad(
       }));
     const grassRanges = between(-START_RUNUP, track.length, [...paved, ...fast]);
 
-    const medianBands = withKerbFaces(top, (s) => (raised(s) ? -(MEDIAN_KERB + 0.02) : 0));
-    const medianHeight = (s: number) => (raised(s) ? MEDIAN_KERB : -0.02);
-
     for (const range of grassRanges) {
       if (range.to - range.from < 1) continue;
-      // Drop the kerb faces below the tarmac so their bottom edge is buried
-      // rather than z-fighting the asphalt they meet.
-      const geo = ribbonGeometry(
-        track, medianBands, 6, medianHeight, SPLIT_STEP, range.from, range.to,
-      );
+      const geo = ribbonGeometry(track, bands, 6, height, SPLIT_STEP, range.from, range.to);
       const median = new THREE.Mesh(geo, medianMat);
       median.receiveShadow = true;
       median.name = 'median';
@@ -401,15 +411,7 @@ export function buildRoad(
       for (const seg of cityMedian) {
         const from = Math.max(0, seg.from - 20);
         const to = Math.min(track.length, seg.to + 20);
-        const cityGeo = ribbonGeometry(
-          track,
-          withKerbFaces(top, (s) => (raised(s) ? -(MEDIAN_KERB + 0.02) : 0)),
-          6,
-          (s) => (raised(s) ? MEDIAN_KERB : -0.02),
-          SPLIT_STEP,
-          from,
-          to,
-        );
+        const cityGeo = ribbonGeometry(track, bands, 6, height, SPLIT_STEP, from, to);
         const paved = new THREE.Mesh(cityGeo, cityMat);
         paved.receiveShadow = true;
         paved.name = 'median-city';
