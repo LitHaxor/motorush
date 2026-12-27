@@ -267,7 +267,11 @@ class Game {
     document.getElementById('btn-mute')?.addEventListener('click', () => this.toggleMute());
     // The only way out of a race on a phone: there is no Escape key to press.
     document.getElementById('btn-pause')?.addEventListener('click', () => this.togglePause());
-    window.addEventListener('resize', () => this.view?.resize());
+    window.addEventListener('resize', () => {
+      this.view?.resize();
+      // A new size clears the canvas, and nothing else is drawn while paused.
+      if (this.mode === 'paused') this.view?.render(0);
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'racing') this.pause();
     });
@@ -283,6 +287,8 @@ class Game {
     try {
       this.view = await GameView.create(this.canvas, this.world);
       this.view.onThunder = (delay) => this.audio.thunder(delay);
+      this.view.onBlind = (blind) => this.setBlind(blind);
+      this.screens.setBlind(this.view.blind);
       this.audio.setRain(this.view.rainfall);
     } catch (err) {
       console.error('[motorush] failed to start the renderer', err);
@@ -639,6 +645,17 @@ class Game {
     this.mode = 'racing';
     this.screens.hideAll();
     this.hud.setVisible(true);
+    if (this.view?.blind) this.pause();
+  }
+
+  /**
+   * The browser has taken the graphics away - a driver starting over, a machine out
+   * of memory - or given them back. The race knows nothing of it, and would ride on
+   * at full speed behind a black screen.
+   */
+  private setBlind(blind: boolean): void {
+    this.screens.setBlind(blind);
+    if (blind) this.pause();
   }
 
   private onlineStatus(): OnlineStatus | null {
@@ -718,7 +735,7 @@ class Game {
   }
 
   resume(): void {
-    if (this.mode !== 'paused') return;
+    if (this.mode !== 'paused' || this.view?.blind) return;
     this.mode = 'racing';
     this.lastFrame = performance.now();
     this.accumulator = 0;

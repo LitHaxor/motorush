@@ -192,6 +192,8 @@ class Press {
   private readonly good = new WeakSet<WebGLProgram>();
   private free = HANDS;
   private readonly waiting: (() => void)[] = [];
+  /** Pictures being put back on a card that was lost. */
+  readonly returning: Promise<void>[] = [];
   /** Shut for good if the card turns out not to be trusted with it. */
   open: boolean;
 
@@ -203,7 +205,8 @@ class Press {
     if (!this.open) return;
     // Three has a slip in it over this one format, and can only be told by name.
     Object.assign(this.gl, { [ONE_CHANNEL]: this.rgtc!.COMPRESSED_RED_RGTC1_EXT });
-    this.gl.canvas.addEventListener('webglcontextlost', () => { this.programs = new Map(); });
+    // On its return and not on its loss: what is made in between is no good either.
+    this.gl.canvas.addEventListener('webglcontextrestored', () => { this.programs = new Map(); });
     // Begun now, to be ready by the time there is a picture to use them on.
     for (const kind of Object.keys(FORMS) as Kind[]) for (const what of [PACK, COMPARE]) this.program(what, kind, false);
   }
@@ -496,7 +499,9 @@ class Press {
           letGo();
         }
       };
-      again().catch((err) => console.warn(`[motorush] could not put ${texture.name || 'a picture'} back`, err));
+      this.returning.push(
+        again().catch((err) => console.warn(`[motorush] could not put ${texture.name || 'a picture'} back`, err)),
+      );
     };
   }
 }
@@ -647,6 +652,14 @@ export async function packStack(
 }
 
 // --------------------------------------------------------------- being ready
+
+/**
+ * Wait for the pictures that had to go up again because the card was lost. Until
+ * they have, what wears them is lit by nonsense, and the glow spreads it about.
+ */
+export async function picturesBack(): Promise<void> {
+  await Promise.all(press?.returning.splice(0) ?? []);
+}
 
 /**
  * Put every picture a scene is drawn with on the card now. Left to itself each

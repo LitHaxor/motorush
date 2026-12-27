@@ -41,7 +41,7 @@ import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
 import { LAMP_POWER, Lights } from './lights';
 import { installMatte } from './matte';
-import { installPacking, sendAhead } from './packing';
+import { installPacking, picturesBack, sendAhead } from './packing';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
 } from './weather';
@@ -266,6 +266,10 @@ export class GameView {
   private readonly struggling = new Struggling();
   /** Whether somebody is racing on what is drawn. Loading and menus are not judged. */
   riding = false;
+  /** The browser has taken the graphics away, and nothing that is drawn will be seen. */
+  blind = false;
+  /** Called when it does, and again if it gives them back. */
+  onBlind: ((blind: boolean) => void) | null = null;
 
   private textures!: GroundTextures;
   private town!: TownKit;
@@ -300,6 +304,9 @@ export class GameView {
       powerPreference: 'high-performance',
       stencil: false,
     });
+    // After three's own listeners, which ask for it back and start afresh when it comes.
+    canvas.addEventListener('webglcontextlost', this.lose);
+    canvas.addEventListener('webglcontextrestored', this.regain);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = this.preset.exposure;
@@ -350,7 +357,7 @@ export class GameView {
     (window as unknown as { __rbView?: GameView }).__rbView = view;
     view.applyQuality();
     view.resize();
-    view.warm();
+    view.getReady();
     return view;
   }
 
@@ -399,8 +406,6 @@ export class GameView {
     this.lightParticles();
 
     this.lightFromSky();
-    // A card that was lost and found has forgotten it, and everything would be lit by nothing.
-    this.canvas.addEventListener('webglcontextrestored', () => this.lightFromSky());
     this.post = new Post(this.renderer, p);
   }
 
@@ -507,6 +512,18 @@ export class GameView {
   }
 
   /**
+   * Warming up only saves time, so nobody is kept on the loading screen because it
+   * failed - as it does if the graphics are taken away while a race is being built.
+   */
+  private getReady(): void {
+    try {
+      this.warm();
+    } catch (err) {
+      console.warn('[motorush] could not draw the race ahead of time', err);
+    }
+  }
+
+  /**
    * Draw one of everything while there is a loading screen up.
    *
    * Shaders are compiled the first time each is used, and what is compiled
@@ -552,6 +569,31 @@ export class GameView {
     this.render(0);
   }
 
+  private readonly lose = (): void => {
+    this.blind = true;
+    this.onBlind?.(true);
+  };
+
+  /**
+   * A card that was lost and found has forgotten everything. Every shader is to be
+   * built again and every picture sent up before anybody rides on, and the light of
+   * the sky was made on it and has no other copy.
+   */
+  private readonly regain = async (): Promise<void> => {
+    // Still loading, if there is nothing to draw with yet, and all of this is still to come.
+    if (this.post) {
+      this.post.prepare(this.scene, this.camera);
+      sendAhead(this.renderer, this.scene);
+      await picturesBack();
+      // Lost again since. There will be another of these when it is back.
+      if (this.renderer.getContext().isContextLost()) return;
+      this.lightFromSky();
+      this.getReady();
+    }
+    this.blind = false;
+    this.onBlind?.(false);
+  };
+
   /** Swap in a fresh race (new seed means a new track, so this rebuilds). */
   rebuild(world: World): void {
     this.teardownWorld();
@@ -586,7 +628,7 @@ export class GameView {
     this.shake.reset();
     this.exhausts.reset();
     this.buildWorld();
-    this.warm();
+    this.getReady();
   }
 
   private teardownWorld(): void {
@@ -1496,6 +1538,8 @@ export class GameView {
   }
 
   dispose(): void {
+    this.canvas.removeEventListener('webglcontextlost', this.lose);
+    this.canvas.removeEventListener('webglcontextrestored', this.regain);
     this.teardownWorld();
     this.line.dispose();
     this.crashes?.dispose();

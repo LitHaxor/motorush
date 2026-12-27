@@ -333,6 +333,17 @@ export class Screens {
     $('btn-restart-pause').addEventListener('click', () => this.callbacks.onRestart());
     $('btn-pause-lobby').addEventListener('click', () => this.callbacks.onBackToLobby());
     $('btn-quit').addEventListener('click', () => this.callbacks.onQuit());
+    $('btn-blind-reload').addEventListener('click', () => window.location.reload());
+  }
+
+  /**
+   * Whether there is any picture to go back to. While there is not, a reload takes
+   * the place of riding on: it is the cure if the graphics do not come back.
+   */
+  setBlind(blind: boolean): void {
+    $('blind-note').hidden = !blind;
+    $('btn-blind-reload').hidden = !blind;
+    $('btn-resume').hidden = blind;
   }
 
   /**
