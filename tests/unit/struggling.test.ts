@@ -35,7 +35,7 @@ describe('giving up on the full picture', () => {
   it('happens to one that cannot be ridden on at all', () => {
     const frames = after(1000 / 14, 2000)!;
     expect(frames).not.toBeNull();
-    expect(frames / 14).toBeGreaterThan(4);
-    expect(frames / 14).toBeLessThan(20);
+    expect(frames / 14).toBeGreaterThan(12);
+    expect(frames / 14).toBeLessThan(30);
   });
 });

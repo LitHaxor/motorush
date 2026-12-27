@@ -1,7 +1,7 @@
 /** Slower than this, in milliseconds a frame, and it cannot be steered. */
 const HOPELESS = 50;
-/** Seconds of it before anything is done. */
-const PATIENCE = 6;
+/** Seconds of it before anything is done: longer than another program is likely to be in the way. */
+const PATIENCE = 15;
 
 /**
  * Tells a machine that cannot draw the game from one having a bad moment.
