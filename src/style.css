@@ -571,6 +571,18 @@ button { font-family: inherit; cursor: pointer; }
 /* Side by side, so the switch does not push the start button off a short screen. */
 .menu__row { display: grid; grid-template-columns: 3fr 2fr; gap: 14px; }
 @media (max-width: 520px) { .menu__row { grid-template-columns: 1fr; } }
+/* Finding a room and opening one are the same sort of thing, and side by side they
+   leave the title above them clear. */
+@media (min-width: 640px) {
+  .menu__online:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; }
+  .menu__online > .joinrow, .menu__online > .menu__note, .menu__online > .btn--primary { grid-column: 1 / -1; }
+}
+@media (min-width: 640px) and (max-height: 800px) {
+  .menu, .menu__online { gap: 9px; }
+  .field { gap: 4px; }
+  .field__input { padding: 7px 12px; }
+  .menu .btn { padding: 10px 18px; }
+}
 .choice {
   padding: 11px 6px; border-radius: 9px; border: 1px solid var(--edge);
   background: rgba(0,0,0,0.45); color: var(--muted);
