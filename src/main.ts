@@ -1025,8 +1025,12 @@ class Game {
     // mid-countdown runs its own lights, and one that joined late never sees
     // the race end at all - its local rider is never simulated, so it would
     // sit on the start line for ever.
-    this.world.countdown = frame.countdown;
-    if (frame.phase === 'racing' && this.world.state === 'countdown') this.world.state = 'racing';
+    //
+    // Of everything our own step called, the lights are the only part that is not
+    // the host's to call: they are its lights, but we are the ones watching them.
+    const lights: SimEvent[] = events.filter((e) => e.type === 'countdown' || e.type === 'holeshot');
+    lights.push(...this.world.followLights(frame.countdown, frame.phase));
+    if (lights.length) this.dispatch(lights);
 
     // How OUR race ended is written on our own bike. The host's verdict is the
     // host's: it crosses the line, gets arrested or gets flattened on its own

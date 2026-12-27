@@ -41,6 +41,21 @@ describe('a guest on the far end of a wire', () => {
   // Into every corner flat out without turning, which is how you find the barrier.
   const reckless: Rider = () => ({ ...NEUTRAL_INPUT, throttle: 1 });
 
+  it.each([[15, 5], [90, 20], [160, 40]])('sees the same lights go out, %i ms away, and can nail them', (late, jitter) => {
+    const throttle = { ...NEUTRAL_INPUT, throttle: 1 };
+    for (const seed of [3, 42, 111]) {
+      const two = new TwoMachines(seed, late, jitter);
+      for (let i = 0; i < 60 * 6; i++) two.frame(NEUTRAL_INPUT, throttle);
+      expect(two.lights.map(([light]) => light)).toEqual([3, 2, 1, 0]);
+      two.lights.forEach(([light, at], i) => {
+        const behind = at - two.hostLights[i]![1];
+        expect(behind, `light ${light}`).toBeGreaterThan(-20);
+        expect(behind, `light ${light}`).toBeLessThan(late + jitter + 90);
+      });
+      expect(two.holeshot).toBe(true);
+    }
+  });
+
   it.each([[20, 5], [90, 20]])('can always get going again after the barrier, %i ms away', (late, jitter) => {
     let falls = 0;
     for (const seed of [3, 42]) {

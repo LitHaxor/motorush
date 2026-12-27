@@ -22,6 +22,10 @@ export class TwoMachines {
   readonly theirs: Racer;
   now = 0;
   over = false;
+  /** The start lights as each of them saw them, and when. */
+  readonly lights: [number, number][] = [];
+  readonly hostLights: [number, number][] = [];
+  holeshot = false;
 
   private readonly tracker = new RemoteInputTracker(1000);
   private readonly buffer = new SnapshotBuffer(2 / protocol.SNAPSHOT_HZ);
@@ -72,7 +76,9 @@ export class TwoMachines {
       if (m?.t === 'input') this.tracker.set(GUEST, m.input, now, m.claim);
     }
     for (const id of this.tracker.stale(now)) this.tracker.drop(id);
-    host.step(STEP, input, this.tracker.current(now), this.tracker.claims(now));
+    for (const e of host.step(STEP, input, this.tracker.current(now), this.tracker.claims(now))) {
+      if (e.type === 'countdown') this.hostLights.push([e.value, now]);
+    }
     if (!this.sendState.due(now)) return;
     this.post(this.down, protocol.encode({
       t: 'state', seq: ++this.seq, time: host.elapsed, phase: host.phase, countdown: host.countdown,
@@ -98,7 +104,7 @@ export class TwoMachines {
     if (buffer.size === 0) return;
     const live = buffer.ageMs(now) < 600;
     guest.fieldFrozen = live;
-    guest.step(STEP, input);
+    const called = guest.step(STEP, input);
     const frame = live ? buffer.sample(now) : null;
     const me = frame?.racers.find((r) => r.id === GUEST);
     if (!frame || !me) return;
@@ -108,8 +114,10 @@ export class TwoMachines {
     applyCars(guest.traffic.cars, frame.cars);
     applyPickups(guest.pickups, frame.taken);
     applyPeds(guest.pedestrians, frame.peds);
-    guest.countdown = frame.countdown;
-    if (frame.phase === 'racing' && guest.state === 'countdown') guest.state = 'racing';
+    for (const e of [...called, ...guest.followLights(frame.countdown, frame.phase)]) {
+      if (e.type === 'countdown') this.lights.push([e.value, now]);
+      if (e.type === 'holeshot') this.holeshot = true;
+    }
     if (guest.state !== 'countdown' && (me.state === 'finished' || me.state === 'busted')) this.over = true;
   }
 }

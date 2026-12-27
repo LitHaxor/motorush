@@ -563,7 +563,13 @@ export class SnapshotBuffer {
 
     const oldest = this.held[0]!;
     // Starved or stalled: hold the nearest frame rather than inventing motion.
-    if (target <= oldest.message.time) return oldest.message;
+    // Before the flag they all read nought, so that is the last of them: the first
+    // had the lights half a second behind the host's.
+    if (target <= oldest.message.time) {
+      let nearest = 0;
+      while (this.held[nearest + 1]?.message.time === oldest.message.time) nearest++;
+      return this.held[nearest]!.message;
+    }
     if (target >= newest.message.time) return newest.message;
 
     for (let i = this.held.length - 1; i > 0; i--) {

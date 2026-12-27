@@ -734,6 +734,37 @@ export class World implements AiWorldView {
     events.push({ type: 'finish', racer: r });
   }
 
+  /** Lights out. */
+  private go(events: SimEvent[]): void {
+    this.state = 'racing';
+    for (const r of this.field) {
+      if (!this.holeshotArmed.has(r.id)) continue;
+      r.boostTimer = 1.8;
+      // The event is the local player's cue; other riders just get the boost.
+      if (r === this.localRacer) events.push({ type: 'holeshot' });
+    }
+    events.push({ type: 'go' });
+  }
+
+  /**
+   * Guest only: set our lights by the host's.
+   *
+   * Returns what there is to show for it, as `step` does, which is the flag. Its
+   * last word before that can leave our own count a few hundredths short, and we
+   * would then set off without ever being told to, or having the holeshot.
+   */
+  followLights(countdown: number, phase: RacePhase): SimEvent[] {
+    const events: SimEvent[] = [];
+    this.countdown = countdown;
+    if (this.state !== 'countdown' || phase === 'countdown') return events;
+    if (this.lastLight > 0) {
+      this.lastLight = 0;
+      events.push({ type: 'countdown', value: 0 });
+    }
+    this.go(events);
+    return events;
+  }
+
   /** Queue a player attack. Returns true if the swing started. */
   requestAttack(dir: number): boolean {
     if (this.state !== 'racing') return false;
@@ -813,16 +844,7 @@ export class World implements AiWorldView {
         else if (this.countdown >= 0.55 && onGas) this.holeshotArmed.delete(r.id); // jumped the start
       }
 
-      if (this.countdown <= 0) {
-        this.state = 'racing';
-        for (const r of this.field) {
-          if (!this.holeshotArmed.has(r.id)) continue;
-          r.boostTimer = 1.8;
-          // The event is the local player's cue; other riders just get the boost.
-          if (r === this.localRacer) events.push({ type: 'holeshot' });
-        }
-        events.push({ type: 'go' });
-      }
+      if (this.countdown <= 0) this.go(events);
       return events;
     }
 
