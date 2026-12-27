@@ -1307,7 +1307,8 @@ describe('World: a rider owns their own bike', () => {
       let guard = 0;
       while (them.s < w.raceDistance + 2 && guard++ < 20000) {
         const to = Math.min(them.s + 1, w.raceDistance + 2);
-        const claims = new Map([[them.id, claimAt(to, 0)]]);
+        // Between the two lanes: down the middle there are islands, with trees on.
+        const claims = new Map([[them.id, claimAt(to, w.track.laneAt(4.5, to))]]);
         const remote = new Map([[them.id, INPUT({ throttle: 1 })]]);
         events.push(...w.step(DT, INPUT(), remote, claims));
       }

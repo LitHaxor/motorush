@@ -216,4 +216,34 @@ describe('the obstacle list is ordered', () => {
       }
     }
   });
+
+  it.each(['a guest', 'a bot'])('is as solid for %s a kilometre from the host as beside it', (who) => {
+    // Only the host decides who hit a tree. It used to look for them around its
+    // own bike, and anybody further off than that rode through the trunks.
+    const seed = 13;
+    const w = new World({ seed });
+    const tree = w.obstacles.find((o) => o.onIsland && o.s > 1500 && o.s < w.raceDistance - 500)!;
+    expect(tree).toBeTruthy();
+    w.countdown = 0;
+    w.step(1 / 60, INPUT());
+    w.localRacer = w.racers[7];
+    for (const r of w.racers) r.s = tree.s - 1000;
+    for (const c of w.traffic.cars) c.s = tree.s - 1500;
+    const them = w.racers[6];
+    Object.assign(them, { s: tree.s - 5, lateral: tree.lateral, speed: 40 });
+    const inputs = new Map([[them.id, INPUT({ throttle: 1 })]]);
+
+    const crashed = () => {
+      for (let i = 0; i < 15; i++) {
+        const claims = new Map([[them.id, {
+          s: tree.s - 5 + i * 0.6, lateral: tree.lateral, speed: 40, lean: 0,
+          state: 'ride' as const, riderPhase: 'standing' as const,
+        }]]);
+        const events = w.step(1 / 60, INPUT(), inputs, who === 'a guest' ? claims : undefined);
+        if (events.some((e) => e.type === 'crash' && e.racer === them)) return true;
+      }
+      return false;
+    };
+    expect(crashed()).toBe(true);
+  });
 });
