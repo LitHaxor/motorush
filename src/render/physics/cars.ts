@@ -11,6 +11,7 @@ import type { Car, CarType } from '../../sim/types';
 import type { CarRig } from '../carmesh';
 import { GRAVITY } from './bodies';
 import type { Bits } from './bits';
+import { letGo, ownShape, pushIn } from './dent';
 import { LAYER, STEP, type Contact, type PhysicsWorld, type Solid, type Tag } from './engine';
 import { pitchAt, type Lie } from './place';
 import { lean } from './steer';
@@ -34,6 +35,14 @@ const DENT_REACH = 0.85;
 /** Broken bits already flying, past which a car adds only a few. */
 const PLENTY = 26;
 
+/** A dent waiting to be made: where, which way and how deep, as the car sees it. */
+interface Due {
+  rig: CarRig;
+  point: THREE.Vector3;
+  way: THREE.Vector3;
+  depth: number;
+}
+
 interface Dent {
   mesh: THREE.Mesh;
   original: THREE.BufferGeometry;
@@ -49,6 +58,7 @@ const q = new THREE.Quaternion();
 const spin = new THREE.Vector3();
 const accel = new THREE.Vector3();
 const facing = new THREE.Quaternion();
+const inverse = new THREE.Matrix4();
 const nose = new THREE.Euler(0, 0, 0, 'YXZ');
 const sample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
@@ -273,6 +283,7 @@ export class Shell {
 
 export class Traffic {
   private readonly shells = new Map<number, Shell>();
+  private due: Due[] = [];
   private readonly dents = new Map<CarRig, Dent[]>();
 
   constructor(
@@ -344,7 +355,12 @@ export class Traffic {
   private damage(
     rig: CarRig, shell: Shell, point: THREE.Vector3, way: THREE.Vector3, hit: number,
   ): void {
-    this.dent(rig, point, way, Math.min(0.42, hit * 0.012));
+    // Where it was hit as the car sees it, since that will have moved on.
+    const turn = q.copy(shell.turn).conjugate();
+    this.due.push({
+      rig, depth: Math.min(0.42, hit * 0.012),
+      point: point.clone().sub(shell.at).applyQuaternion(turn), way: way.clone().applyQuaternion(turn),
+    });
     const high = point.y - shell.at.y > shell.car.type.height * 0.45;
     const shards = Math.min(this.bits.loose > PLENTY ? 4 : 20, Math.round(hit * (high ? 0.7 : 0.35)));
     shell.solid.velocity(w);
@@ -374,44 +390,43 @@ export class Traffic {
     );
   }
 
-  /** Push the bodywork in. The geometry is shared, so it gets its own first. */
-  private dent(rig: CarRig, point: THREE.Vector3, way: THREE.Vector3, depth: number): void {
+  /**
+   * Push in the bodywork of the next car due for it. One a frame, and never in
+   * the frame it was hit, which has enough to do.
+   */
+  hammer(): void {
+    const next = this.due.shift();
+    if (next) this.dent(next);
+  }
+
+  /** The shape is shared, so it gets its own first. */
+  private dent({ rig, point, way, depth }: Due): void {
     rig.root.updateWorldMatrix(true, true);
     const seen = this.dents.get(rig) ?? [];
     rig.root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
-      const local = mesh.worldToLocal(at.copy(point));
-      const size = mesh.getWorldScale(accel);
-      const box = (mesh.geometry.boundingBox ?? (mesh.geometry.computeBoundingBox(), mesh.geometry.boundingBox))!;
-      if (box.distanceToPoint(local) * Math.max(size.x, size.y, size.z) > DENT_REACH) return;
+      // Everything in the mesh's own space, so that is worked out only once.
+      inverse.copy(mesh.matrixWorld).invert().multiply(rig.root.matrixWorld);
+      const size = mesh.getWorldScale(accel).x;
+      const from = at.copy(point).applyMatrix4(inverse);
+      const { geometry } = mesh;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      if (geometry.boundingBox!.distanceToPoint(from) * size > DENT_REACH) return;
       if (!seen.some((d) => d.mesh === mesh)) {
-        seen.push({ mesh, original: mesh.geometry });
-        mesh.geometry = mesh.geometry.clone();
+        seen.push({ mesh, original: geometry });
+        mesh.geometry = ownShape(geometry);
       }
-      const positions = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < positions.count; i++) {
-        w.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld);
-        const near = 1 - w.distanceTo(point) / DENT_REACH;
-        if (near <= 0) continue;
-        // Crumpled rather than pressed: each point goes in by its own amount,
-        // the same amount for points that started in the same place.
-        const crease = 0.65 + 0.35 * Math.sin(w.x * 41 + w.y * 67 + w.z * 53);
-        w.addScaledVector(way, depth * near * near * crease * 2);
-        w.y -= depth * near * 0.25;
-        mesh.worldToLocal(w);
-        positions.setXYZ(i, w.x, w.y, w.z);
-      }
-      positions.needsUpdate = true;
-      mesh.geometry.computeVertexNormals();
+      pushIn(mesh.geometry, from, w.copy(way).transformDirection(inverse), depth / size, DENT_REACH / size);
     });
     if (seen.length) this.dents.set(rig, seen);
   }
 
   /** Beat the dents out, before the same bodywork is used for another car. */
   mend(rig: CarRig): void {
+    this.due = this.due.filter((d) => d.rig !== rig);
     for (const { mesh, original } of this.dents.get(rig) ?? []) {
-      mesh.geometry.dispose();
+      letGo(mesh.geometry);
       mesh.geometry = original;
     }
     this.dents.delete(rig);

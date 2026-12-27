@@ -12,6 +12,7 @@ import { CAR_TYPES } from '../../sim/traffic';
 import { clamp, damp } from '../../sim/mathx';
 import type { BikeRig } from '../bikemesh';
 import type { CarRig } from '../carmesh';
+import { SEAT } from '../fit';
 import type { Ground } from '../ground';
 import type { ParticleField } from '../particles';
 import { makeSkeleton, type RiderRig, type Skeleton } from '../rider';
@@ -21,6 +22,7 @@ import { Bits } from './bits';
 import { Garage, Shell, Traffic } from './cars';
 import { Clutter, Loose, PropStore } from './clutter';
 import { Crowd, type People } from './crowd';
+import { ownShape, pushIn } from './dent';
 import { loadJolt, PhysicsWorld, STEP, type Contact, type JoltModule, type Tag } from './engine';
 import { Flinch } from './flinch';
 import { measure, Person, personFilter } from './person';
@@ -118,6 +120,16 @@ const pose: Skeleton = makeSkeleton();
 const NO_SLIP: Readonly<Spot> = { s: 0, lateral: 0 };
 const jitter = (by: number): number => (Math.random() - 0.5) * 2 * by;
 
+/** Somebody on a motorcycle, as far as falling off one goes, and nothing to look at. */
+function standIn(): { bike: BikeRig; rider: RiderRig } {
+  const [root, chassis, steering] = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+  root.add(chassis);
+  return {
+    bike: { root, chassis, steering, contactShadows: [], seatOffset: SEAT, setDive() {} } as unknown as BikeRig,
+    rider: { root: new THREE.Group(), skeleton: standing(), apply() {} } as unknown as RiderRig,
+  };
+}
+
 export class Crashes {
   readonly group = new THREE.Group();
   private readonly world: PhysicsWorld;
@@ -142,6 +154,7 @@ export class Crashes {
   private clock = 0;
   private lastElapsed = 0;
   private busyBefore = false;
+  private rehearsed = false;
   /** Set if the module has died under us. Nothing here may touch it again. */
   private broken = false;
   /** Milliseconds the last frame's physics took, for the profiler. */
@@ -161,7 +174,7 @@ export class Crashes {
     }
   }
 
-  constructor(J: JoltModule, private readonly particles: Pick<ParticleField, 'sparks' | 'dust' | 'smoke'>) {
+  constructor(J: JoltModule, private particles: Pick<ParticleField, 'sparks' | 'dust' | 'smoke'>) {
     this.world = new PhysicsWorld(J);
     this.bits = new Bits(this.world);
     this.group.name = 'crashes';
@@ -206,6 +219,54 @@ export class Crashes {
     this.clock = 0;
     // The first stretch is wanted at once, and there is a loading screen up.
     for (let s = 0; s < 160; s += 60) this.around.ensure(s);
+    if (!this.rehearsed) this.rehearse(race);
+  }
+
+  /**
+   * Run through a crash that nobody sees, behind the loading screen. The first of
+   * anything is slow in a browser, several frames' worth, and the first crash of
+   * an evening is not the moment to find that out.
+   */
+  private rehearse(race: World): void {
+    this.rehearsed = true;
+    const { particles } = this;
+    this.particles = { sparks() {}, dust() {}, smoke() {} };
+    const lie = this.lie!;
+    const spills = this.people.map((person, i) => {
+      const r: Racer = {
+        ...race.localRacer, s: 40 + i * 5, lateral: 2 + i, speed: 25, state: 'down', riderPhase: 'tumble',
+        downSeverity: 1, downTimer: 0.9, riderThrow: 0, riderThrowTarget: 9, riderLateralThrow: 1,
+      };
+      const p = lie.track.toWorld(r.s, r.lateral);
+      const { bike, rider } = standIn();
+      bike.root.position.set(p.x, p.y, p.z);
+      const spill = new Spill(lie, person, this.wrecks[i], r, 45, 0);
+      const push = { velocity: V().set(4, 4, -30), spin: V().set(5, 2, 3) };
+      for (let k = 0; k < pose.length; k++) pose[k].copy(rider.skeleton[k]).add(bike.root.position).setY(pose[k].y + 1);
+      spill.begin(pose, bike, 45, push, push, clear.set(0, 0, 0));
+      return { r, bike, rider, spill };
+    });
+    const nobody = new THREE.Group();
+    for (let i = 0; i < 260; i++) {
+      for (const { r, spill } of spills) spill.guide(r, i % 2 > 0);
+      this.world.step(i % 2 > 0);
+      this.feel();
+      for (const { r, bike, rider, spill } of spills) {
+        spill.settle(r);
+        r.riderPhase = i < 60 ? 'tumble' : i < 90 ? 'standing' : i < 150 ? 'running' : i < 200 ? 'lifting' : 'mounting';
+        if (i > 230) r.state = 'ride';
+        spill.advance(r, STEP);
+        spill.show(bike, rider, nobody, null);
+      }
+      this.bits.update(1);
+    }
+    for (const { spill } of spills) spill.end();
+    const body = new THREE.SphereGeometry(1, 90, 90);
+    for (let i = 0; i < 8; i++) pushIn(ownShape(body), v.set(0, 0, 1), at.set(0, 0, -1), 0.3, 0.8);
+    body.dispose();
+    this.bits.clear();
+    this.world.tidy();
+    this.particles = particles;
   }
 
   leave(): void {
@@ -307,6 +368,7 @@ export class Crashes {
     crowd.watch(race.pedestrians, rigs.people, lie, focus, (s) => around.ensure(s));
     const passing = clutter.follow(focus, race.field, crashing);
 
+    traffic.hammer();
     const steps = this.stepsFor(race, dt);
     // Nobody down and nothing rolling: nothing to work out, so nothing is.
     const busy = passing || crowd.busy || spills.length > 0 || traffic.stirring || this.anythingLoose();

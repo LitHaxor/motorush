@@ -102,9 +102,10 @@ function crash(seed: number, s: number, rng: ReturnType<typeof makeRng>): string
     stage.hips(me.id, hips);
     const pace = hips.distanceTo(before) / DT;
     const at = locate(track, hips.x, hips.z, me.s);
-    // At a roundabout there is a hill of grass that the sums know nothing about.
+    // Inside a roundabout there is a hill of grass that the sums know nothing of.
     // Anywhere else they do, and do not mistake the top of a rail for the floor.
-    const up = hips.y - (track.ringAt(at.s) ? lie.floor(hips, me.s) : lie.floorAt(at.s, at.lateral));
+    const island = track.ringAt(at.s) && at.lateral < 0;
+    const up = hips.y - (island ? lie.floor(hips, me.s) : lie.floorAt(at.s, at.lateral));
     if (up < -0.12) say(`${(-up).toFixed(2)} under the ground at ${i}, ${me.riderPhase}`);
     if (pace > 90) say(`jumped at ${i}, ${me.riderPhase}`);
     // Stopped, that is, and nowhere near the ground.
