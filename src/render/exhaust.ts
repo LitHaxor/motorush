@@ -112,7 +112,7 @@ const BEHIND = /* glsl */ `
   }
 `;
 
-const STEPS = 26;
+const STEPS = 16;
 const JET_VERTEX = /* glsl */ `
   attribute vec2 burning;
   varying vec3 vAt;
