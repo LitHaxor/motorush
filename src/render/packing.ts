@@ -55,7 +55,7 @@ export const NONSENSE = 28;
 /** Smaller than this across and it is not worth the trouble. */
 const SMALLEST = 128;
 /** How many are worked on at once. Each one open is tens of megabytes. */
-const HANDS = 4;
+const HANDS = 8;
 /** How long the card may take over a picture, in milliseconds. */
 const PATIENCE = 6000;
 /** And over working out the shaders, which it has the whole of the download to do. */

@@ -87,7 +87,7 @@ export async function loadTownKit(renderer: THREE.WebGLRenderer, models: Promise
   const { layers, cols } = town.props;
   const sheet = { cols, rows: Math.ceil(layers / cols), count: layers };
   const facing = ['pair', 'cutout'] as const;
-  const [[colour], [bumps, rough], [propColour], [propBumps, propRough], [rooms], people, cars, props] = await Promise.all([
+  const [[colour], [bumps, rough], [propColour], [propBumps, propRough], [rooms], people, cars, props, signs] = await Promise.all([
     orBlank(renderer, names.map((n) => ({ url: `${BASE}/${n}_c.webp` })), names.length, { width: 1024, height: 1024, kinds: ['colour'], blank: [150, 150, 150, 255] }),
     orBlank(renderer, names.map((n) => ({ url: `${BASE}/${n}_n.jpg` })), names.length, { width: 512, height: 512, kinds: facing, blank: [128, 128, 200, 255] }),
     orBlank(renderer, [{ url: `${BASE}/props_c.webp`, ...sheet }], layers, { width: 512, height: 512, kinds: ['colour'], blank: [130, 110, 90, 255] }),
@@ -96,10 +96,10 @@ export async function loadTownKit(renderer: THREE.WebGLRenderer, models: Promise
     loadPeople(renderer),
     loadCars(models),
     loadProps(),
+    // Eight million pixels of it, so worth the same trouble as a photograph.
+    packPicture(drawSigns(), 'colour'),
     simplifierReady(),
   ]);
-  // Eight million pixels of it, so worth the same trouble as a photograph.
-  const signs = await packPicture(drawSigns(), 'colour');
   const made = new Map<string, ReturnType<TownKit['shape']>>();
   return {
     skins: {
