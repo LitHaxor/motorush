@@ -578,8 +578,11 @@ export class World implements AiWorldView {
     // Go down with a patrol on you and it is over. They break off the chase,
     // pull in beside where you fell and wait; you get nicked the moment you
     // are back on the bike, or eventually anyway if you just lie there.
+    //
+    // Only the authority may say so. A guest's patrol is a picture of the host's,
+    // and may well be after somebody else.
     const gap = Math.abs(cop.s - player.s);
-    if (player.state === 'down' && isRiding(cop) && gap < POLICE.arrestRange) {
+    if (this.authority && player.state === 'down' && isRiding(cop) && gap < POLICE.arrestRange) {
       this.arrestPending = true;
     }
     if (this.arrestPending) {

@@ -975,6 +975,26 @@ describe('World: a guest does not decide its own ending', () => {
     expect(w.state).toBe('racing');
   });
 
+  it('does not arrest itself when it falls beside somebody else\'s patrol', () => {
+    // Its own copy of the patrol is a picture of the host's, and who that is after
+    // is the host's to say. Arrested here and nowhere else, a guest has no
+    // controls, no results and nobody who knows.
+    const arrested = (authority: boolean) => {
+      const w = new World({ seed: 34 });
+      startRace(w);
+      race(w, 2, INPUT({ throttle: 1 }));
+      w.authority = authority;
+      const cop = w.spawnCop();
+      cop.s = w.localRacer.s;
+      cop.lateral = w.localRacer.lateral + 2;
+      knockDown(w.localRacer, 1);
+      race(w, 8, INPUT({ throttle: 1 }));
+      return w.isOver;
+    };
+    expect(arrested(true)).toBe(true);
+    expect(arrested(false)).toBe(false);
+  });
+
   it('takes the ending the host hands it, times and all', () => {
     const w = new World({ seed: 33 });
     w.authority = false;
