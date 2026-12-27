@@ -59,7 +59,9 @@ export function createCarFromModel(model: Body, type: CarType, colour: number, g
     bodyMat: material,
     type,
     headlights,
+    braking: 0,
     drive(rolled, brake) {
+      this.braking = brake;
       roll.value = rolled;
       material.emissiveIntensity = brake > 0.05 ? TAIL_BRAKING : TAIL_ON;
     },

@@ -2,14 +2,15 @@
 // air in front of them.
 //
 // A real light costs something on every surface in view, and adding one means
-// recompiling every material, so there is a fixed handful. The player's own
-// headlight is one; the rest are moved from lamp post to lamp post as they come
-// up. Everybody else's beams are only the glow in the air, which is handed to the
-// haze in post.ts: it walks out through the air already, and light in the mist is
-// what a beam is.
+// recompiling every material, so there is a fixed handful, moved from lamp post to
+// lamp post as they come up. What bikes and cars throw on the road is in
+// headlamps.ts. The glow in the air is handed to the haze in post.ts: it walks out
+// through the air already, and light in the mist is what a beam is.
 
 import * as THREE from 'three';
 import type { BikeRig } from './bikemesh';
+import type { CarRig } from './carmesh';
+import { Headlamps, LAMPS, lampSpots, SHINE, type Shining, type Spots } from './headlamps';
 import type { SkyPreset } from './palette';
 
 /** How far off a street lamp is worth a real light, in metres. */
@@ -54,7 +55,7 @@ export class LampPool {
 }
 
 /** How many beams the haze is asked to light at once. */
-export const BEAMS = 10;
+export const BEAMS = 14;
 
 /** Cones of light, in the form the haze wants them. */
 export interface BeamList {
@@ -70,24 +71,25 @@ export interface BeamList {
 const vectors = (): THREE.Vector3[] => Array.from({ length: BEAMS }, () => new THREE.Vector3());
 const HEAD = new THREE.Vector3(0, 0.84, -0.86);
 const TAIL = new THREE.Vector3(0, 0.92, 0.88);
-const AHEAD = new THREE.Vector3(0, -0.05, -1).normalize();
-const BEHIND = new THREE.Vector3(0, -0.12, 1).normalize();
+/** With somebody on it. */
+const BIKE_SIZE = new THREE.Vector3(0.3, 1.45, 0.95);
 const DOWN = new THREE.Vector3(0, -1, 0);
 
 export class Lights {
   readonly group = new THREE.Group();
   readonly beams: BeamList = { count: 0, at: vectors(), toward: vectors(), tint: vectors(), shape: vectors() };
   private readonly pool: LampPool;
-  private readonly head = new THREE.SpotLight(0xfff0d6, 0, 95, 0.4, 0.75, 1.35);
-  private readonly tail = new THREE.PointLight(0xff2a18, 0, 7, 1.8);
+  private readonly lamps = new Headlamps();
   private readonly at = new THREE.Vector3();
-  private readonly own = new THREE.Quaternion();
-  private readonly near: { bike: BikeRig; id: number; gap: number }[] = [];
+  private readonly toward = new THREE.Vector3();
+  private readonly spots = new WeakMap<object, Spots>();
+  private readonly sizes = new Map<CarRig['type'], THREE.Vector3>();
+  private readonly shining: Shining[] = [];
   private night = 0;
 
-  constructor(private readonly lamps: readonly THREE.Vector3[], preset: SkyPreset) {
-    this.pool = new LampPool(lamps, 5);
-    this.group.add(this.pool.group, this.head, this.head.target, this.tail);
+  constructor(posts: readonly THREE.Vector3[], preset: SkyPreset) {
+    this.pool = new LampPool(posts, 5);
+    this.group.add(this.pool.group);
     this.setSky(preset);
   }
 
@@ -107,39 +109,65 @@ export class Lights {
     beams.shape[i]!.set(Math.cos(spread), Math.cos(spread * 0.3), fade);
   }
 
-  update(bikes: Iterable<[number, BikeRig]>, mine: number, braking: number, eye: THREE.Vector3): void {
+  private spotsOf(rig: object, find: () => Spots): Spots {
+    let spots = this.spots.get(rig);
+    if (!spots) this.spots.set(rig, (spots = find()));
+    return spots;
+  }
+
+  private sizeOf({ type }: CarRig): THREE.Vector3 {
+    let size = this.sizes.get(type);
+    if (!size) this.sizes.set(type, (size = new THREE.Vector3(type.width / 2, type.height, type.length / 2)));
+    return size;
+  }
+
+  /** `braking` is the player's own, which nobody else is told. */
+  update(
+    bikes: Iterable<[number, BikeRig]>, cars: Iterable<CarRig>, mine: number, braking: number, camera: THREE.Camera,
+  ): void {
+    const eye = camera.position;
     this.beams.count = 0;
     this.pool.update(eye, this.night);
-    this.near.length = 0;
+
+    const { shining } = this;
+    shining.length = 0;
     for (const [id, bike] of bikes) {
-      if (bike.root.visible) this.near.push({ id, bike, gap: id === mine ? -1 : bike.root.position.distanceTo(eye) });
-    }
-    this.near.sort((a, b) => a.gap - b.gap);
-
-    const toward = new THREE.Vector3();
-    for (const { id, bike, gap } of this.near) {
-      if (gap > 90 || this.beams.count > BEAMS - 4) break;
-      const { lamps } = bike as BikeRig & { lamps?: { head: THREE.Vector3; tail: THREE.Vector3 } };
-      const hard = id === mine ? braking : 0;
+      if (!bike.root.visible) continue;
       bike.chassis.updateWorldMatrix(true, false);
-      bike.chassis.getWorldQuaternion(this.own);
+      const who: Shining = {
+        frame: bike.chassis.matrixWorld,
+        spots: this.spotsOf(bike, () => ({ head: bike.lamps?.head ?? HEAD, half: 0, tail: bike.lamps?.tail ?? TAIL })),
+        size: BIKE_SIZE,
+        power: 0.6,
+        brake: id === mine ? braking : 0,
+      };
+      if (id === mine) shining.unshift(who);
+      else shining.push(who);
+    }
+    for (const car of cars) {
+      if (!car.root.visible) continue;
+      car.root.updateWorldMatrix(true, false);
+      shining.push({
+        frame: car.root.matrixWorld,
+        spots: this.spotsOf(car, () => lampSpots(car.headlights.map((h) => h.position), car.type.length)),
+        size: this.sizeOf(car),
+        power: 1,
+        brake: car.braking,
+      });
+    }
+    this.lamps.update(shining, eye, camera.getWorldDirection(this.toward), this.night);
 
-      this.at.copy(lamps?.head ?? HEAD).applyMatrix4(bike.chassis.matrixWorld);
-      toward.copy(AHEAD).applyQuaternion(this.own);
-      this.beam(this.at, toward, 0.24, 0.05, 1, 0.88, 0.68, 0.5);
-      if (id === mine) {
-        this.head.position.copy(this.at);
-        this.head.target.position.copy(this.at).addScaledVector(toward, 22);
-        this.head.intensity = 1100 * this.night;
-      }
-      this.at.copy(lamps?.tail ?? TAIL).applyMatrix4(bike.chassis.matrixWorld);
-      toward.copy(BEHIND).applyQuaternion(this.own);
-      this.beam(this.at, toward, 0.75, 0.9, 1, 0.09, 0.04, 0.34 + hard * 1.6);
-      if (id === mine) {
-        this.tail.position.copy(this.at);
-        this.tail.position.y += 0.1;
-        this.tail.intensity = (1.6 + hard * 9) * this.night;
-      }
+    // The same ones light the air, in the same order: the list is nearest first.
+    for (let i = 0; i < LAMPS && this.beams.count <= BEAMS - 6; i++) {
+      const share = SHINE.at[i]!.w;
+      if (share <= 0) break;
+      this.at.set(SHINE.at[i]!.x, SHINE.at[i]!.y, SHINE.at[i]!.z);
+      const { x, y, z, w: half } = SHINE.toward[i]!;
+      this.toward.set(x, y - 0.05, z).normalize();
+      this.beam(this.at, this.toward, half ? 0.32 : 0.24, 0.05, 1, 0.88, 0.68, 0.32);
+      this.at.set(SHINE.tail[i]!.x, SHINE.tail[i]!.y, SHINE.tail[i]!.z);
+      this.toward.set(-x, -y - 0.12, -z).normalize();
+      this.beam(this.at, this.toward, 0.75, 0.9, 1, 0.09, 0.04, SHINE.tail[i]!.w * 0.24 / Math.max(0.01, this.night));
     }
     for (const light of this.pool.lights) {
       if (light.intensity > 1) this.beam(light.position, DOWN, 1.0, 0.16, 1, 0.68, 0.36, 0.42 * (light.intensity / (LAMP_POWER * this.night)));
@@ -147,6 +175,6 @@ export class Lights {
   }
 
   dispose(): void {
-    for (const l of [...this.pool.lights, this.head, this.tail]) l.dispose();
+    for (const l of this.pool.lights) l.dispose();
   }
 }

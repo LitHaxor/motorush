@@ -32,6 +32,7 @@ import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
 import { GrassField } from './grass';
+import { installHeadlamps } from './headlamps';
 import { Lights } from './lights';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
@@ -249,6 +250,7 @@ export class GameView {
   private readonly tmpVec2 = new THREE.Vector3();
   private readonly toSun = new THREE.Vector3();
   private readonly tmpSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+  private readonly tmpSlope = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
   private constructor(canvas: HTMLCanvasElement, world: World, opts: GameViewOptions) {
     this.canvas = canvas;
@@ -270,6 +272,7 @@ export class GameView {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     installSoftShadows();
+    installHeadlamps();
 
     this.camera = new THREE.PerspectiveCamera(CAM.baseFov, 16 / 9, 0.3, 5000);
     this.scene.add(this.camera);
@@ -696,7 +699,7 @@ export class GameView {
     this.updateCamera(dt, playerInput);
     this.updateSun();
     this.water?.update(this.time);
-    this.lights?.update(this.bikeRigs, this.world.localRacer.id, this.playerBrake, this.camera.position);
+    this.lights?.update(this.bikeRigs, this.carRigs.values(), this.world.localRacer.id, this.playerBrake, this.camera);
     this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
@@ -845,7 +848,7 @@ export class GameView {
       for (const blob of bike.contactShadows) blob.visible = true;
       bike.chassis.position.set(0, 0, 0);
       bike.chassis.quaternion.identity();
-      bike.chassis.rotation.x = 0;
+      bike.chassis.rotation.x = this.pitchAt(r.s);
       bike.chassis.rotation.y = 0;
       // Lean: positive lean tips to the rider's right, which is -Z rotation.
       const wobble = barWobble(
@@ -1080,11 +1083,18 @@ export class GameView {
     else rig.dispose();
   }
 
+  /** How far a vehicle here has to tip its nose up to have both ends on the road. */
+  private pitchAt(s: number): number {
+    const { track } = this.world;
+    const ahead = track.sampleAt(s + 1.5, this.tmpSlope).y;
+    return Math.atan2(ahead - track.sampleAt(s - 1.5, this.tmpSlope).y, 3);
+  }
+
   private poseCar(rig: CarRig, car: Car): void {
     const p = this.world.track.toWorld(car.s, car.lateral, this.tmpSample);
     rig.root.position.set(p.x, p.y, p.z);
-    // Oncoming cars face the other way down the track.
-    rig.root.rotation.y = p.heading + (car.dir === 1 ? 0 : Math.PI);
+    // Oncoming cars face the other way down the track, and a hill the other way up.
+    rig.root.rotation.set(this.pitchAt(car.s) * car.dir, p.heading + (car.dir === 1 ? 0 : Math.PI), 0, 'YXZ');
     rig.drive(car.s * car.dir, car.brake);
   }
 

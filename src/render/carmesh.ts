@@ -13,6 +13,8 @@ export interface CarRig {
   bodyMat: THREE.MeshStandardMaterial | null;
   type: CarType;
   headlights: THREE.Sprite[];
+  /** How hard it is braking, 0 to 1, for the glow behind it. */
+  braking: number;
   /** Told every frame how far it has rolled, in metres, and how hard it is braking. */
   drive(rolled: number, brake: number): void;
   dispose(): void;
@@ -159,9 +161,12 @@ export function createCarMesh(type: CarType, color: number, model?: Body): CarRi
     bodyMat,
     type,
     headlights,
+    braking: 0,
     // Its lamps are one material shared by every plain car, and its wheels are
-    // featureless, so there is nothing to show for either.
-    drive() {},
+    // featureless, so there is nothing to show for either but the glow.
+    drive(_rolled, brake) {
+      this.braking = brake;
+    },
     dispose() {
       for (const m of materials) m.dispose();
     },
