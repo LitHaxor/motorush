@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { FORK_TRAVEL, FRONT_AXLE, HEADSTOCK, NOSE_DOWN, REAR_AXLE, STEER_AXIS } from './fit';
+import { keepPictures, packPicture } from './packing';
 
 /** What a vertex's `_lamp` means. The same numbers as tools/models writes. */
 export const LAMP = { none: 0, head: 1, tail: 2, blue: 3, red: 4 } as const;
@@ -32,7 +33,7 @@ const PATIENCE = 40_000;
 
 /** Read one of the files tools/models writes, which are packed. */
 export async function loadPacked(url: string): Promise<GLTF> {
-  loader ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  loader ??= keepPictures(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
   let timer = 0;
   try {
     return await Promise.race([
@@ -59,8 +60,11 @@ export async function loadBody(url: string): Promise<Body> {
     if (m.map) material = m;
   });
   if (!material) throw new Error(`nothing to draw in ${url}`);
-  const pictures = [material.map, material.roughnessMap, material.normalMap];
-  for (const t of pictures) if (t) t.anisotropy = 8;
+  const given = [material.map, material.roughnessMap, material.normalMap];
+  for (const t of given) if (t) t.anisotropy = 8;
+  const pictures = await Promise.all(given.map((t, i) => t && packPicture(t, (['colour', 'data', 'directions'] as const)[i]!)));
+  [material.map, material.roughnessMap, material.normalMap] = pictures as [THREE.Texture, THREE.Texture, THREE.Texture];
+  material.metalnessMap = material.roughnessMap;
   return {
     meshes,
     material,
@@ -365,7 +369,7 @@ roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.42), uWet * 0.75);
 // Hide, rubber and moulded plastic all have a grain, and are what is rough.
 const FRAGMENT_GRAIN = /* glsl */ `
 #ifdef USE_NORMALMAP_TANGENTSPACE
-  vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+  vec3 mapN = directionAt(texture2D( normalMap, vNormalMapUv ).xyz);
   #if !defined( FINISH_CAR ) && !defined( FINISH_FAR ) && !defined( USE_CLEARCOAT )
     // Laid on from whichever side it faces, so the pebbles are one size all over.
     vec3 side = abs(vFacing);

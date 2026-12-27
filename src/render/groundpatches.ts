@@ -185,7 +185,7 @@ material.specularF90 *= sheen;`)
 #if defined(GROUND_ROCK) && defined(USE_NORMALMAP_TANGENTSPACE)
   mat3 rockFrame = getTangentFrame(-vViewPosition, nonPerturbedNormal, vRockUv);
   if (rock > 0.0) {
-    vec3 relief = textureGrad(rockNormalMap, vRockUv, rockDx, rockDy).xyz * 2.0 - 1.0;
+    vec3 relief = directionAt(textureGrad(rockNormalMap, vRockUv, rockDx, rockDy).xyz);
     // Softened: at full depth a cliff facing away from a low sun catches it in
     // bright flecks, which glitter as you ride past.
     relief.xy *= 0.6;

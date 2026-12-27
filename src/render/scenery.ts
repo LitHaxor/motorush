@@ -18,7 +18,7 @@ import { expresswayLamps } from './expressway';
 import { islandPlants } from './roundabouts';
 import { hideFromMirror } from './water';
 import { makeSignTexture, makeCheckerTexture, makeZebraTexture, makeBarkTexture } from './textures';
-import { instanceModel, FIRST_BROADLEAF, type ModelLibrary } from './models';
+import { instanceModel, type ModelLibrary } from './models';
 import type { PbrSet } from './assets';
 import { buildTowns, type TownOptions, type Towns } from './city/town';
 import type { Obstacle } from '../sim/obstacles';

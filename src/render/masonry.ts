@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { applyPbr, type PbrSet } from './assets';
+import { loadPicture, type Settings } from './packing';
 import { makePavementTexture } from './textures';
 
 /** Metres one photograph covers, on a side. */
@@ -15,18 +16,19 @@ export interface MasonryTextures {
 
 /** Load the photographs. Without them the same things are built in plain grey. */
 export async function loadMasonry(renderer: THREE.WebGLRenderer): Promise<MasonryTextures> {
-  const loader = new THREE.TextureLoader();
-  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const settings: Settings = {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.RepeatWrapping,
+    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+  };
   const load = async (name: string): Promise<PbrSet | null> => {
     try {
-      const [map, normalMap, armMap] = await Promise.all(['diff', 'nor_gl', 'arm'].map(async (kind) => {
-        const tex = await loader.loadAsync(`/textures/${name}_${kind}.jpg`);
-        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-        tex.anisotropy = anisotropy;
-        tex.colorSpace = kind === 'diff' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        return tex;
-      }));
-      return { map: map!, normalMap: normalMap!, armMap: armMap! };
+      const [map, normalMap, armMap] = await Promise.all([
+        loadPicture(`/textures/${name}_diff.jpg`, 'colour', settings),
+        loadPicture(`/textures/${name}_nor_gl.jpg`, 'directions', settings),
+        loadPicture(`/textures/${name}_arm.jpg`, 'data', settings),
+      ]);
+      return { map, normalMap, armMap };
     } catch (err) {
       console.warn(`[motorush] ${name} textures unavailable, using plain grey`, err);
       return null;

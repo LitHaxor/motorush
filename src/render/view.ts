@@ -38,6 +38,7 @@ import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
 import { LAMP_POWER, Lights } from './lights';
+import { installPacking } from './packing';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
 } from './weather';
@@ -296,6 +297,7 @@ export class GameView {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     installSoftShadows();
     installHeadlamps();
+    installPacking(this.renderer);
 
     this.camera = new THREE.PerspectiveCamera(CAM.baseFov, 16 / 9, 0.3, 5000);
     this.scene.add(this.camera);

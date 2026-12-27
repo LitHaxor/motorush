@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { makeNoise } from '../sim/noise';
 import type { Rng } from '../sim/types';
 import type { TreeSpecies } from './foliage';
+import { loadParts, loadPicture } from './packing';
 import sizes from './plants.json';
 
 /** How much of the height of its frame each plant fills. */
@@ -40,24 +41,28 @@ export const SPECIES: Record<TreeSpecies, Variant[]> = {
 export interface PlantPictures {
   /** Colour, with the shade inside the crown already in it. */
   colour: THREE.Texture;
-  /** Red and green, which way it faces; blue, whether it is there. */
+  /** Red and green, which way it faces. */
   facing: THREE.Texture;
+  /**
+   * Whether it is there. The blue of `facing`, unless that has been packed: it is
+   * too particular to share a block with the other two, and comes back as the red
+   * of a picture of its own.
+   */
+  outline: THREE.Texture;
 }
 
 export type PlantLibrary = Map<string, PlantPictures>;
 
 export async function loadPlants(renderer: THREE.WebGLRenderer): Promise<PlantLibrary | null> {
-  const loader = new THREE.TextureLoader();
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const names = new Set(Object.values(SPECIES).flat().map((v) => v.plant));
   try {
     return new Map(await Promise.all([...names].map(async (name): Promise<[string, PlantPictures]> => {
-      const [colour, facing] = await Promise.all(
-        ['c', 'n'].map((kind) => loader.loadAsync(`/plants/${name}_${kind}.webp`)),
-      );
-      colour!.colorSpace = THREE.SRGBColorSpace;
-      for (const t of [colour!, facing!]) t.anisotropy = anisotropy;
-      return [name, { colour: colour!, facing: facing! }];
+      const [colour, [facing, outline]] = await Promise.all([
+        loadPicture(`/plants/${name}_c.webp`, 'colour', { anisotropy }),
+        loadParts(`/plants/${name}_n.webp`, ['pair', 'cutout'], { anisotropy }),
+      ]);
+      return [name, { colour, facing: facing!, outline: outline! }];
     })));
   } catch (err) {
     console.warn('[motorush] photographed trees unavailable, using drawn ones', err);
@@ -122,35 +127,39 @@ gl_Position = projectionMatrix * mvPosition;
 const CUT_OUT = `
 float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 vec2 cardUv = grain < smoothstep(0.3, 0.7, vBetween) ? vNext : vNear;
-vec2 across = dFdx(vNear) * vec2(textureSize(facingMap, 0));
-vec2 downward = dFdy(vNear) * vec2(textureSize(facingMap, 0));
+vec2 across = dFdx(vNear) * vec2(textureSize(outlineMap, 0));
+vec2 downward = dFdy(vNear) * vec2(textureSize(outlineMap, 0));
 float shrunk = max(0.0, 0.5 * log2(max(dot(across, across), dot(downward, downward))));
 // The picture above this one on the sheet has its trunk along the shared edge,
 // and in a shrunken copy that leaks over.
 if (vRise > 1.0 - 0.0035 * exp2(shrunk)) discard;
-vec3 facingAt = textureGrad(facingMap, cardUv, dFdx(vNear), dFdy(vNear)).rgb;
+float there = textureGrad(outlineMap, cardUv, dFdx(vNear), dFdy(vNear)).OUTLINE;
 // Shrunken copies fade at the edges; thicken them so far-off trees keep leaves.
 // A trace is not a leaf, though: thickened, it is a speck in the sky.
-if (facingAt.b < 0.17 || facingAt.b * (1.0 + shrunk * 0.22) < 0.42) discard;
+if (there < 0.17 || there * (1.0 + shrunk * 0.22) < 0.42) discard;
 `;
 
-export function cardMaterials({ colour, facing }: PlantPictures): {
+export function cardMaterials({ colour, facing, outline }: PlantPictures): {
   surface: THREE.MeshStandardMaterial;
   shadow: THREE.MeshDepthMaterial;
 } {
+  // Which channel of its picture the outline is in: see PlantPictures.
+  const defines = { OUTLINE: outline === facing ? 'b' : 'r' };
   const surface = new THREE.MeshStandardMaterial({ map: colour, roughness: 0.9, metalness: 0 });
+  surface.defines = { ...surface.defines, ...defines };
   surface.onBeforeCompile = (shader) => {
     shader.uniforms.facingMap = { value: facing };
+    shader.uniforms.outlineMap = { value: outline };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${DECLARE}`)
       .replace('#include <begin_vertex>', PLACE)
       .replace('#include <project_vertex>', PROJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2D facingMap;`)
+      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2D facingMap;\nuniform sampler2D outlineMap;`)
       .replace('#include <map_fragment>', `${CUT_OUT}
+vec2 lean = textureGrad(facingMap, cardUv, dFdx(vNear), dFdy(vNear)).xy * 2.0 - 1.0;
 diffuseColor.rgb *= textureGrad(map, cardUv, dFdx(vNear), dFdy(vNear)).rgb * 2.1;`)
       .replace('#include <normal_fragment_begin>', `
-vec2 lean = facingAt.xy * 2.0 - 1.0;
 vec3 leafFacing = vRight * lean.x + vec3(0.0, lean.y, 0.0) + vToEye * sqrt(max(0.05, 1.0 - dot(lean, lean)));
 vec3 normal = normalize((viewMatrix * vec4(leafFacing, 0.0)).xyz);
 vec3 nonPerturbedNormal = normal;`)
@@ -167,14 +176,15 @@ vec3 nonPerturbedNormal = normal;`)
   };
 
   const shadow = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  shadow.defines = defines;
   shadow.onBeforeCompile = (shader) => {
-    shader.uniforms.facingMap = { value: facing };
+    shader.uniforms.outlineMap = { value: outline };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${DECLARE}`)
       .replace('#include <begin_vertex>', PLACE)
       .replace('#include <project_vertex>', PROJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2D facingMap;`)
+      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2D outlineMap;`)
       .replace('#include <map_fragment>', CUT_OUT);
   };
   return { surface, shadow };

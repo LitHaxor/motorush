@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import type { Relief } from './ground';
+import { loadPicture, type Kind } from './packing';
 import { makeRoadTexture, makeGroundTexture, makeDirtTexture } from './textures';
 
 export interface PbrSet {
@@ -34,38 +35,25 @@ export interface GroundTextures {
 
 const BASE = '/textures';
 
-function configure(tex: THREE.Texture, repeat: THREE.Vector2, srgb: boolean, aniso: number): THREE.Texture {
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
+async function loadTile(name: string, kind: Kind, repeat: THREE.Vector2, anisotropy: number): Promise<THREE.Texture> {
+  const tex = await loadPicture(`${BASE}/${name}`, kind, {
+    wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy,
+  });
   tex.repeat.copy(repeat);
-  tex.anisotropy = aniso;
-  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.needsUpdate = true;
   return tex;
 }
 
-function loadOne(loader: THREE.TextureLoader, url: string): Promise<THREE.Texture> {
-  return new Promise((resolve, reject) => {
-    loader.load(url, resolve, undefined, () => reject(new Error(`failed to load ${url}`)));
-  });
-}
-
 async function loadSet(
-  loader: THREE.TextureLoader,
   name: string,
   repeat: THREE.Vector2,
   aniso: number,
 ): Promise<PbrSet> {
   const [map, normalMap, armMap] = await Promise.all([
-    loadOne(loader, `${BASE}/${name}_diff.jpg`),
-    loadOne(loader, `${BASE}/${name}_nor_gl.jpg`),
-    loadOne(loader, `${BASE}/${name}_arm.jpg`),
+    loadTile(`${name}_diff.jpg`, 'colour', repeat, aniso),
+    loadTile(`${name}_nor_gl.jpg`, 'directions', repeat, aniso),
+    loadTile(`${name}_arm.jpg`, 'data', repeat, aniso),
   ]);
-  return {
-    map: configure(map, repeat, true, aniso),
-    normalMap: configure(normalMap, repeat, false, aniso),
-    armMap: configure(armMap, repeat, false, aniso),
-  };
+  return { map, normalMap, armMap };
 }
 
 /**
@@ -92,11 +80,11 @@ function readRelief(texture: THREE.Texture): Relief {
   return { size, depth: depth.map((d) => (d - low) / span - 0.5) };
 }
 
-async function loadRock(loader: THREE.TextureLoader, aniso: number): Promise<RockSet> {
+async function loadRock(aniso: number): Promise<RockSet> {
   const [set, bumps] = await Promise.all([
-    loadSet(loader, 'rock', new THREE.Vector2(1, 1), aniso),
+    loadSet('rock', new THREE.Vector2(1, 1), aniso),
     // A cliff that is only painted is still a cliff.
-    loadOne(loader, `${BASE}/rock_disp.png`).catch(() => null),
+    new THREE.TextureLoader().loadAsync(`${BASE}/rock_disp.png`).catch(() => null),
   ]);
   const relief = bumps ? readRelief(bumps) : null;
   bumps?.dispose();
@@ -128,23 +116,20 @@ export async function loadGroundTextures(
   { grass = '#4a5c33', grassAccent = '#3a4a28' } = {},
 ): Promise<GroundTextures> {
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const loader = new THREE.TextureLoader();
   try {
     const [asphalt, grassSet, gravel, rock, dry] = await Promise.all([
       // Road UVs run 0..1 across the full 18 m width, so repeat to land the
       // asphalt grain at roughly 4 m per tile.
-      loadSet(loader, 'asphalt', new THREE.Vector2(4.5, 4.5), aniso),
-      loadSet(loader, 'grass', new THREE.Vector2(11, 11), aniso),
-      loadSet(loader, 'gravel', new THREE.Vector2(1.5, 6), aniso),
+      loadSet('asphalt', new THREE.Vector2(4.5, 4.5), aniso),
+      loadSet('grass', new THREE.Vector2(11, 11), aniso),
+      loadSet('gravel', new THREE.Vector2(1.5, 6), aniso),
       // Sized by the geometry instead (`rockUv`), and caught on its own: green
       // cliffs are no reason to give up the photographed road with them.
-      loadRock(loader, aniso).catch((err) => {
+      loadRock(aniso).catch((err) => {
         console.warn('[motorush] rock textures unavailable, leaving slopes green', err);
         return null;
       }),
-      loadOne(loader, `${BASE}/dry_diff.jpg`)
-        .then((t) => configure(t, new THREE.Vector2(1, 1), true, aniso))
-        .catch(() => null),
+      loadTile('dry_diff.jpg', 'colour', new THREE.Vector2(1, 1), aniso).catch(() => null),
     ]);
     const all = rock ? [asphalt, grassSet, gravel, rock] : [asphalt, grassSet, gravel];
     return {

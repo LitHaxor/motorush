@@ -13,14 +13,14 @@ describe('photographed plants', () => {
   });
 
   it('hook into the shaders three really ships, for the picture and its shadow', () => {
-    const { surface, shadow } = cardMaterials({ colour: new THREE.Texture(), facing: new THREE.Texture() });
+    const { surface, shadow } = cardMaterials({ colour: new THREE.Texture(), facing: new THREE.Texture(), outline: new THREE.Texture() });
     for (const [material, lib] of [[surface, THREE.ShaderLib.physical], [shadow, THREE.ShaderLib.depth]] as const) {
       const shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} };
       material.onBeforeCompile(shader as never, null as never);
       expect(shader.vertexShader).toContain('toEye');
       expect(shader.vertexShader).not.toContain('#include <begin_vertex>');
       expect(shader.fragmentShader).toContain('discard');
-      expect(shader.fragmentShader).toContain('facingMap');
+      expect(shader.fragmentShader).toContain('outlineMap');
     }
   });
 });

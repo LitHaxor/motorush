@@ -13,31 +13,7 @@ import { CAR_MODELS, carHerd } from './carmodel';
 import { type BikeHerd, Fleet, type Herd, RiderHerd } from './fleet';
 import { loadCrowd, type CrowdKit } from './crowd';
 
-/**
- * The roadside roster. Conifers dominate deliberately - they suit the setting
- * and give the long sightlines their vertical rhythm - with broadleaf types
- * mixed in so the verge is not a monoculture.
- */
-export const TREE_MODELS = [
-  // Conifers
-  'tree_pineTallA', 'tree_pineTallB', 'tree_pineTallC', 'tree_pineTallD',
-  'tree_pineTallA_detailed', 'tree_pineTallB_detailed',
-  'tree_pineTallC_detailed', 'tree_pineTallD_detailed',
-  'tree_pineRoundA', 'tree_pineRoundB', 'tree_pineRoundC',
-  'tree_pineRoundD', 'tree_pineRoundE', 'tree_pineRoundF',
-  'tree_pineDefaultA', 'tree_pineDefaultB',
-  'tree_pineGroundA', 'tree_pineGroundB',
-  'tree_pineSmallA', 'tree_pineSmallB', 'tree_pineSmallC', 'tree_pineSmallD',
-  // Broadleaf
-  'tree_default', 'tree_default_dark',
-  'tree_detailed', 'tree_detailed_dark',
-  'tree_oak', 'tree_oak_dark',
-  'tree_tall', 'tree_thin', 'tree_fat', 'tree_simple', 'tree_small', 'tree_cone',
-] as const;
-
-/** Index into TREE_MODELS at which the broadleaf types start. */
-export const FIRST_BROADLEAF = 22;
-
+/** What boulders are carved from: see boulders.ts. */
 export const ROCK_MODELS = ['rock_largeA', 'rock_smallB', 'rock_tallC'] as const;
 
 /** One drawable piece of a model, with its transform baked relative to the root. */
@@ -57,7 +33,6 @@ export interface LoadedModel {
 }
 
 export interface ModelLibrary {
-  trees: LoadedModel[];
   rocks: LoadedModel[];
   /** The real bikes and riders, or null for the built ones. */
   bike: BikeHerd | null;
@@ -141,14 +116,10 @@ async function optional(url: string): Promise<Body | null> {
   }
 }
 
-async function loadRoadside(): Promise<{ trees: LoadedModel[]; rocks: LoadedModel[] } | null> {
+async function loadRocks(): Promise<LoadedModel[] | null> {
   const loader = new GLTFLoader();
   try {
-    const [trees, rocks] = await Promise.all([
-      Promise.all(TREE_MODELS.map((n) => load(loader, `/models/nature/${n}.glb`, n))),
-      Promise.all(ROCK_MODELS.map((n) => load(loader, `/models/nature/${n}.glb`, n))),
-    ]);
-    return { trees, rocks };
+    return await Promise.all(ROCK_MODELS.map((n) => load(loader, `/models/nature/${n}.glb`, n)));
   } catch (err) {
     console.warn('[motorush] glTF props unavailable, falling back to primitives', err);
     return null;
@@ -158,8 +129,8 @@ async function loadRoadside(): Promise<{ trees: LoadedModel[]; rocks: LoadedMode
 /** Everything loads side by side, and anything missing costs only itself. */
 export async function loadModels(): Promise<ModelLibrary> {
   const names = [...new Set(Object.values(CAR_MODELS).flat())];
-  const [roadside, bike, rider, crowd, vehicles] = await Promise.all([
-    loadRoadside(),
+  const [rocks, bike, rider, crowd, vehicles] = await Promise.all([
+    loadRocks(),
     optional('/models/bike/bike.glb'),
     optional('/models/people/rider.glb'),
     loadCrowd(),
@@ -170,18 +141,16 @@ export async function loadModels(): Promise<ModelLibrary> {
   const bikes = bike && bikeHerd(bike);
   const riders = rider && new RiderHerd(rider);
   const fleet = new Fleet([bikes, riders, ...cars.values()].filter((h) => h !== null));
-  const { trees, rocks } = roadside ?? { trees: [], rocks: [] };
   return {
-    trees,
-    rocks,
+    rocks: rocks ?? [],
     bike: bikes,
     rider: riders,
     crowd,
     cars,
     fleet,
-    ok: roadside !== null,
+    ok: rocks !== null,
     dispose() {
-      for (const m of [...trees, ...rocks]) {
+      for (const m of rocks ?? []) {
         for (const p of m.parts) {
           p.geometry.dispose();
           p.material.dispose();
