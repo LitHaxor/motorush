@@ -4,6 +4,7 @@
 // falls back to the procedural canvas textures and still runs, just flatter.
 
 import * as THREE from 'three';
+import type { Relief } from './ground';
 import { makeRoadTexture, makeGroundTexture, makeDirtTexture } from './textures';
 
 export interface PbrSet {
@@ -11,6 +12,11 @@ export interface PbrSet {
   normalMap: THREE.Texture | null;
   /** AO/Roughness/Metalness packed into R/G/B. */
   armMap: THREE.Texture | null;
+}
+
+export interface RockSet extends PbrSet {
+  /** The bumps in the photograph, for shaping the cliff it is laid on. */
+  relief: Relief | null;
 }
 
 /**
@@ -57,7 +63,7 @@ export interface GroundTextures {
   grass: PbrSet;
   gravel: PbrSet;
   /** For slopes too steep for grass. Null if it did not load: they stay green. */
-  rock: PbrSet | null;
+  rock: RockSet | null;
   /** False when we fell back to the procedural set. */
   pbr: boolean;
   dispose(): void;
@@ -99,6 +105,41 @@ async function loadSet(
   };
 }
 
+/**
+ * Read a displacement map back as numbers.
+ *
+ * It is the mesh that gets displaced, once, while the world is built - not the
+ * graphics card, every frame. So the picture only needs to be as fine as the
+ * mesh, which is thirty-two pixels.
+ */
+function readRelief(texture: THREE.Texture): Relief {
+  const image = texture.image as HTMLImageElement;
+  const size = image.width;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('2D canvas context unavailable');
+  ctx.drawImage(image, 0, 0, size, size);
+  const { data } = ctx.getImageData(0, 0, size, size);
+  const depth = Float32Array.from({ length: size * size }, (_, i) => data[i * 4]);
+  // Displacement maps use whatever part of the range they like. Measure it.
+  const low = Math.min(...depth);
+  const span = Math.max(...depth) - low || 1;
+  return { size, depth: depth.map((d) => (d - low) / span - 0.5) };
+}
+
+async function loadRock(loader: THREE.TextureLoader, aniso: number): Promise<RockSet> {
+  const [set, bumps] = await Promise.all([
+    loadSet(loader, 'rock', new THREE.Vector2(1, 1), aniso),
+    // A cliff that is only painted is still a cliff.
+    loadOne(loader, `${BASE}/rock_disp.png`).catch(() => null),
+  ]);
+  const relief = bumps ? readRelief(bumps) : null;
+  bumps?.dispose();
+  return { ...set, relief };
+}
+
 /** Procedural stand-in so the game never hard-fails on a texture 404. */
 function fallback(grass: string, grassAccent: string): GroundTextures {
   const asphalt = makeRoadTexture();
@@ -133,7 +174,7 @@ export async function loadGroundTextures(
       loadSet(loader, 'gravel', new THREE.Vector2(1.5, 6), aniso),
       // Sized by the geometry instead (`rockUv`), and caught on its own: green
       // cliffs are no reason to give up the photographed road with them.
-      loadSet(loader, 'rock', new THREE.Vector2(1, 1), aniso).catch((err) => {
+      loadRock(loader, aniso).catch((err) => {
         console.warn('[motorush] rock textures unavailable, leaving slopes green', err);
         return null;
       }),

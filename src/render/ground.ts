@@ -1,0 +1,441 @@
+// The land beside the road: its shape, and the mesh it is drawn as.
+//
+// The two are kept together because they are not the same thing. The shape is a
+// smooth function; the mesh runs straight between a limited number of points,
+// and on a mountainside that is metres away. Everything that stands on the
+// ground asks this file where the ground is, and gets the drawn one.
+//
+// Built in sections a hundred-odd metres long, so the ones behind you cost
+// nothing, and only the steep ones are cut finely enough to carry a cliff.
+
+import * as THREE from 'three';
+import { TRACK } from '../sim/config';
+import { clamp } from '../sim/mathx';
+import { makeNoise } from '../sim/noise';
+import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
+import type { Track } from '../sim/track';
+
+/**
+ * How far the ground is built behind the start line. The grid sits at s=0 and
+ * the chase camera a few metres behind that, so without a run-up the bottom of
+ * the screen during the countdown is just open sky.
+ */
+export const START_RUNUP = 120;
+
+/** Height above the road surface at a point beside it. */
+export type ElevateFn = (s: number, lateral: number) => number;
+
+// ------------------------------------------------------------------- shape
+
+/**
+ * 0 on the verge, 1 once you are `over` metres past `from`. Squared, so the
+ * ground beside the road stays flat and the landscape climbs further out.
+ */
+const rise = (lateral: number, from: number, over: number): number => {
+  const t = Math.min(1, Math.max(0, Math.abs(lateral) - from) / over);
+  return t * t;
+};
+
+/** Stepped paddy terraces: flat platforms falling away from the road. */
+function paddyProfile(lateral: number): number {
+  const d = Math.max(0, Math.abs(lateral) - 16);
+  // Each terrace is 26 m wide and drops 0.7 m from the one before it.
+  return -Math.floor(d / 26) * 0.7 - 0.25;
+}
+
+/** Ground falling away into the sea on one side of the road. */
+function coastProfile(lateral: number, side: number, drop: number): number {
+  const out = lateral * side; // positive on the seaward side
+  if (out <= 0) {
+    // Inland: a low bank rising away from the road.
+    return Math.min(4, Math.max(0, -out - 18) * 0.12);
+  }
+  // Beach, then seabed.
+  const beach = Math.max(0, out - 16);
+  return -Math.min(drop + 3, beach * 0.22);
+}
+
+/**
+ * Terrain height for the whole track, blended between biomes. Returns an
+ * offset from the road surface, so 0 is level with the tarmac.
+ */
+export function makeTerrainElevation(biomes: readonly BiomeSegment[], seed: number): ElevateFn {
+  const land = makeNoise(seed ^ 0x1a4d);
+  const rock = makeNoise(seed ^ 0xc4a6);
+  /** Folding noise at zero turns its smooth crossings into sharp crests. */
+  const crest = (s: number, lateral: number): number =>
+    1 - 2 * Math.abs(rock.at(s / 210, lateral / 330));
+
+  // The mesh asks for a whole row at one `s` before moving on, and what country
+  // it is in does not change across the row.
+  const survey = (s: number) => ({
+    s,
+    city: blendAt(biomes, s, 'city'),
+    hills: blendAt(biomes, s, 'hills'),
+    paddy: blendAt(biomes, s, 'paddy'),
+    jungle: blendAt(biomes, s, 'jungle'),
+    mountain: blendAt(biomes, s, 'mountain'),
+    village: blendAt(biomes, s, 'village'),
+    coast: coastAt(biomes, s),
+  });
+  let here = survey(0);
+
+  return (s, lateral) => {
+    if (here.s !== s) here = survey(s);
+    const { city, hills, paddy, jungle, mountain, village, coast } = here;
+
+    const rolling = rise(lateral, 16, 45)
+      * (land.at(s / 230, lateral / 300) * 18 + land.at(s / 90 + 40, lateral / 260 + 7) * 6);
+
+    // Country rolling, flattened through town, the paddies and the village.
+    let h = rolling * (1 - city) * (1 - paddy * 0.9) * (1 - village * 0.55);
+
+    // Hills: the same land, considerably louder, with a line of crests on it.
+    if (hills > 0) {
+      h += (rolling * 1.4 + crest(s, lateral) * 20 * rise(lateral, 18, 40)) * hills;
+    }
+
+    // Jungle sits in a shallow valley, which closes the sightlines in.
+    if (jungle > 0) {
+      const d = Math.max(0, Math.abs(lateral) - 15);
+      h += Math.min(1, d / 30) * 6 * jungle;
+    }
+
+    // Mountains: steep walls rising close to the road, so it reads as a pass
+    // cut through rather than open hills.
+    if (mountain > 0) {
+      const d = Math.max(0, Math.abs(lateral) - 20);
+      const climb = Math.min(1, d / 55);
+      const wall = climb * climb * (52 + rock.along(s / 300 + 60) * 24);
+      h += (wall + crest(s, lateral) * 20 * climb) * mountain;
+    }
+
+    if (paddy > 0) h += (paddyProfile(lateral) - h) * paddy;
+    if (coast.blend > 0 && coast.side !== 0) {
+      h += (coastProfile(lateral, coast.side, TRACK.coastDrop) - h) * coast.blend;
+    }
+    return h;
+  };
+}
+
+// ------------------------------------------------------------ displacement
+
+/** How far in or out each part of the rock photograph stands, -0.5..0.5. */
+export interface Relief {
+  size: number;
+  /** Row by row from the top of the picture, as an image is. */
+  depth: Float32Array;
+}
+
+/** Read the relief at a texture coordinate, smoothly and with wrapping. */
+function reliefAt({ size, depth }: Relief, u: number, v: number): number {
+  const x = (u - Math.floor(u)) * size - 0.5;
+  // Texture coordinates count up from the bottom, pictures down from the top.
+  const y = (Math.ceil(v) - v) * size - 0.5;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const ease = (t: number): number => t * t * (3 - 2 * t);
+  const fx = ease(x - ix);
+  const fy = ease(y - iy);
+  const px = (dx: number, dy: number): number =>
+    depth[((iy + dy + size) % size) * size + ((ix + dx + size) % size)]!;
+  const top = px(0, 0) + (px(1, 0) - px(0, 0)) * fx;
+  const low = px(0, 1) + (px(1, 1) - px(0, 1)) * fx;
+  return top + (low - top) * fy;
+}
+
+/** How much cliff one rock texture covers, in metres. It is a photo of 20 m. */
+export const ROCK_TILE = 20;
+/** Metres from the photograph's deepest crack to its proudest bulge. */
+const RELIEF_DEPTH = 2.4;
+/**
+ * Broad buttresses and gullies on top of that. The photograph repeats every
+ * twenty metres, and so would a cliff shaped by nothing else.
+ */
+const BUTTRESS = 1.5;
+
+// -------------------------------------------------------------------- mesh
+
+const ROW = 3;
+const SECTION_ROWS = 40;
+/** Rows over which a cliff's extra detail fades in from a plain section. */
+const FADE_ROWS = 8;
+
+/** Bands across the land, in metres from the centreline. 0 is the road's edge. */
+const PLAIN = [0, 26, 31, 36, 43, 50, 60, 70, 85, 100, 120, 145, 170, 200, 230, 260];
+/** The same again with the climb cut finely enough to show relief. */
+const STEEP = [...PLAIN, 28.5, 33.5, 38.5, 41, 45.5, 48, 52.5, 55, 57.5, 62.5, 65, 67.5, 73, 76, 80,
+  90, 95, 110].sort((a, b) => a - b);
+/** Rise over run, across the slope, past which a section is worth cutting finely. */
+const STEEP_FROM = 0.55;
+
+export interface GroundSection {
+  geometry: THREE.BufferGeometry;
+  /** -1 left of the road, 1 right of it. */
+  side: -1 | 1;
+  rows: number;
+  cols: number;
+  fromS: number;
+  step: number;
+  /** Distance from the centreline of column `c`, counted outward, at `s`. */
+  laterals(s: number, c: number): number;
+}
+
+export interface Ground {
+  chunks: GroundSection[];
+  heightAt: ElevateFn;
+  /** Straight up out of the ground, for things that lie on a slope. */
+  normalAt(s: number, lateral: number): THREE.Vector3;
+}
+
+/** A stretch of one side, all cut the same way. */
+interface Run {
+  first: number;
+  last: number;
+  bands: readonly number[];
+  heights: Float32Array;
+  /** Where each band falls on each row, in metres from the centreline. */
+  out: Float32Array;
+  /** Distance over the ground from the road, for laying rock on. */
+  up: Float32Array;
+}
+
+export function buildGround(
+  track: Track,
+  biomes: readonly BiomeSegment[],
+  relief: Relief | null,
+): Ground {
+  const shape = makeTerrainElevation(biomes, track.seed);
+  /**
+   * The land is shaped by how far it is from the road, and a split moves the
+   * road's edge out. Measured from the centreline, a widened road was cut into
+   * the hillside with a gap left behind it.
+   */
+  const elevate: ElevateFn = (s, lateral) =>
+    shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.medianAt(s)));
+  const buttress = makeNoise(track.seed ^ 0xb077);
+  const total = Math.ceil((track.length + START_RUNUP) / ROW);
+  const sAt = (row: number): number => Math.min(track.length, row * ROW - START_RUNUP);
+
+  /**
+   * Where a band falls at this point: pushed out by a fork, and held in on the
+   * inside of a bend.
+   *
+   * Lines square to a curving road all cross at the centre of the curve. Land
+   * laid out along them past that point comes back the other way, inside out -
+   * so on that side it eases to a stop short of it.
+   */
+  const reach = (band: number, s: number, side: number): number => {
+    const edge = track.edgeAt(s) + track.shoulder;
+    const out = band === 0 ? edge + 0.4 : Math.max(band, edge + 2);
+    const inward = -side * track.curvatureAt(s);
+    if (inward <= 0) return out;
+    const k = (out * inward) / 0.85;
+    return out / Math.sqrt(Math.sqrt(1 + k * k * k * k));
+  };
+
+  /** Height at a distance out, read off one row of a run. */
+  const along = (run: Run, row: number, out: number): number => {
+    const { bands, heights } = run;
+    const start = (row - run.first) * bands.length;
+    let c = 1;
+    while (c < bands.length - 1 && run.out[start + c] < out) c++;
+    const a = run.out[start + c - 1];
+    const b = run.out[start + c];
+    const t = clamp((out - a) / (b - a), 0, 1);
+    return heights[start + c - 1] + (heights[start + c] - heights[start + c - 1]) * t;
+  };
+
+  /** Lift rock off the slope it lies on by as much as the photograph stands out. */
+  const displace = (run: Run, side: number, photo: Relief, fade: (row: number) => number): void => {
+    const cols = run.bands.length;
+    const rows = run.last - run.first + 1;
+    const flat = run.heights.slice();
+    for (let r = 0; r < rows; r++) {
+      const s = sAt(run.first + r);
+      const back = Math.max(0, r - 1);
+      const on = Math.min(rows - 1, r + 1);
+      for (let c = 1; c < cols - 1; c++) {
+        const i = r * cols + c;
+        const across = (flat[i + 1] - flat[i - 1])
+          / (run.out[i + 1] - run.out[i - 1]);
+        const down = (flat[on * cols + c] - flat[back * cols + c]) / ((on - back) * ROW);
+        const facing = 1 / Math.sqrt(1 + across * across + down * down);
+        const bare = clamp((0.86 - facing) / 0.12, 0, 1);
+        if (bare === 0) continue;
+        const v = run.up[i];
+        const stands = reliefAt(photo, s / ROCK_TILE, v / ROCK_TILE) * RELIEF_DEPTH
+          + buttress.at(s / 27, v / 13 + side * 50) * BUTTRESS;
+        // Out of the slope, expressed as height: the steeper, the more of it.
+        run.heights[i] += (stands * bare * fade(run.first + r)) / Math.max(0.5, facing);
+      }
+    }
+  };
+
+  const survey = (side: -1 | 1): Run[] => {
+    const plain: Run = {
+      first: 0, last: total, bands: PLAIN,
+      heights: new Float32Array((total + 1) * PLAIN.length),
+      out: new Float32Array((total + 1) * PLAIN.length),
+      up: new Float32Array(0),
+    };
+    const steep = new Array<boolean>(Math.ceil(total / SECTION_ROWS)).fill(false);
+    for (let row = 0; row <= total; row++) {
+      const s = sAt(row);
+      const start = row * PLAIN.length;
+      for (let c = 0; c < PLAIN.length; c++) {
+        const out = reach(PLAIN[c], s, side);
+        plain.out[start + c] = out;
+        plain.heights[start + c] = elevate(s, side * out);
+        if (c === 0) continue;
+        const slope = (plain.heights[start + c] - plain.heights[start + c - 1])
+          / (out - plain.out[start + c - 1]);
+        if (Math.abs(slope) > STEEP_FROM) {
+          steep[Math.min(steep.length - 1, Math.floor(row / SECTION_ROWS))] = true;
+        }
+      }
+    }
+
+    const runs: Run[] = [];
+    for (let i = 0; i < steep.length;) {
+      let j = i + 1;
+      while (j < steep.length && steep[j] === steep[i]) j++;
+      const first = i * SECTION_ROWS;
+      const last = Math.min(total, j * SECTION_ROWS);
+      const bands = steep[i] ? STEEP : PLAIN;
+      const size = (last - first + 1) * bands.length;
+      const run: Run = {
+        first, last, bands,
+        heights: new Float32Array(size), out: new Float32Array(size), up: new Float32Array(size),
+      };
+
+      // Where this meets a plain stretch it has to lie along the plain one's
+      // edge, so its own detail comes in over the first few rows.
+      const fade = (row: number): number => Math.min(
+        first === 0 ? 1 : (row - first) / FADE_ROWS,
+        last === total ? 1 : (last - row) / FADE_ROWS,
+        1,
+      );
+      for (let row = first; row <= last; row++) {
+        const s = sAt(row);
+        const start = (row - first) * bands.length;
+        for (let c = 0; c < bands.length; c++) {
+          const out = reach(bands[c], s, side);
+          run.out[start + c] = out;
+          const coarse = along(plain, row, out);
+          run.heights[start + c] = steep[i]
+            ? coarse + (elevate(s, side * out) - coarse) * fade(row)
+            : coarse;
+          if (c > 0) {
+            run.up[start + c] = run.up[start + c - 1] + Math.hypot(
+              out - run.out[start + c - 1], run.heights[start + c] - run.heights[start + c - 1],
+            );
+          }
+        }
+      }
+      if (steep[i] && relief) displace(run, side, relief, fade);
+      runs.push(run);
+      i = j;
+    }
+    return runs;
+  };
+
+  const land = { left: survey(-1), right: survey(1) };
+
+  const heightAt: ElevateFn = (s, lateral) => {
+    const out = Math.abs(lateral);
+    const side = lateral < 0 ? -1 : 1;
+    // Inside the first band is road and island.
+    if (out < reach(0, s, side)) return elevate(s, lateral);
+    const at = clamp((s + START_RUNUP) / ROW, 0, total);
+    const row = Math.min(total - 1, Math.floor(at));
+    const runs = lateral < 0 ? land.left : land.right;
+    const run = runs.find((r) => row < r.last)!;
+    const a = along(run, row, out);
+    return a + (along(run, row + 1, out) - a) * (at - row);
+  };
+
+  const p = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+  const place = (s: number, lateral: number, height: number): THREE.Vector3 => {
+    track.toWorld(s, lateral, p);
+    return new THREE.Vector3(p.x, p.y + height, p.z);
+  };
+
+  const section = (run: Run, side: -1 | 1, first: number, last: number): GroundSection => {
+    const cols = run.bands.length;
+    const rows = last - first + 1;
+    // One extra row at each end, so the light at a join is worked out from the
+    // ground on both sides of it.
+    const grid: THREE.Vector3[][] = [];
+    for (let row = first - 1; row <= last + 1; row++) {
+      const inside = row >= run.first && row <= run.last;
+      const s = row > total ? track.length + ROW : row * ROW - START_RUNUP;
+      grid.push(run.bands.map((band, c) => {
+        const out = reach(band, s, side);
+        const height = inside
+          ? run.heights[(row - run.first) * cols + c]
+          : heightAt(s, side * out);
+        return place(inside ? sAt(row) : s, side * out, height);
+      }));
+    }
+
+    const position = new Float32Array(rows * cols * 3);
+    const normal = new Float32Array(rows * cols * 3);
+    const uv = new Float32Array(rows * cols * 2);
+    const rockUv = new Float32Array(rows * cols * 2);
+    const index: number[] = [];
+    const down = new THREE.Vector3();
+    const across = new THREE.Vector3();
+    for (let r = 0; r < rows; r++) {
+      const s = sAt(first + r);
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        grid[r + 1][c].toArray(position, i * 3);
+        down.subVectors(grid[r + 2][c], grid[r][c]);
+        across.subVectors(grid[r + 1][Math.min(cols - 1, c + 1)], grid[r + 1][Math.max(0, c - 1)]);
+        across.multiplyScalar(side).cross(down).normalize().toArray(normal, i * 3);
+        uv[i * 2] = (run.bands[c] || track.halfWidth + track.shoulder) / 40;
+        uv[i * 2 + 1] = s / 40;
+        rockUv[i * 2] = s / ROCK_TILE;
+        rockUv[i * 2 + 1] = run.up[(first + r - run.first) * cols + c] / ROCK_TILE;
+        if (r === rows - 1 || c === cols - 1) continue;
+        // Facing up on both sides of the road, though the columns run outward
+        // on each and so in opposite directions.
+        const [a, b] = side > 0 ? [i, i + 1] : [i + 1, i];
+        index.push(a, b, a + cols, b, b + cols, a + cols);
+      }
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geometry.setAttribute('rockUv', new THREE.BufferAttribute(rockUv, 2));
+    geometry.setIndex(index);
+    geometry.computeBoundingSphere();
+    return {
+      geometry, side, rows, cols, fromS: sAt(first), step: ROW,
+      laterals: (s, c) => reach(run.bands[c], s, side),
+    };
+  };
+
+  const chunks: GroundSection[] = [];
+  for (const side of [-1, 1] as const) {
+    for (const run of side < 0 ? land.left : land.right) {
+      for (let row = run.first; row < run.last; row += SECTION_ROWS) {
+        chunks.push(section(run, side, row, Math.min(run.last, row + SECTION_ROWS)));
+      }
+    }
+  }
+
+  return {
+    chunks,
+    heightAt,
+    normalAt(s, lateral) {
+      const at = (ds: number, dl: number): THREE.Vector3 =>
+        place(s + ds, lateral + dl, heightAt(s + ds, lateral + dl));
+      const along = at(1, 0).sub(at(-1, 0));
+      return at(0, 1).sub(at(0, -1)).cross(along).normalize();
+    },
+  };
+}

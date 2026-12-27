@@ -30,12 +30,15 @@ import { PED } from '../sim/pedestrians';
 import { STANDING, walkPose, type WalkPose } from './walk';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
+import { buildGround } from './ground';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
   loadFacadeTextures, loadGroundTextures, type FacadeTextures, type GroundTextures,
 } from './assets';
 import { loadModels, CAR_MODELS, type ModelLibrary } from './models';
-import { loadFoliageAtlas, buildTreeVariants, buildGrassTuft, type TreeVariant } from './foliage';
+import {
+  buildTreeVariants, buildTurf, loadFoliageAtlas, type TreeVariant, type TurfKit,
+} from './foliage';
 import { type NameTag, makeNameTag, updateNameTag } from './nametag';
 
 export type QualityLevel = 'low' | 'high';
@@ -206,7 +209,7 @@ export class GameView {
   private facades: FacadeTextures = { sets: [], pbr: false, dispose() {} };
   private models!: ModelLibrary;
   private treeVariants: TreeVariant[] = [];
-  private grassTuft: TreeVariant | null = null;
+  private turf: TurfKit | null = null;
 
   // Scratch objects reused every frame to keep the GC quiet.
   private readonly tmpVec = new THREE.Vector3();
@@ -255,7 +258,7 @@ export class GameView {
     view.facades = facades;
     const foliageRng = makeRng(world.seed ^ 0x5eed);
     view.treeVariants = buildTreeVariants(foliage, foliageRng);
-    view.grassTuft = buildGrassTuft(foliage, foliageRng);
+    view.turf = buildTurf(foliage, foliageRng);
     view.setupScene();
     view.buildWorld();
     (window as unknown as { __rbView?: GameView }).__rbView = view;
@@ -318,7 +321,8 @@ export class GameView {
   /** Build everything that depends on the current track. */
   private buildWorld(): void {
     const world = this.world;
-    this.road = buildRoad(world.track, this.preset, this.textures, world.biomes);
+    const ground = buildGround(world.track, world.biomes, this.textures.rock?.relief ?? null);
+    this.road = buildRoad(world.track, this.preset, this.textures, ground, world.biomes);
     this.scene.add(this.road.group);
 
     // The seed, not the world's generator. Drawing from the shared one let the
@@ -327,7 +331,7 @@ export class GameView {
     // texture the other had.
     this.scenery = buildScenery(
       world.track, world.seed, this.preset, this.models,
-      world.biomes, this.treeVariants, this.grassTuft, this.facades, world.obstacles,
+      world.biomes, ground, this.treeVariants, this.turf, this.facades, world.obstacles,
       this.textures.rock,
     );
     this.scene.add(this.scenery.group);
@@ -1117,6 +1121,7 @@ export class GameView {
     if (this.scenery) {
       this.scenery.mountains.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.scenery.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
+      this.road?.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
     }
 
     // Brake lights follow the player's actual input.
@@ -1156,6 +1161,12 @@ export class GameView {
     this.textures.dispose();
     this.facades.dispose();
     this.models.dispose();
+    for (const v of this.treeVariants) {
+      v.geometry.dispose();
+      v.texture.dispose();
+    }
+    for (const g of this.turf?.clumps ?? []) g.dispose();
+    this.turf?.texture.dispose();
     this.composer.dispose();
     disposeBikeGeometry();
     disposeCarGeometry();

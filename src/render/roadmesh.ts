@@ -3,22 +3,16 @@
 
 import * as THREE from 'three';
 import { CITY, TRACK } from '../sim/config';
-import { makeNoise } from '../sim/noise';
 import type { Track } from '../sim/track';
 import type { SkyPreset } from './palette';
 import {
   makeMarkingsTexture, makeCheckerTexture, makeGuardrailTexture, makePavementTexture,
 } from './textures';
 import { applyPbr, type GroundTextures } from './assets';
+import { cullByDistance, type DistanceCull } from './cull';
+import { START_RUNUP, type ElevateFn, type Ground } from './ground';
 import { makePatchTexture, patchGround, PATCH_TINTS } from './groundpatches';
-import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
-
-/**
- * How far the ground is built behind the start line. The grid sits at s=0 and
- * the chase camera a few metres behind that, so without a run-up the bottom of
- * the screen during the countdown is just open sky.
- */
-export const START_RUNUP = 120;
+import type { BiomeSegment } from '../sim/biomes';
 
 export interface Band {
   /** Constant offset, or one that varies along the track (the median does). */
@@ -61,8 +55,6 @@ export function withKerbFaces(bands: Band[], drop: number | ((s: number) => numb
     { ...last, lift: drop },
   ];
 }
-
-export type ElevateFn = (s: number, lateral: number) => number;
 
 /**
  * Build a strip that follows the track. `bands` are lateral offsets across the
@@ -121,176 +113,10 @@ export function ribbonGeometry(
   return geo;
 }
 
-/**
- * 0 on the verge, 1 once you are `over` metres past `from`. Squared, so the
- * ground beside the road stays flat and the landscape climbs further out.
- */
-const rise = (lateral: number, from: number, over: number): number => {
-  const t = Math.min(1, Math.max(0, Math.abs(lateral) - from) / over);
-  return t * t;
-};
-
-/** Stepped paddy terraces: flat platforms falling away from the road. */
-function paddyProfile(_s: number, lateral: number): number {
-  const d = Math.max(0, Math.abs(lateral) - 16);
-  // Each terrace is 26 m wide and drops 0.7 m from the one before it.
-  return -Math.floor(d / 26) * 0.7 - 0.25;
-}
-
-/** Ground falling away into the sea on one side of the road. */
-function coastProfile(lateral: number, side: number, drop: number): number {
-  const out = lateral * side; // positive on the seaward side
-  if (out <= 0) {
-    // Inland: a low bank rising away from the road.
-    return Math.min(4, Math.max(0, -out - 18) * 0.12);
-  }
-  // Beach, then seabed.
-  const beach = Math.max(0, out - 16);
-  return -Math.min(drop + 3, beach * 0.22);
-}
-
-/**
- * Terrain height for the whole track, blended between biomes. Returns an
- * offset from the road surface, so 0 is level with the tarmac.
- *
- * Every feature is broad sideways and busier along the road. The mesh has only
- * a handful of bands across it, so sideways detail would be lost anyway.
- */
-export function makeTerrainElevation(biomes: readonly BiomeSegment[], seed: number): ElevateFn {
-  const land = makeNoise(seed ^ 0x1a4d);
-  const rock = makeNoise(seed ^ 0xc4a6);
-  /** Folding noise at zero turns its smooth crossings into sharp crests. */
-  const crest = (s: number, lateral: number): number =>
-    1 - 2 * Math.abs(rock.at(s / 210, lateral / 330));
-
-  return (s, lateral) => {
-    const rolling = rise(lateral, 16, 45)
-      * (land.at(s / 230, lateral / 300) * 18 + land.at(s / 90 + 40, lateral / 260 + 7) * 6);
-
-    const city = blendAt(biomes, s, 'city');
-    const hills = blendAt(biomes, s, 'hills');
-    const paddy = blendAt(biomes, s, 'paddy');
-    const jungle = blendAt(biomes, s, 'jungle');
-    const mountain = blendAt(biomes, s, 'mountain');
-    const village = blendAt(biomes, s, 'village');
-    const { side, blend: coast } = coastAt(biomes, s);
-
-    // Country rolling, flattened through town, the paddies and the village.
-    let h = rolling * (1 - city) * (1 - paddy * 0.9) * (1 - village * 0.55);
-
-    // Hills: the same land, considerably louder, with a line of crests on it.
-    if (hills > 0) {
-      h += (rolling * 1.4 + crest(s, lateral) * 20 * rise(lateral, 18, 40)) * hills;
-    }
-
-    // Jungle sits in a shallow valley, which closes the sightlines in.
-    if (jungle > 0) {
-      const d = Math.max(0, Math.abs(lateral) - 15);
-      h += Math.min(1, d / 30) * 6 * jungle;
-    }
-
-    // Mountains: steep walls rising close to the road, so it reads as a pass
-    // cut through rather than open hills.
-    if (mountain > 0) {
-      const d = Math.max(0, Math.abs(lateral) - 20);
-      const climb = Math.min(1, d / 55);
-      const wall = climb * climb * (52 + rock.along(s / 300 + 60) * 24);
-      h += (wall + crest(s, lateral) * 20 * climb) * mountain;
-    }
-
-    if (paddy > 0) h += (paddyProfile(s, lateral) - h) * paddy;
-    if (coast > 0 && side !== 0) {
-      h += (coastProfile(lateral, side, TRACK.coastDrop) - h) * coast;
-    }
-    return h;
-  };
-}
-
-/** The strips of ground on one side of the road, from the shoulder outward. */
-export function terrainBands(track: Track, sign: number): Band[] {
-  const shoulderEdge = track.halfWidth + track.shoulder;
-  return [
-    // Inner edge tracks the road, so it stays put against the shoulder
-    // however far a fork pushes the carriageways apart.
-    { lateral: (s: number) => sign * (track.edgeAt(s) + track.shoulder + 0.4), u: (shoulderEdge + 0.4) / 40 },
-    // Extra bands near the road keep the hills from looking like folded paper.
-    ...[26, 36, 50, 70, 100, 145, 200, 260].map((v) => ({
-      lateral: (s: number) => sign * Math.max(v, track.edgeAt(s) + track.shoulder + 2),
-      u: v / 40,
-    })),
-  ];
-}
-
-/** How much cliff one rock texture covers, in metres. It is a photo of 20 m. */
-export const ROCK_TILE = 20;
-
-/**
- * Give a terrain ribbon texture coordinates for rock, measured over the ground
- * itself rather than across the map, so a steep face is not a stretched one.
- *
- * Counted outward from the road, because that is the end people see up close:
- * the far end is where any unevenness from row to row adds up.
- */
-export function addRockUvs(geo: THREE.BufferGeometry, cols: number, innermost: 'first' | 'last'): void {
-  const at = geo.getAttribute('position');
-  const rows = at.count / cols;
-  const uvs = new Float32Array(at.count * 2);
-  const inner = innermost === 'first' ? 0 : cols - 1;
-  const outward = innermost === 'first' ? 1 : -1;
-  const here = new THREE.Vector3();
-  const last = new THREE.Vector3();
-  let along = 0;
-  for (let r = 0; r < rows; r++) {
-    const start = r * cols + inner;
-    if (r > 0) {
-      along += here.fromBufferAttribute(at, start).distanceTo(last.fromBufferAttribute(at, start - cols));
-    }
-    let up = 0;
-    for (let c = 0; c < cols; c++) {
-      const i = start + c * outward;
-      here.fromBufferAttribute(at, i);
-      if (c > 0) up += here.distanceTo(last);
-      last.copy(here);
-      uvs[i * 2] = along / ROCK_TILE;
-      uvs[i * 2 + 1] = up / ROCK_TILE;
-    }
-  }
-  geo.setAttribute('rockUv', new THREE.BufferAttribute(uvs, 2));
-}
-
-/**
- * Height of the ground as it is DRAWN, which is what anything standing on it
- * needs. The mesh runs straight between its bands, and in the hills that is
- * metres away from the curve it is approximating.
- */
-export function makeGroundHeight(track: Track, biomes: readonly BiomeSegment[]): ElevateFn {
-  const elevate = makeTerrainElevation(biomes, track.seed);
-  const sides = { left: terrainBands(track, -1), right: terrainBands(track, 1) };
-  return (s, lateral) => {
-    const bands = lateral < 0 ? sides.left : sides.right;
-    const outer = bands.findIndex((b) => Math.abs(bandAt(b, s)) > Math.abs(lateral));
-    // Inside the first band is road and island, past the last is out of sight.
-    if (outer < 1) return elevate(s, lateral);
-    const a = bandAt(bands[outer - 1], s);
-    const b = bandAt(bands[outer], s);
-    const from = elevate(s, a);
-    return from + (elevate(s, b) - from) * ((lateral - a) / (b - a));
-  };
-}
-
-/** Straight up out of the ground at this spot, for things that lie on a slope. */
-export function groundNormal(track: Track, ground: ElevateFn, s: number, lateral: number): THREE.Vector3 {
-  const at = (ds: number, dl: number): THREE.Vector3 => {
-    const p = track.toWorld(s + ds, lateral + dl);
-    return new THREE.Vector3(p.x, p.y + ground(s + ds, lateral + dl), p.z);
-  };
-  const along = at(1, 0).sub(at(-1, 0));
-  const across = at(0, 1).sub(at(0, -1));
-  return across.cross(along).normalize();
-}
-
 export interface RoadHandle {
   group: THREE.Group;
+  /** Hide the stretches of land the fog has already swallowed. */
+  cull: DistanceCull;
   dispose(): void;
 }
 
@@ -343,9 +169,9 @@ export function buildRoad(
   track: Track,
   _preset: SkyPreset,
   textures: GroundTextures,
+  ground: Ground,
   biomes: readonly BiomeSegment[] = [],
 ): RoadHandle {
-  const elevate = makeTerrainElevation(biomes, track.seed);
   const group = new THREE.Group();
   group.name = 'road';
   const patches = makePatchTexture(track.seed);
@@ -541,20 +367,19 @@ export function buildRoad(
   const grassMat = new THREE.MeshStandardMaterial({ roughness: 1 });
   applyPbr(grassMat, textures.grass, { normalScale: 0.9, roughness: 1 });
   patchGround(grassMat, patches, PATCH_TINTS.grass, textures.rock);
-  for (const sign of [-1, 1]) {
-    const bands = terrainBands(track, sign);
-    if (sign < 0) bands.reverse();
-    const geo = ribbonGeometry(track, bands, 40, elevate, SPLIT_STEP * 2);
-    addRockUvs(geo, bands.length, sign < 0 ? 'last' : 'first');
-    const mesh = new THREE.Mesh(geo, grassMat);
+  const land = ground.chunks.map(({ geometry }) => {
+    const mesh = new THREE.Mesh(geometry, grassMat);
     mesh.receiveShadow = true;
+    mesh.name = 'land';
     group.add(mesh);
-    disposables.push(geo);
-  }
+    disposables.push(geometry);
+    return mesh;
+  });
   disposables.push(grassMat);
 
   return {
     group,
+    cull: cullByDistance(land),
     dispose() {
       for (const d of disposables) d.dispose();
     },
@@ -754,6 +579,8 @@ export function buildPaddies(
     const to = Math.min(track.length, seg.to + 40);
 
     for (const sign of [-1, 1]) {
+      // Out with the road's edge where it splits, as the land under them is.
+      const out = (lateral: number) => (s: number) => sign * (lateral + track.medianAt(s));
       // Four terraces stepping away from the road on each side.
       for (let tier = 0; tier < 4; tier++) {
         const near = inner + tier * TERRACE;
@@ -764,8 +591,8 @@ export function buildPaddies(
         const waterGeo = ribbonGeometry(
           track,
           sign < 0
-            ? [{ lateral: -far + 1.2, u: 0 }, { lateral: -near - 1.2, u: 1 }]
-            : [{ lateral: near + 1.2, u: 0 }, { lateral: far - 1.2, u: 1 }],
+            ? [{ lateral: out(far - 1.2), u: 0 }, { lateral: out(near + 1.2), u: 1 }]
+            : [{ lateral: out(near + 1.2), u: 0 }, { lateral: out(far - 1.2), u: 1 }],
           30,
           () => height + 0.08,
           8,
@@ -780,8 +607,8 @@ export function buildPaddies(
         const bundGeo = ribbonGeometry(
           track,
           sign < 0
-            ? [{ lateral: -far - 0.9, u: 0 }, { lateral: -far + 0.9, u: 1 }]
-            : [{ lateral: far - 0.9, u: 0 }, { lateral: far + 0.9, u: 1 }],
+            ? [{ lateral: out(far + 0.9), u: 0 }, { lateral: out(far - 0.9), u: 1 }]
+            : [{ lateral: out(far - 0.9), u: 0 }, { lateral: out(far + 0.9), u: 1 }],
           10,
           () => height + 0.3,
           8,

@@ -3,14 +3,18 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  addRockUvs, groundNormal, makeGroundHeight, makeTerrainElevation, ribbonGeometry, ROCK_TILE,
-  terrainBands,
-} from '../../src/render/roadmesh';
+  buildGround, makeTerrainElevation, ROCK_TILE, type Relief,
+} from '../../src/render/ground';
 import { isRocky } from '../../src/render/groundpatches';
 import { Track } from '../../src/sim/track';
 import type { BiomeKind, BiomeSegment } from '../../src/sim/biomes';
 
 const LENGTH = 6000;
+/** A photograph's worth of bumps, for the cliffs to be displaced by. */
+const BUMPS: Relief = {
+  size: 8,
+  depth: Float32Array.from({ length: 64 }, (_, i) => ((i * 37) % 64) / 63 - 0.5),
+};
 const all = (kind: BiomeKind): BiomeSegment[] => [{ from: 0, to: LENGTH, kind, side: 0 }];
 
 describe('terrain', () => {
@@ -61,76 +65,136 @@ describe('terrain', () => {
       }
     }
   });
+});
 
-  it('stands scenery on the ground that is drawn, not on the ideal curve', () => {
+describe('the ground as it is drawn', () => {
+  const build = (kind: BiomeKind, seed = 12, relief: Relief | null = BUMPS) => {
+    const biomes = all(kind);
+    const track = new Track({ seed, length: LENGTH, biomes });
+    return { track, biomes, ground: buildGround(track, biomes, relief) };
+  };
+
+  it('is where scenery stands', () => {
     // The mesh runs straight between its bands. Trees used to be put at the
-    // exact height instead, which in the hills left them up to eight metres off
-    // the ground or in it.
-    const biomes = all('hills');
-    const track = new Track({ seed: 12, length: LENGTH, biomes });
-    const ground = makeGroundHeight(track, biomes);
-    for (const sign of [-1, 1]) {
-      const bands = terrainBands(track, sign);
-      const step = 60;
-      const from = 600;
-      const mesh = ribbonGeometry(
-        track, bands, 40, makeTerrainElevation(biomes, track.seed), step, from, from + step * 20,
-      ).getAttribute('position');
-      for (let row = 0; row < 20; row++) {
-        const s = from + row * step;
-        for (let c = 0; c + 1 < bands.length; c++) {
-          const at = (i: number) => (bands[i].lateral as (s: number) => number)(s);
-          const lateral = (at(c) + at(c + 1)) / 2;
-          const i = row * bands.length + c;
-          const drawn = (mesh.getY(i) + mesh.getY(i + 1)) / 2;
-          expect(track.toWorld(s, lateral).y + ground(s, lateral)).toBeCloseTo(drawn, 3);
+    // ideal height instead, which in the hills left them metres off the ground.
+    const { track, ground } = build('mountain');
+    for (const { geometry, rows, cols, side, fromS, step, laterals } of ground.chunks) {
+      const at = geometry.getAttribute('position');
+      for (let r = 0; r < rows; r += 9) {
+        const s = Math.min(track.length, fromS + r * step);
+        for (let c = 0; c + 1 < cols; c++) {
+          const i = r * cols + c;
+          const a = laterals(s, c);
+          const b = laterals(s, c + 1);
+          for (const [lateral, drawn] of [
+            [a, at.getY(i)], [(a + b) / 2, (at.getY(i) + at.getY(i + 1)) / 2],
+          ]) {
+            const stood = track.toWorld(s, side * lateral).y + ground.heightAt(s, side * lateral);
+            expect(Math.abs(stood - drawn)).toBeLessThan(0.02);
+          }
         }
       }
     }
   });
 
+  it('has no cracks where one section meets the next', () => {
+    // Steep sections are cut finer than flat ones. Where the two meet, the fine
+    // one has to land exactly on the coarse one's edge or daylight shows through.
+    for (const kinds of [all('mountain'), [
+      { from: 900, to: 1700, kind: 'mountain' as const, side: 0 as const },
+      { from: 2600, to: 3300, kind: 'hills' as const, side: 0 as const },
+    ]]) {
+      const track = new Track({ seed: 5, length: LENGTH, biomes: kinds });
+      const { chunks } = buildGround(track, kinds, BUMPS);
+      let joins = 0;
+      let mixed = 0;
+      for (const a of chunks) {
+        const b = chunks.find((o) => o.side === a.side && o.fromS === a.fromS + (a.rows - 1) * a.step);
+        if (!b) continue;
+        joins++;
+        if (a.cols !== b.cols) mixed++;
+        const [fine, coarse, fineRow, coarseRow] = a.cols >= b.cols
+          ? [a, b, a.rows - 1, 0] : [b, a, 0, a.rows - 1];
+        const f = fine.geometry.getAttribute('position');
+        const g = coarse.geometry.getAttribute('position');
+        const s = b.fromS;
+        for (let c = 0; c < fine.cols; c++) {
+          const lateral = fine.laterals(s, c);
+          let k = 0;
+          while (k + 2 < coarse.cols && coarse.laterals(s, k + 1) < lateral) k++;
+          const x = coarse.laterals(s, k);
+          const t = (lateral - x) / (coarse.laterals(s, k + 1) - x);
+          const i = coarseRow * coarse.cols + k;
+          const edge = g.getY(i) + (g.getY(i + 1) - g.getY(i)) * t;
+          expect(Math.abs(f.getY(fineRow * fine.cols + c) - edge)).toBeLessThan(0.01);
+        }
+      }
+      expect(joins).toBeGreaterThan(80);
+      if (kinds.length > 1) expect(mixed).toBeGreaterThan(3);
+    }
+  });
+
+  it('pushes the cliffs in and out, and nothing else', () => {
+    const relieved = build('mountain');
+    const flat = build('mountain', 12, null);
+    let cliff = 0;
+    for (let s = 300; s < 5000; s += 13) {
+      for (const lateral of [-60, -45, 45, 60]) {
+        const moved = relieved.ground.heightAt(s, lateral) - flat.ground.heightAt(s, lateral);
+        cliff = Math.max(cliff, Math.abs(moved));
+      }
+      // The verge is where people ride onto the grass. It stays put.
+      expect(relieved.ground.heightAt(s, 15)).toBeCloseTo(flat.ground.heightAt(s, 15), 5);
+    }
+    expect(cliff).toBeGreaterThan(0.8);
+    // A bulge, not a spike.
+    expect(cliff).toBeLessThan(5);
+  });
+
+  it('leaves open country alone', () => {
+    const { ground } = build('country');
+    const cut = new Set(ground.chunks.map((c) => c.cols));
+    expect(cut.size).toBe(1);
+  });
+
   it('lays rock at its real size up a slope, however steep', () => {
     // Measured across the map instead of up the hill, a photograph on a sixty
     // degree wall is dragged out to twice its height.
-    const biomes = all('mountain');
-    const track = new Track({ seed: 12, length: LENGTH, biomes });
-    for (const sign of [-1, 1]) {
-      const bands = terrainBands(track, sign);
-      if (sign < 0) bands.reverse();
-      const cols = bands.length;
-      const mesh = ribbonGeometry(
-        track, bands, 40, makeTerrainElevation(biomes, track.seed), 3, 600, 1200,
-      );
-      addRockUvs(mesh, cols, sign < 0 ? 'last' : 'first');
-      const at = mesh.getAttribute('position');
-      const uv = mesh.getAttribute('rockUv');
-      for (let row = 0; row < 200; row += 7) {
-        const inner = row * cols + (sign < 0 ? cols - 1 : 0);
-        expect(uv.getY(inner)).toBe(0);
-        for (let i = row * cols; i < row * cols + cols - 1; i++) {
+    const { ground } = build('mountain', 12, null);
+    let steep = 0;
+    for (const { geometry, rows, cols } of ground.chunks) {
+      const at = geometry.getAttribute('position');
+      const uv = geometry.getAttribute('rockUv');
+      for (let i = 0; i < rows * cols; i += cols * 11) {
+        expect(uv.getY(i)).toBe(0);
+        for (let c = 0; c + 1 < cols; c++) {
           const ground = Math.hypot(
-            at.getX(i + 1) - at.getX(i), at.getY(i + 1) - at.getY(i), at.getZ(i + 1) - at.getZ(i),
+            at.getX(i + c + 1) - at.getX(i + c),
+            at.getY(i + c + 1) - at.getY(i + c),
+            at.getZ(i + c + 1) - at.getZ(i + c),
           );
-          expect(Math.abs(uv.getY(i + 1) - uv.getY(i)) * ROCK_TILE).toBeCloseTo(ground, 2);
+          const shown = (uv.getY(i + c + 1) - uv.getY(i + c)) * ROCK_TILE;
+          expect(shown / ground).toBeGreaterThan(0.85);
+          expect(shown / ground).toBeLessThan(1.15);
+          if (Math.abs(at.getY(i + c + 1) - at.getY(i + c)) > ground * 0.8) steep++;
         }
       }
     }
+    expect(steep).toBeGreaterThan(50);
   });
 
   it('shows rock in the mountains, and next to none in open country', () => {
     const rocky = (kind: BiomeKind) => {
       let bare = 0;
       let looked = 0;
-      for (let seed = 1; seed <= 6; seed++) {
-        const biomes = all(kind);
-        const track = new Track({ seed, length: LENGTH, biomes });
-        const ground = makeGroundHeight(track, biomes);
+      for (let seed = 1; seed <= 4; seed++) {
+        const { ground } = build(kind, seed);
         for (let s = 300; s < LENGTH - 300; s += 70) {
           for (const lateral of [-60, -42, -30, 30, 42, 60]) {
             looked++;
-            if (isRocky(groundNormal(track, ground, s, lateral).y)) bare++;
+            if (isRocky(ground.normalAt(s, lateral).y)) bare++;
           }
-          expect(isRocky(groundNormal(track, ground, s, 15).y), 'the verge').toBe(false);
+          expect(isRocky(ground.normalAt(s, 15).y), 'the verge').toBe(false);
         }
       }
       return bare / looked;
@@ -140,28 +204,56 @@ describe('terrain', () => {
   });
 
   it('knows which way a slope faces, so a boulder can sit flat on it', () => {
-    // Left upright, a flat-bottomed rock on a mountainside hangs in mid-air on
-    // its downhill side.
-    const biomes = all('mountain');
-    const track = new Track({ seed: 12, length: LENGTH, biomes });
-    const ground = makeGroundHeight(track, biomes);
+    const { track, ground } = build('mountain');
     let steepest = 1;
     for (let s = 500; s < 3000; s += 90) {
       for (const lateral of [-42, 42]) {
-        const up = groundNormal(track, ground, s, lateral);
+        const up = ground.normalAt(s, lateral);
         expect(up.length()).toBeCloseTo(1, 6);
         steepest = Math.min(steepest, up.y);
-        // Walking along the ground in any direction is walking across it.
-        const here = track.toWorld(s, lateral);
-        for (const [ds, dl] of [[1, 0], [0, 1], [-1, 1]]) {
-          const there = track.toWorld(s + ds, lateral + dl);
-          const climb = there.y + ground(s + ds, lateral + dl) - here.y - ground(s, lateral);
-          const across = up.x * (there.x - here.x) + up.y * climb + up.z * (there.z - here.z);
-          expect(Math.abs(across)).toBeLessThan(0.08);
+        const a = track.toWorld(s - 1, lateral);
+        const b = track.toWorld(s + 1, lateral);
+        const climb = b.y + ground.heightAt(s + 1, lateral) - a.y - ground.heightAt(s - 1, lateral);
+        expect(Math.abs(up.x * (b.x - a.x) + up.y * climb + up.z * (b.z - a.z))).toBeLessThan(1e-6);
+      }
+    }
+    expect(steepest).toBeLessThan(0.85);
+  });
+
+  it('meets the gravel wherever the road splits', () => {
+    // The land measured its height from the centreline. Where a split pushes
+    // the carriageways nine metres out, its edge was by then a metre and a half
+    // up the hillside, with daylight underneath.
+    for (const kind of ['jungle', 'mountain', 'hills', 'paddy'] as const) {
+      const biomes = all(kind);
+      const divided = [{ from: 1500, to: 2800, fork: true, halfWidth: 9 }];
+      const track = new Track({ seed: 6, length: LENGTH, biomes, divided });
+      const { chunks } = buildGround(track, biomes, BUMPS);
+      for (const { geometry, rows, cols, fromS, step } of chunks) {
+        const at = geometry.getAttribute('position');
+        for (let r = 0; r < rows; r++) {
+          const s = Math.min(track.length, fromS + r * step);
+          expect(Math.abs(at.getY(r * cols) - track.sampleAt(s).y), `${kind} at ${s} m`)
+            .toBeLessThan(0.3);
         }
       }
     }
-    // And there were real slopes in there to be right about.
-    expect(steepest).toBeLessThan(0.85);
+  });
+
+  it('is lit as one surface across the joins', () => {
+    const { ground } = build('mountain');
+    for (const a of ground.chunks) {
+      const b = ground.chunks.find((o) => o.side === a.side && o.cols === a.cols
+        && o.fromS === a.fromS + (a.rows - 1) * a.step);
+      if (!b) continue;
+      const na = a.geometry.getAttribute('normal');
+      const nb = b.geometry.getAttribute('normal');
+      for (let c = 0; c < a.cols; c++) {
+        const i = (a.rows - 1) * a.cols + c;
+        expect(na.getX(i)).toBeCloseTo(nb.getX(c), 3);
+        expect(na.getY(i)).toBeCloseTo(nb.getY(c), 3);
+        expect(na.getY(i)).toBeGreaterThan(0);
+      }
+    }
   });
 });

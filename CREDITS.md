@@ -27,13 +27,14 @@ is what keeps a lit room behind the glass rather than a glow on the brickwork.
 Colour is kept at 1K and the normal and roughness maps at 512: surface detail
 on a building two hundred metres away is not worth six megabytes on a phone.
 
-### Trees
+### Trees and turf
 
-Whole-tree cut-outs are not something the CC0 libraries carry, so the trees are
-composited at runtime: real photographed conifer sprays and broadleaf sprigs
-are drawn tier by tier into a tree-shaped billboard (`src/render/foliage.ts`),
-then rendered on crossed alpha-cut planes. Twelve canopy variants, tinted
-per-instance, cost two draw calls each for the whole track.
+Whole-tree cut-outs are not something the CC0 libraries carry, but leaf sheets
+are. A couple of dozen photographed leaves are arranged into a clump at runtime
+and the clump is cut out as one card (`src/render/foliage.ts`); some seventy
+cards make a crown. The verges are four such clumps of grass, weeds and flowers,
+instanced by the thousand. Distant copies are thickened as they shrink so a wood
+does not thin out to bare twigs, and the sun comes through the leaves.
 
 Each set ships as colour + normal + a packed AO/roughness/metalness map,
 downscaled and re-encoded for the web (~3.8 MB total).

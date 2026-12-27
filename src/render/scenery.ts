@@ -9,7 +9,9 @@ import type { Rng, PickupKind } from '../sim/types';
 import type { SkyPreset } from './palette';
 import { stoneBoulder } from './boulders';
 import { isRocky } from './groundpatches';
-import { groundNormal, makeGroundHeight, ribbonGeometry, START_RUNUP, type Band } from './roadmesh';
+import { cullByDistance, type DistanceCull } from './cull';
+import { START_RUNUP, type Ground } from './ground';
+import { ribbonGeometry, type Band } from './roadmesh';
 import {
   makeSignTexture, makeFacadeTexture, makeWindowLightsTexture, makeCheckerTexture,
   makeZebraTexture, makeBarkTexture,
@@ -21,7 +23,9 @@ import { makeRng } from '../sim/mathx';
 import { chordBow, islandDepth, maxChordLength } from './siting';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { inCity, biomeAt, coastAt, type BiomeSegment } from '../sim/biomes';
-import type { TreeVariant, TreeSpecies } from './foliage';
+import {
+  leafMaterial, scatterTurf, type TreeSpecies, type TreeVariant, type TurfKit,
+} from './foliage';
 
 export interface SceneryHandle {
   group: THREE.Group;
@@ -32,7 +36,7 @@ export interface SceneryHandle {
    * alone will not do it: the view is a long thin cone, so a tree four
    * kilometres up the road sits squarely inside it and draws in full.
    */
-  cull(cameraX: number, cameraZ: number, radius: number): void;
+  cull: DistanceCull;
   dispose(): void;
 }
 
@@ -63,6 +67,9 @@ function groundAt(
  * falls outside the frustum, big enough not to bury the driver in draw calls.
  */
 const CHUNK = 200;
+const TURF_CHUNK = 60;
+/** Where turf has shrunk away to nothing, in metres. */
+const TURF_REACH = 120;
 
 /**
  * Split an instanced mesh into a grid of smaller ones so the frustum can throw
@@ -77,7 +84,7 @@ const CHUNK = 200;
  * and the ones you cannot see cost nothing in either the main pass or the
  * shadow pass.
  */
-function chunkInstances(mesh: THREE.InstancedMesh): THREE.InstancedMesh[] {
+function chunkInstances(mesh: THREE.InstancedMesh, chunkSize = CHUNK): THREE.InstancedMesh[] {
   if (mesh.count <= 8) return [mesh];
 
   const m = new THREE.Matrix4();
@@ -85,7 +92,7 @@ function chunkInstances(mesh: THREE.InstancedMesh): THREE.InstancedMesh[] {
   for (let i = 0; i < mesh.count; i++) {
     mesh.getMatrixAt(i, m);
     // elements[12] and [14] are the translation's x and z.
-    const key = `${Math.floor(m.elements[12] / CHUNK)},${Math.floor(m.elements[14] / CHUNK)}`;
+    const key = `${Math.floor(m.elements[12] / chunkSize)},${Math.floor(m.elements[14] / chunkSize)}`;
     const found = buckets.get(key);
     if (found) found.push(i);
     else buckets.set(key, [i]);
@@ -134,6 +141,7 @@ function chunkInstances(mesh: THREE.InstancedMesh): THREE.InstancedMesh[] {
  * buildings from everybody else in the room.
  */
 const SCENERY_SALT = 0x51ce;
+const TURF_SALT = 0x70f5;
 /** Tree *appearance* draws from here, so a missing atlas cannot move a wall. */
 const FOLIAGE_SALT = 0xf01a;
 
@@ -143,8 +151,9 @@ export function buildScenery(
   preset: SkyPreset,
   models: ModelLibrary,
   biomes: readonly BiomeSegment[],
+  ground: Ground,
   treeVariants: readonly TreeVariant[] = [],
-  grassTuft: TreeVariant | null = null,
+  turf: TurfKit | null = null,
   /** Photographed building fronts. Empty means the drawn ones are used. */
   facades: FacadeTextures = { sets: [], pbr: false, dispose() {} },
   /** Where the simulation says the trees are. Drawn, not decided, here. */
@@ -163,7 +172,7 @@ export function buildScenery(
   const maxMedian = track.divided.reduce((m, d) => Math.max(m, d.halfWidth), 0);
   const edge = track.halfWidth + track.shoulder + maxMedian;
   const edgeAt = (s: number) => track.edgeAt(s) + track.shoulder;
-  const elevate = makeGroundHeight(track, biomes);
+  const elevate = ground.heightAt;
 
   // ---------------------------------------------------------------- trees
   // What grows where. Each biome draws from its own list of species, which is
@@ -256,9 +265,10 @@ export function buildScenery(
         const pos = groundAt(track, spot.s, spot.lateral, elevate);
         dummy.position.copy(pos);
         dummy.rotation.set(0, spot.rot, 0);
-        // Palms have tall bare trunks; the rest are mostly hidden by canopy.
-        const slim = 1;
-        dummy.scale.set(spot.height * slim, spot.height, spot.height * slim);
+        // Stops inside the leaves: the canopy no longer hides a full pole.
+        const conifer = treeVariants[spot.kind].species === 'conifer';
+        const girth = spot.height * (conifer ? 0.55 : 0.85);
+        dummy.scale.set(girth, spot.height * (conifer ? 0.86 : 0.66), girth);
         dummy.updateMatrix();
         trunks.setMatrixAt(i, dummy.matrix);
       });
@@ -270,14 +280,7 @@ export function buildScenery(
       const spots = buckets[vi];
       if (!spots.length) return;
 
-      const mat = new THREE.MeshStandardMaterial({
-        map: variant.texture,
-        alphaTest: 0.4,
-        side: THREE.FrontSide,
-        roughness: 0.95,
-        metalness: 0,
-      });
-
+      const mat = leafMaterial(variant.texture);
       const mesh = new THREE.InstancedMesh(variant.geometry, mat, spots.length);
       mesh.castShadow = false;
       mesh.frustumCulled = false;
@@ -294,64 +297,46 @@ export function buildScenery(
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       instancedMeshes.push(mesh);
-      disposables.push(variant.geometry, mat, variant.texture);
+      // The leaves themselves are kept: the next race plants the same trees.
+      disposables.push(mat);
     });
   }
 
   // ----------------------------------------------------------------- turf
   // Ground texture alone reads as painted on at speed; actual blades catching
-  // the light beside the road are what sell it.
-  if (grassTuft) {
-    const tufts: { s: number; lateral: number; size: number; rot: number; tint: number }[] = [];
-    for (let s = -START_RUNUP; s < track.length; s += rng.range(1.6, 4.2)) {
-      const biome = biomeAt(biomes, s);
-      if (biome === 'city') continue;
-      const sea = coastAt(biomes, s);
-      const lush = biome === 'jungle' || biome === 'paddy' ? 3 : 1;
-      for (let i = 0; i < lush; i++) {
-        const sign = rng.chance(0.5) ? -1 : 1;
-        if (sea.blend > 0.4 && sign === sea.side) continue;
-        tufts.push({
-          s: s + rng.range(-1.5, 1.5),
-          // Thickest right at the verge, thinning out away from the road.
-          lateral: sign * (edge + 0.4 + Math.pow(rng(), 1.7) * 26),
-          size: rng.range(0.5, 1.3),
-          rot: rng() * Math.PI,
-          tint: rng.range(0.7, 1.15),
-        });
-      }
-    }
-
-    const mat = new THREE.MeshStandardMaterial({
-      map: grassTuft.texture,
-      alphaTest: 0.38,
-      side: THREE.FrontSide,
-      roughness: 1,
-      metalness: 0,
+  // the light beside the road are what sell it. Four clumps, thousands of times.
+  const turfMeshes: THREE.InstancedMesh[] = [];
+  if (turf) {
+    // A generator of its own, so turf failing to load cannot move the houses.
+    const clumps = scatterTurf(makeRng((seed ^ TURF_SALT) >>> 0), {
+      from: -START_RUNUP,
+      to: track.length,
+      edgeAt,
+      keep: (s, lateral) => {
+        if (inCity(biomes, s)) return false;
+        const sea = coastAt(biomes, s);
+        if (sea.blend > 0.4 && Math.sign(lateral) === sea.side) return false;
+        return Math.abs(lateral) < 22 || !isRocky(ground.normalAt(s, lateral).y);
+      },
     });
-    // Weeded afterwards, not skipped above: a draw the generator does not make
-    // would move everything placed after it.
-    const rooted = tufts.filter(
-      (t) => Math.abs(t.lateral) < 20 || !isRocky(groundNormal(track, elevate, t.s, t.lateral).y),
-    );
-    const mesh = new THREE.InstancedMesh(grassTuft.geometry, mat, rooted.length);
-    mesh.castShadow = false;
-    mesh.frustumCulled = false;
-    const tintColour = new THREE.Color();
-    rooted.forEach((tuft, i) => {
-      const pos = groundAt(track, tuft.s, tuft.lateral, elevate);
-      dummy.position.copy(pos);
-      dummy.rotation.set(0, tuft.rot, 0);
-      dummy.scale.setScalar(tuft.size);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      tintColour.setRGB(tuft.tint * 0.92, tuft.tint, tuft.tint * 0.78);
-      mesh.setColorAt(i, tintColour);
+    const mat = leafMaterial(turf.texture, { fadeAt: TURF_REACH });
+    const tint = new THREE.Color();
+    turf.clumps.forEach((geometry, kind) => {
+      const spots = clumps.filter((c) => c.kind === kind);
+      if (!spots.length) return;
+      const mesh = new THREE.InstancedMesh(geometry, mat, spots.length);
+      mesh.receiveShadow = true;
+      spots.forEach((c, i) => {
+        dummy.position.copy(groundAt(track, c.s, c.lateral, elevate));
+        dummy.rotation.set(0, c.rot, 0);
+        dummy.scale.setScalar(c.size);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        mesh.setColorAt(i, tint.setRGB(c.tint * 0.6, c.tint * 0.78, c.tint * 0.42));
+      });
+      turfMeshes.push(mesh);
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    instancedMeshes.push(mesh);
-    disposables.push(grassTuft.geometry, mat, grassTuft.texture);
+    disposables.push(mat);
   }
 
   // ---------------------------------------------------------------- rocks
@@ -369,7 +354,8 @@ export function buildScenery(
   }
 
   if (models.ok && models.rocks.length) {
-    const buckets: THREE.Matrix4[][] = models.rocks.map(() => []);
+    const boulders = rock ? models.rocks.map((m) => stoneBoulder(m, rock)) : models.rocks;
+    const buckets: THREE.Matrix4[][] = boulders.map(() => []);
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const v = new THREE.Vector3();
@@ -378,21 +364,20 @@ export function buildScenery(
     const tilt = new THREE.Quaternion();
     rockPlacements.forEach((r, i) => {
       const idx = i % models.rocks.length;
-      const model = models.rocks[idx];
       const pos = groundAt(track, r.s, r.lateral, elevate);
-      const unit = model.size.y > 0.001 ? (r.scale * 1.4) / model.size.y : 1;
+      const { size } = boulders[idx];
+      const unit = size.y > 0.001 ? (r.scale * 1.4) / size.y : 1;
       v.set(pos.x, pos.y, pos.z);
       // Laid on the slope, or the downhill side hangs in the air.
-      tilt.setFromUnitVectors(up, groundNormal(track, elevate, r.s, r.lateral));
+      tilt.setFromUnitVectors(up, ground.normalAt(r.s, r.lateral));
       q.setFromAxisAngle(up, r.rot).premultiply(tilt);
       sc.setScalar(unit);
       buckets[idx].push(m4.compose(v, q, sc).clone());
     });
-    models.rocks.forEach((model, i) => {
+    boulders.forEach((boulder, i) => {
+      if (rock) for (const p of boulder.parts) disposables.push(p.geometry, p.material);
       if (!buckets[i].length) return;
-      const dressed = rock ? stoneBoulder(model, rock) : model;
-      instancedMeshes.push(...instanceModel(dressed, buckets[i], { receiveShadow: true }));
-      if (rock) for (const p of dressed.parts) disposables.push(p.geometry, p.material);
+      instancedMeshes.push(...instanceModel(boulder, buckets[i], { receiveShadow: true }));
     });
   } else {
     const rockGeo = new THREE.IcosahedronGeometry(1, 0);
@@ -794,33 +779,25 @@ export function buildScenery(
 
   // Chunk last, once every instance is placed: the whole point is a tight
   // bounding sphere per chunk, which needs the final positions.
-  const chunked = instancedMeshes.flatMap(chunkInstances);
-  group.add(...chunked);
-
-  // Cached so the per-frame cull is a flat loop over numbers, not a traverse.
-  const spheres = chunked.map((m) => {
-    if (!m.boundingSphere) m.computeBoundingSphere();
-    return m.boundingSphere!;
-  });
+  const chunked = instancedMeshes.flatMap((m) => chunkInstances(m));
+  // Turf is tiny and there is a great deal of it, so it goes in small pieces
+  // and is dropped long before the fog would have taken it.
+  const turfed = turfMeshes.flatMap((m) => chunkInstances(m, TURF_CHUNK));
+  group.add(...chunked, ...turfed);
+  const cullScenery = cullByDistance(chunked);
+  const cullTurf = cullByDistance(turfed, TURF_REACH);
 
   return {
     group,
     mountains,
-    cull(cameraX: number, cameraZ: number, radius: number) {
-      for (let i = 0; i < chunked.length; i++) {
-        const c = spheres[i].center;
-        const dx = c.x - cameraX;
-        const dz = c.z - cameraZ;
-        // Compare squared distances, and let the chunk's own radius extend its
-        // reach so nothing pops while part of it is still in the clear.
-        const reach = radius + spheres[i].radius;
-        chunked[i].visible = dx * dx + dz * dz <= reach * reach;
-      }
+    cull(x, z, radius) {
+      cullScenery(x, z, radius);
+      cullTurf(x, z, radius);
     },
     dispose() {
       for (const d of disposables) d.dispose();
       for (const m of instancedMeshes) m.dispose();
-      for (const m of chunked) m.dispose();
+      for (const m of [...chunked, ...turfMeshes, ...turfed]) m.dispose();
     },
   };
 }
