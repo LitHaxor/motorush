@@ -173,7 +173,7 @@ describe('World: outcomes', () => {
     race(w, 0.5);
     const sBefore = w.rivals[0].s;
     const after = w.step(DT * 30, INPUT());
-    expect(after).toHaveLength(0);
+    expect(after.filter((e) => e.type === 'raceEnd')).toHaveLength(0);
     expect(w.rivals[0].s).toBeGreaterThan(sBefore); // rivals ride on
   });
 
@@ -1044,6 +1044,29 @@ describe('World: being out of the race is not being out of the room', () => {
     // They ride on, and the board that shows them keeps moving.
     expect(w.rivals.every((r, i) => r.s > behind[i])).toBe(true);
     expect(w.fieldStillRacing).toBe(true);
+  });
+
+  it.each(['wasted', 'busted'] as const)('gives everybody else a finish time after you are %s offline', (how) => {
+    // The board said the race was still on, and nobody was running it: the rest
+    // of the grid idled over the line and were all listed as never finishing.
+    const w = new World({ seed: 9 });
+    startRace(w);
+    race(w, 25, INPUT({ throttle: 0.6 }));
+    expect(w.state).toBe('racing');
+    if (how === 'busted') w.concludeLocal('busted');
+    else {
+      w.localRacer.health = 0;
+      w.localRacer.state = 'ride';
+      w.step(DT, INPUT());
+    }
+    expect(w.state).toBe(how);
+
+    let seconds = 0;
+    for (; !w.raceComplete && seconds < 400; seconds += DT) w.step(DT, INPUT());
+    expect(w.rivals.map((r) => r.finishTime)).not.toContain(null);
+    // Because they came home, not because we gave up on them.
+    expect(seconds).toBeLessThan(w.postRaceGrace - 60);
+    expect(w.localRacer.finishTime).toBeNull();
   });
 
   it('still reports a live standings board once you are out', () => {

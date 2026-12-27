@@ -197,20 +197,8 @@ export class World implements AiWorldView {
 
   private lastLight = 4;
   private readonly nearMisses = new NearMisses();
-  /**
-   * Whether the rest of the grid keeps racing once your own race has ended.
-   *
-   * Set when you finish - the standings behind the results screen are a live
-   * race, not a freeze frame, and the riders you beat are still out there
-   * earning their places - and set whenever anybody else is riding one of
-   * these bikes from another browser, because their race is not over just
-   * because yours is.
-   */
-  private followField = false;
   /** Seconds simulated since your own race ended, against POST_RACE_GRACE. */
   private postRaceTime = 0;
-  /** Set once an input has arrived from another browser for any seat. */
-  private sawRemotes = false;
   /**
    * Racer ids holding the throttle at the right moment.
    *
@@ -619,14 +607,6 @@ export class World implements AiWorldView {
     if (this.isOver) return;
     this.state = reason;
     this.postRaceTime = 0;
-    // Finishing is the one ending that leaves something worth watching: the
-    // riders you beat are still coming. Being arrested or beaten unconscious
-    // is not, unless somebody else is riding one of these bikes for real.
-    // Keep the grid running whenever somebody else's race is still going: you
-    // finished and they have not, or there are people in this room at all. A
-    // guest counts even though no remote input ever reaches it - it is not the
-    // authority, which means by definition it is racing somebody.
-    this.followField = reason === 'finished' || this.sawRemotes || !this.authority;
     this.updateStandings();
     this.result = {
       reason,
@@ -796,16 +776,16 @@ export class World implements AiWorldView {
     remoteClaims?: ReadonlyMap<number, RiderClaim>,
   ): SimEvent[] {
     const events: SimEvent[] = [];
-    if (remoteInputs?.size) this.sawRemotes = true;
 
     if (this.isOver) {
       this.postRaceTime += dt;
       // Your race is over; theirs is not. The grid keeps being simulated in
       // full so the standings behind the results screen keep moving and, on a
       // host, so the riders still out on the road keep being sent a world to
-      // ride in. Once everybody is home there is nothing left to work out and
-      // the scene simply ticks over.
-      if (!this.followField || !this.fieldStillRacing) {
+      // ride in. However yours ended: being arrested or beaten unconscious puts
+      // up the same live board that finishing does. Once everybody is home there
+      // is nothing left to work out and the scene simply ticks over.
+      if (!this.fieldStillRacing) {
         this.stepVisualsOnly(dt);
         return events;
       }
