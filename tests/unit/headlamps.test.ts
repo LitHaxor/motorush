@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { Headlamps, installHeadlamps, LAMPS, lampSpots, projected, SHINE, type Shining } from '../../src/render/headlamps';
+import { Headlamps, installHeadlamps, LAMPS, lampSpots, projected, sendShine, SHINE, type Shining } from '../../src/render/headlamps';
 
 const at = (z: number, x = 0): Shining => ({
   frame: new THREE.Matrix4().makeTranslation(x, 0, z),
@@ -20,7 +20,7 @@ describe('headlights on the road', () => {
       apply: THREE.ShaderChunk.lights_fragment_begin,
     };
     const after = projected(chunks);
-    expect(after.declare).toContain('uniform vec4 lampAt');
+    expect(after.declare).toContain('uniform sampler2D lampList');
     expect(after.apply).toContain('RE_Direct( lampLight');
     // Before the light off the sky is added up, with everything it reads in scope.
     expect(after.apply.indexOf('lampLight')).toBeGreaterThan(after.apply.indexOf('geometryClearcoatNormal'));
@@ -31,13 +31,22 @@ describe('headlights on the road', () => {
     expect(projected(after)).toEqual(after);
   });
 
-  it('is the same list in every material, so nothing has to be told about it', () => {
+  it('is one small picture shared by every material, sent once a frame', () => {
+    // As plain numbers it was sent again for every material on every draw, which
+    // took longer than anything else in a city.
     installHeadlamps();
-    const one = THREE.UniformsUtils.clone(THREE.ShaderLib.physical!.uniforms);
-    const two = THREE.UniformsUtils.clone(THREE.ShaderLib.physical!.uniforms);
+    const one = THREE.UniformsUtils.clone(THREE.ShaderLib.physical!.uniforms).lampList!.value[0] as THREE.DataTexture;
+    const two = THREE.UniformsUtils.clone(THREE.ShaderLib.physical!.uniforms).lampList!.value[0] as THREE.DataTexture;
+    expect(one).toBe(two);
     new Headlamps().update([at(-10)], eye, ahead, 1);
-    expect(one.lampAt!.value[0].w).toBeGreaterThan(0);
-    expect(one.lampAt!.value[0]).toBe(two.lampAt!.value[0]);
+    SHINE.posts[4]!.set(1, 2, 3, 4);
+    const before = one.version;
+    sendShine();
+    expect(one.version).toBe(before + 1);
+    const texel = (x: number, row: number) => [...(one.image.data as unknown as Float32Array).slice((row * one.image.width + x) * 4, (row * one.image.width + x) * 4 + 4)];
+    expect(texel(0, 0)).toEqual(SHINE.at[0]!.toArray().map(Math.fround));
+    expect(texel(4, 5)).toEqual([1, 2, 3, 4]);
+    SHINE.posts[4]!.set(0, 0, 0, 0);
   });
 
   it('shines the way the vehicle is pointing', () => {

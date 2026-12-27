@@ -35,7 +35,7 @@ import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
 import { Exhausts } from './exhaust';
 import { GrassField } from './grass';
-import { installHeadlamps } from './headlamps';
+import { installHeadlamps, sendShine } from './headlamps';
 import { LAMP_POWER, Lights } from './lights';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
@@ -759,6 +759,7 @@ export class GameView {
     this.line.update(this.world.track, this.world.localRacer, dt);
 
     this.models.fleet.update(this.camera);
+    sendShine();
     this.water?.reflect(this.renderer, this.scene, this.camera);
     const rider = this.world.localRacer;
     this.listMovers();

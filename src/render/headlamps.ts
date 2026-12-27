@@ -43,15 +43,33 @@ export const SHINE = {
   flame: blank(FLAMES),
 };
 
+/** The rows of the picture, in the order the shader looks for them. */
+const ROWS = [SHINE.at, SHINE.toward, SHINE.tail, SHINE.block, SHINE.size, SHINE.posts, SHINE.flame];
+const numbers = new Float32Array(LAMPS * ROWS.length * 4);
+const picture = new THREE.DataTexture(numbers, LAMPS, ROWS.length, THREE.RGBAFormat, THREE.FloatType);
+
+/**
+ * Send the list to the graphics card, once a frame, before anything is drawn.
+ *
+ * It travels as a picture because of what three does with plain numbers: they go
+ * again with every material of every draw. In a city that was several hundred
+ * times a frame, and took longer than drawing the city did.
+ */
+export function sendShine(): void {
+  ROWS.forEach((row, y) => row.forEach((v, x) => v.toArray(numbers, (y * LAMPS + x) * 4)));
+  picture.needsUpdate = true;
+}
+
 const DECLARE = /* glsl */ `
-uniform vec4 lampAt[ ${LAMPS} ];
-uniform vec4 lampToward[ ${LAMPS} ];
-uniform vec4 lampTail[ ${LAMPS} ];
-uniform vec4 lampBlock[ ${LAMPS} ];
-uniform vec4 lampSize[ ${LAMPS} ];
-/** Street lamps: where, and how bright. They all point straight down. */
-uniform vec4 lampPost[ ${POSTS} ];
-uniform vec4 flameAt[ ${FLAMES} ];
+uniform sampler2D lampList[ 1 ];
+#define lampAt( i ) texelFetch( lampList[ 0 ], ivec2( i, 0 ), 0 )
+#define lampToward( i ) texelFetch( lampList[ 0 ], ivec2( i, 1 ), 0 )
+#define lampTail( i ) texelFetch( lampList[ 0 ], ivec2( i, 2 ), 0 )
+#define lampBlock( i ) texelFetch( lampList[ 0 ], ivec2( i, 3 ), 0 )
+#define lampSize( i ) texelFetch( lampList[ 0 ], ivec2( i, 4 ), 0 )
+// Street lamps: where, and how bright. They all point straight down.
+#define lampPost( i ) texelFetch( lampList[ 0 ], ivec2( i, 5 ), 0 )
+#define flameAt( i ) texelFetch( lampList[ 0 ], ivec2( i, 6 ), 0 )
 /** How much of a dipped beam goes this way. v is from the lamp, in the world. */
 float dipped( const in vec3 v, const in vec3 ahead, const in vec3 side ) {
 	float x = dot( v, ahead );
@@ -97,59 +115,64 @@ const APPLY = /* glsl */ `
 		float level = dot( geometryNormal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
 		float ground = mix( 0.13, 1.0, smoothstep( 0.25, 0.85, level ) );
 		for ( int i = 0; i < ${POSTS}; i ++ ) {
-			vec3 v = lampHere - lampPost[ i ].xyz;
+			vec4 post = lampPost( i );
+			if ( post.w <= 0.0 ) continue;
+			vec3 v = lampHere - post.xyz;
 			float d2 = dot( v, v );
 			// Three's own lights are worked out in full for every pixel, near or
 			// far, lit or not. Most of the picture is not under a street lamp.
-			if ( lampPost[ i ].w <= 0.0 || d2 > ${(34 * 34).toFixed(1)} || v.y >= 0.0 ) continue;
+			if ( d2 > ${(34 * 34).toFixed(1)} || v.y >= 0.0 ) continue;
 			float d = sqrt( d2 );
 			float cone = smoothstep( ${Math.cos(1.12).toFixed(5)}, ${Math.cos(1.12 * 0.15).toFixed(5)}, - v.y / d );
 			if ( cone <= 0.0 ) continue;
 			float edge = clamp( 1.0 - d2 * d2 / ${(34 ** 4).toFixed(1)}, 0.0, 1.0 );
 			lampLight.direction = ( viewMatrix * vec4( - v / d, 0.0 ) ).xyz;
-			lampLight.color = vec3( 1.0, 0.5776, 0.2542 ) * lampPost[ i ].w * cone * edge * edge / pow( d, 1.6 );
+			lampLight.color = vec3( 1.0, 0.5776, 0.2542 ) * post.w * cone * edge * edge / pow( d, 1.6 );
 			RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 		}
 		for ( int i = 0; i < ${LAMPS}; i ++ ) {
 			// Nearest first, so the first empty one is the end of them.
-			if ( lampAt[ i ].w + lampTail[ i ].w <= 0.0 ) break;
-			vec3 v = lampHere - lampAt[ i ].xyz;
+			vec4 front = lampAt( i ), rear = lampTail( i );
+			if ( front.w + rear.w <= 0.0 ) break;
+			vec3 v = lampHere - front.xyz;
 			float d2 = dot( v, v );
-			vec3 ahead = lampToward[ i ].xyz;
+			vec4 toward = lampToward( i );
+			vec3 ahead = toward.xyz;
 			if ( d2 < ${(THROW * THROW).toFixed(1)} && dot( v, ahead ) > 0.0 ) {
 				vec3 side = normalize( cross( ahead, vec3( 0.0, 1.0, 0.0 ) ) );
-				float apart = lampToward[ i ].w;
+				float apart = toward.w;
 				float right = dipped( v - side * apart, ahead, side );
 				float left = dipped( v + side * apart, ahead, side );
 				float d = sqrt( d2 );
-				vec3 lamp = lampAt[ i ].xyz;
-				if ( right > 0.002 ) right *= past( lamp + side * apart, lampHere, lampBlock[ i ], lampSize[ i ] );
-				if ( left > 0.002 ) left *= past( lamp - side * apart, lampHere, lampBlock[ i ], lampSize[ i ] );
+				vec4 block = lampBlock( i ), size = lampSize( i );
+				if ( right > 0.002 ) right *= past( front.xyz + side * apart, lampHere, block, size );
+				if ( left > 0.002 ) left *= past( front.xyz - side * apart, lampHere, block, size );
 				float beam = right + left;
-				beam *= ground * lampAt[ i ].w * smoothstep( ${THROW.toFixed(1)}, ${(THROW * 0.4).toFixed(1)}, d ) / ( 3.0 + d * 0.55 + d2 * 0.012 );
+				beam *= ground * front.w * smoothstep( ${THROW.toFixed(1)}, ${(THROW * 0.4).toFixed(1)}, d ) / ( 3.0 + d * 0.55 + d2 * 0.012 );
 				if ( beam > 0.0005 ) {
 					lampLight.direction = normalize( ( viewMatrix * vec4( normalize( - v ) + vec3( 0.0, 0.42 * ground, 0.0 ), 0.0 ) ).xyz );
 					lampLight.color = vec3( 1.0, 0.93, 0.80 ) * beam;
 					RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 				}
 			}
-			v = lampHere - lampTail[ i ].xyz;
+			v = lampHere - rear.xyz;
 			d2 = dot( v, v );
 			float behind = - dot( v, ahead );
 			if ( d2 < 100.0 && behind > 0.0 ) {
 				lampLight.direction = normalize( ( viewMatrix * vec4( normalize( - v ) + vec3( 0.0, 0.2, 0.0 ), 0.0 ) ).xyz );
-				lampLight.color = vec3( 1.0, 0.07, 0.03 ) * lampTail[ i ].w * smoothstep( 0.0, 0.5, behind )
+				lampLight.color = vec3( 1.0, 0.07, 0.03 ) * rear.w * smoothstep( 0.0, 0.5, behind )
 					* smoothstep( 100.0, 9.0, d2 ) / ( 0.5 + d2 * 0.35 );
 				RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 			}
 		}
 		for ( int i = 0; i < ${FLAMES}; i ++ ) {
-			if ( flameAt[ i ].w <= 0.0 ) break;
-			vec3 v = flameAt[ i ].xyz - lampHere;
+			vec4 flame = flameAt( i );
+			if ( flame.w <= 0.0 ) break;
+			vec3 v = flame.xyz - lampHere;
 			float d2 = dot( v, v );
 			if ( d2 > 64.0 ) continue;
 			lampLight.direction = normalize( ( viewMatrix * vec4( v, 0.0 ) ).xyz );
-			lampLight.color = vec3( 1.0, 0.45, 0.19 ) * flameAt[ i ].w * smoothstep( 64.0, 4.0, d2 ) / ( 0.3 + d2 );
+			lampLight.color = vec3( 1.0, 0.45, 0.19 ) * flame.w * smoothstep( 64.0, 4.0, d2 ) / ( 0.3 + d2 );
 			RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 		}
 	}
@@ -160,7 +183,7 @@ interface Chunks { declare: string; apply: string }
 
 /** Three's physical lighting with ours added to it. */
 export function projected({ declare, apply }: Chunks): Chunks {
-  if (declare.includes('lampAt')) return { declare, apply };
+  if (declare.includes('lampList[ 1 ]')) return { declare, apply };
   // Ahead of the light off the sky, by when the material and which way is up are known.
   const sky = '#if defined( RE_IndirectDiffuse )';
   if (!apply.includes(sky)) return { declare, apply };
@@ -175,13 +198,10 @@ export function installHeadlamps(): void {
   });
   THREE.ShaderChunk.lights_physical_pars_fragment = declare;
   THREE.ShaderChunk.lights_fragment_begin = apply;
-  // Copied for each material, but only the array is: what is in it is shared.
+  // A picture by itself would be copied for each material. Three only copies the
+  // list it is in.
   for (const kind of ['standard', 'physical']) {
-    Object.assign(THREE.ShaderLib[kind]!.uniforms, {
-      lampAt: { value: SHINE.at }, lampToward: { value: SHINE.toward }, lampTail: { value: SHINE.tail },
-      lampBlock: { value: SHINE.block }, lampSize: { value: SHINE.size },
-      lampPost: { value: SHINE.posts }, flameAt: { value: SHINE.flame },
-    });
+    Object.assign(THREE.ShaderLib[kind]!.uniforms, { lampList: { value: [picture] } });
   }
 }
 
