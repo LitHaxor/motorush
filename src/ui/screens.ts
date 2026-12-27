@@ -46,6 +46,8 @@ export interface LobbyView {
   youAreHost: boolean;
   /** There are riders about, but on a newer version of the game than this one. */
   missedNewer: boolean;
+  /** What the owner picked, which is what everybody races at. */
+  difficulty: string;
   /** Total seats on the grid; the rest are bots. */
   gridSize: number;
 }
@@ -320,7 +322,7 @@ export class Screens {
 
     const humans = view.riders.length;
     $('lobby-status').textContent =
-      humans === 1 ? 'JUST YOU SO FAR' : `${humans} RIDERS IN THE ROOM`;
+      `${humans === 1 ? 'JUST YOU SO FAR' : `${humans} RIDERS IN THE ROOM`} · ${view.difficulty}`;
 
     $('btn-launch').hidden = !view.youAreHost;
     this.show('lobby');

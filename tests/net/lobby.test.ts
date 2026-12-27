@@ -11,6 +11,7 @@ import {
   FIRST_SEAT,
   VersionMismatch,
   createRoom,
+  difficultyOf,
   freeSeats,
   joinByCode,
   joinOrHost,
@@ -102,7 +103,7 @@ describe('seat arithmetic', () => {
   });
 
   it('produces a seed that survives the wire as a plain number', () => {
-    const seed = randomSeed(() => 0.5);
+    const seed = randomSeed('normal', () => 0.5);
     expect(Number.isInteger(seed)).toBe(true);
     expect(seed).toBeGreaterThanOrEqual(0);
   });
@@ -171,6 +172,13 @@ describe('joining or hosting', () => {
     // Whatever order they land in, they cannot be in the same seat of the
     // same lobby. This is the race the server has to settle, not the client.
     expect(a.id === b.id && a.slot === b.slot).toBe(false);
+  });
+
+  it('races everybody at what the owner picked, under the rules as they stand', async () => {
+    const host = await joinOrHost(rider('alice'), 'alice', 'ALICE', { difficulty: 'hard' });
+    const guest = await joinOrHost(rider('bob'), 'bob', 'BOB', { difficulty: 'easy' });
+    expect(guest.id).toBe(host.id);
+    expect(difficultyOf(guest.seed)).toBe('hard');
   });
 
   it('honours a supplied seed so a host can be handed one', async () => {

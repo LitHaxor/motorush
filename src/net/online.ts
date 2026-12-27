@@ -7,10 +7,11 @@
 // out all resolve to the same thing: the AI takes the bike back.
 
 import type { Database } from 'firebase/database';
-import type { RacerInput } from '../sim/types';
+import type { DifficultyKey, RacerInput } from '../sim/types';
 import {
   type LobbyHandle, type RoomState, type Seat, VersionMismatch,
-  createRoom, joinByCode, joinOrHost, leave, randomSeed, resetRace, setOpen, startRace, watchRoom,
+  createRoom, difficultyOf, joinByCode, joinOrHost, leave, randomSeed, resetRace, setOpen, startRace,
+  watchRoom,
 } from './lobby';
 import { type PeerLink, openPeerLink } from './peer';
 import {
@@ -132,6 +133,8 @@ export interface OnlineRace {
    * when we joined, because a rematch rolls a new one.
    */
   readonly seed: number;
+  /** What the room is racing at: its owner's choice, not each rider's own. */
+  readonly difficulty: DifficultyKey;
   /** Our seat, which is the Racer.id we drive. */
   readonly seat: number;
   readonly isHost: boolean;
@@ -227,6 +230,8 @@ export type JoinMode =
 
 export interface GoOnlineOptions {
   mode?: JoinMode;
+  /** What to race at if we end up opening the room. Somebody else's has its own. */
+  difficulty?: DifficultyKey;
   /** Injected so the whole orchestrator is testable without a browser. */
   openLink?: typeof openPeerLink;
 }
@@ -246,12 +251,13 @@ export async function goOnline(
   const openLink = options.openLink ?? openPeerLink;
 
   const mode = options.mode ?? { kind: 'quick' };
+  const { difficulty } = options;
 
   let handle: LobbyHandle | null;
   try {
-    if (mode.kind === 'create') handle = await createRoom(db, uid, riderName);
+    if (mode.kind === 'create') handle = await createRoom(db, uid, riderName, { difficulty });
     else if (mode.kind === 'code') handle = await joinByCode(db, uid, riderName, mode.code);
-    else handle = await joinOrHost(db, uid, riderName);
+    else handle = await joinOrHost(db, uid, riderName, { difficulty });
   } catch (err) {
     // The one failure the player can do something about, so it is not folded in
     // with "could not reach the server".
@@ -378,6 +384,9 @@ export async function goOnline(
     get seed() {
       return currentSeed;
     },
+    get difficulty() {
+      return difficultyOf(currentSeed);
+    },
     seat: handle.slot,
     isHost: handle.isHost,
 
@@ -401,7 +410,7 @@ export async function goOnline(
       // Deliberately not reopened to matchmaking: a room that has raced once
       // belongs to the people in it, and anybody they read the code to can
       // still walk in now that the flag is down.
-      await resetRace(db, handle, randomSeed()).catch(() => {});
+      await resetRace(db, handle, randomSeed(difficultyOf(currentSeed))).catch(() => {});
     },
 
     onRoom(h) {

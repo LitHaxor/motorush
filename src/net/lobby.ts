@@ -28,6 +28,7 @@ import {
   serverTimestamp,
   set,
 } from 'firebase/database';
+import type { DifficultyKey } from '../sim/types';
 import { GAME_VERSION, versionOf } from './version';
 
 /** Seats on the grid. Index doubles as the Racer.id it drives. */
@@ -149,10 +150,26 @@ export interface RoomState {
 const lobbyPath = (id: string) => `lobbies/${id}`;
 const seatPath = (id: string, slot: number) => `lobbies/${id}/slots/${slot}`;
 
-/** A seed both ends can rebuild the identical track from. */
-export function randomSeed(rand: () => number = Math.random): number {
-  return Math.floor(rand() * 0x7fffffff);
+/** In the order a seed counts them. Moving one changes what every room is racing. */
+const DIFFICULTIES: readonly DifficultyKey[] = ['easy', 'normal', 'hard'];
+
+/**
+ * A seed everybody in the room can rebuild the identical race from.
+ *
+ * The owner's difficulty goes in it, as what is left when it is divided by
+ * three. It says how many cars there are, so two riders each on their own
+ * setting had some that one of them could be hit by and the other could not
+ * see. A field of its own would have to be let in by the database rules, and
+ * wherever those had not been published yet nobody could have opened a room.
+ */
+export function randomSeed(difficulty: DifficultyKey, rand: () => number = Math.random): number {
+  const n = DIFFICULTIES.length;
+  return Math.floor(rand() * Math.floor(0x7fffffff / n)) * n + DIFFICULTIES.indexOf(difficulty);
 }
+
+/** What a room on this seed is racing at, whatever anybody in it has picked. */
+export const difficultyOf = (seed: number): DifficultyKey =>
+  DIFFICULTIES[(seed >>> 0) % DIFFICULTIES.length]!;
 
 /** Seats currently taken, lowest first. */
 export function readSeats(record: LobbyRecord | null): Seat[] {
@@ -294,10 +311,10 @@ export function createRoom(
   db: Database,
   uid: string,
   name: string,
-  opts: { seed?: number; rand?: () => number } = {},
+  opts: { difficulty?: DifficultyKey; seed?: number; rand?: () => number } = {},
 ): Promise<LobbyHandle> {
   const rand = opts.rand ?? Math.random;
-  return hostLobby(db, uid, name, opts.seed ?? randomSeed(rand), false, rand);
+  return hostLobby(db, uid, name, opts.seed ?? randomSeed(opts.difficulty ?? 'normal', rand), false, rand);
 }
 
 /**
@@ -310,9 +327,10 @@ export async function joinOrHost(
   db: Database,
   uid: string,
   name: string,
-  opts: { seed?: number; rand?: () => number } = {},
+  opts: { difficulty?: DifficultyKey; seed?: number; rand?: () => number } = {},
 ): Promise<LobbyHandle> {
   const rand = opts.rand ?? Math.random;
+  const seed = opts.seed ?? randomSeed(opts.difficulty ?? 'normal', rand);
 
   let open: DataSnapshot;
   try {
@@ -321,7 +339,7 @@ export async function joinOrHost(
     );
   } catch {
     // Can't see the list - host rather than refuse to play.
-    return hostLobby(db, uid, name, opts.seed ?? randomSeed(rand));
+    return hostLobby(db, uid, name, seed);
   }
 
   const candidates: Array<{ id: string; record: LobbyRecord }> = [];
@@ -352,7 +370,7 @@ export async function joinOrHost(
     }
   }
 
-  return { ...await hostLobby(db, uid, name, opts.seed ?? randomSeed(rand)), missedNewer };
+  return { ...await hostLobby(db, uid, name, seed), missedNewer };
 }
 
 /**
@@ -403,7 +421,7 @@ export async function startRace(db: Database, handle: LobbyHandle): Promise<void
 export async function resetRace(
   db: Database,
   handle: LobbyHandle,
-  seed: number = randomSeed(),
+  seed: number,
 ): Promise<void> {
   if (!handle.isHost) return;
   await set(ref(db, `${lobbyPath(handle.id)}/seed`), seed);

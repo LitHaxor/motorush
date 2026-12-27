@@ -16,7 +16,7 @@ import { isBoosting, isRiding } from './sim/racer';
 import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
 import { GRID_SLOTS, VersionMismatch } from './net/lobby';
-import { RIVALS } from './sim/config';
+import { DIFFICULTY, RIVALS } from './sim/config';
 import {
   applyCars, applyPeds, applyPickups, applyRacers, reconcileLocalRacer,
 } from './net/snapshot';
@@ -385,7 +385,7 @@ class Game {
 
     const askedAt = performance.now();
     const online = await withTimeout(
-      goOnline(session, opts.riderName, { mode }).catch((err: unknown) => {
+      goOnline(session, opts.riderName, { mode, difficulty: opts.difficulty }).catch((err: unknown) => {
         if (err instanceof VersionMismatch) return err;
         throw err;
       }),
@@ -502,6 +502,7 @@ class Game {
       code: online.code,
       youAreHost: online.isHost,
       missedNewer: online.missedNewer,
+      difficulty: DIFFICULTY[online.difficulty].label,
       gridSize: GRID_SLOTS,
       riders: online.seats().map((s) => ({
         slot: s.slot,
@@ -600,7 +601,8 @@ class Game {
       // Every rider in a room must rebuild the identical track, so the seed
       // comes from the room rather than from this browser.
       seed: this.online?.seed ?? opts.seed ?? Game.newSeed(),
-      difficulty: this.options.difficulty,
+      // As does the difficulty, or there are cars only some of them can see.
+      difficulty: this.online?.difficulty ?? this.options.difficulty,
       riderName: this.options.riderName,
     });
     // A guest took a seat other than 0, and that is the bike their camera and
