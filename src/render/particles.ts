@@ -33,7 +33,10 @@ const VERTEX = /* glsl */ `
   varying vec3 vTint;
   varying vec2 vLook;
   varying float vAway;
+  varying vec2 vLens;
   void main() {
+    // What it takes to turn a depth back into metres.
+    vLens = vec2(projectionMatrix[2][2], projectionMatrix[3][2]);
     vAt = position.xy * 2.0;
     vTint = tint;
     vLook = look.yz;
@@ -57,6 +60,7 @@ const FRAGMENT = /* glsl */ `
   varying vec3 vTint;
   varying vec2 vLook;
   varying float vAway;
+  varying vec2 vLens;
   void main() {
     float r = dot(vAt, vAt);
     if (r > 1.0) discard;
@@ -70,6 +74,12 @@ const FRAGMENT = /* glsl */ `
     }
     float ragged = 0.75 + 0.25 * sin(vAt.x * 5.0 + vTint.r * 40.0) * sin(vAt.y * 6.0 + fresh * 3.0);
     float cover = pow(1.0 - r, 1.4) * ragged * fresh * min(1.0, (1.0 - fresh) * 8.0) * 0.32 * smoothstep(0.6, 2.4, vAway);
+    // Thinner the nearer it is to whatever it hangs in front of, or there is a line
+    // across it where it goes into the road.
+    if (hides) {
+      float behind = vLens.y / (texelFetch(nearest, ivec2(gl_FragCoord.xy), 0).r * 2.0 - 1.0 + vLens.x);
+      cover *= smoothstep(0.0, 0.7, behind - vAway);
+    }
     float fogged = 1.0 - exp(-fogDensity * fogDensity * vAway * vAway);
     gl_FragColor = vec4(mix(vTint * sunlight, fogColor, fogged) * cover, cover);
   }

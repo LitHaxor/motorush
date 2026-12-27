@@ -684,6 +684,14 @@ export class Crashes {
       move(frame, roll, side * 1.4, 1.2 + 1.5 * pace);
       tip(frame, jitter(1), side * (3 + 3.5 * pace), side * -(1.5 + 1.5 * pace));
     }
+    // The last blow there will be. Everybody on this screen is watching.
+    if (r.health <= 0 && r === this.race!.localRacer) {
+      body.velocity.y = Math.max(body.velocity.y, 0) + 2.4 + pace;
+      body.spin.multiplyScalar(1.7);
+      frame.velocity.y += 3 + 1.6 * pace;
+      // End over end, with a twist in it.
+      frame.spin.multiplyScalar(1.4).addScaledVector(right, -(5 + 4 * pace)).addScaledVector(UP, jitter(4));
+    }
     return { body, frame, out };
   }
 

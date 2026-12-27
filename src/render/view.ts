@@ -35,10 +35,11 @@ import { wetness } from './bodywork';
 import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
+import { AFTERMATH, Aftermath, slowness, type Stage } from './aftermath';
 import { Director } from './cinema';
 import { Exhausts } from './exhaust';
 import { Crashes } from './physics/crashes';
-import { pitchAt } from './physics/place';
+import { locate, pitchAt } from './physics/place';
 import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
@@ -240,6 +241,10 @@ export class GameView {
   );
 
   private readonly chase = new Chase();
+  private aftermath: Aftermath | null = null;
+  /** Whether the tank has gone up yet, once. */
+  private blown = false;
+  private realTime = 0;
   /**
    * Where the camera is aiming across the road, smoothed.
    *
@@ -841,8 +846,12 @@ export class GameView {
   }
 
   // ----------------------------------------------------------------- frame
-  /** `between` says where everybody is, part of the way from one step to the next. */
-  render(dt: number, playerInput?: Readonly<RacerInput>, between?: Between): void {
+  /**
+   * `between` says where everybody is, part of the way from one step to the next, and
+   * `real` how long it has been by the clock, if the world is going slower than that.
+   */
+  render(dt: number, playerInput?: Readonly<RacerInput>, between?: Between, real = dt): void {
+    this.realTime = real;
     this.time += dt;
     this.playerBrake = playerInput?.brake ?? 0;
     // Physics goes by the steps, like the race, so it has to see where they ended.
@@ -874,7 +883,7 @@ export class GameView {
     this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
-    if (this.director) this.line.mesh.visible = false;
+    if (this.director || this.aftermath) this.line.mesh.visible = false;
 
     this.models.fleet.update(this.camera);
     sendShine();
@@ -896,7 +905,7 @@ export class GameView {
       wet: WEATHERS[this.weather].wet,
       rain: WEATHERS[this.weather].rain,
     });
-    this.monitorPerformance(dt * 1000);
+    this.monitorPerformance(this.realTime * 1000);
   }
 
   private syncRacers(dt: number): void {
@@ -953,7 +962,7 @@ export class GameView {
         updateNameTag(
           tag,
           Math.abs(r.s - this.world.localRacer.s),
-          !isMe && r.state !== 'down' && !this.director,
+          !isMe && r.state !== 'down' && !this.director && !this.aftermath,
         );
         tag.sprite.position.copy(bike.root.position);
         tag.sprite.position.y += TAG_HEIGHT;
@@ -1299,7 +1308,7 @@ export class GameView {
       }
       // Only animate the ones you can actually see.
       const ds = pickup.s - this.world.localRacer.s;
-      const visible = ds > -30 && ds < 320 && !this.director;
+      const visible = ds > -30 && ds < 320 && !this.director && !this.aftermath;
       rig.root.visible = visible;
       if (visible) {
         rig.spin.rotation.y += dt * 2.2;
@@ -1394,6 +1403,54 @@ export class GameView {
     this.post.cut();
   }
 
+  /**
+   * Leave the chase for the last look at whoever this screen belongs to. Whatever is
+   * there to help somebody ride is put away, as it is for the menu's film.
+   */
+  setMourning(on: boolean): void {
+    if (on === (this.aftermath !== null)) return;
+    this.aftermath = on ? new Aftermath(this.camera.position.clone()) : null;
+    this.blown = false;
+    this.camera.fov = CAM.baseFov * this.fovScale;
+  }
+
+  /** How far the last look has got, if there is one. */
+  get mourning(): Stage | null {
+    return this.aftermath?.stage ?? null;
+  }
+
+  /** How fast the world should be going by, for the film's sake. */
+  get pace(): number {
+    return this.aftermath ? slowness(this.aftermath.seconds) : 1;
+  }
+
+  private mourn(aftermath: Aftermath, dt: number): void {
+    const me = this.world.localRacer;
+    const { track } = this.world;
+    const rider = this.riderRigs.get(me.id);
+    const wreck = this.bikeRigs.get(me.id);
+    if (!rider || !wreck) return;
+    const body = this.crashes?.thrown(me, this.tmpVec) ?? rider.root.getWorldPosition(this.tmpVec);
+    const bike = wreck.chassis.getWorldPosition(this.tmpVec2);
+    const isOpen = (x: number, z: number): boolean => {
+      const { s, lateral } = locate(track, x, z, me.s);
+      return lateral < track.limitAt(s, 1) - 0.3 && -lateral < track.limitAt(s, -1) - 0.3;
+    };
+    const { at, look } = aftermath.film(body, bike, isOpen, this.realTime);
+    this.exhausts.followBlaze(bike, dt);
+    if (!this.blown && aftermath.seconds > AFTERMATH.blast) {
+      this.blown = true;
+      this.exhausts.blast(bike, this.particles);
+      this.shake.add(0.8);
+    }
+    this.camera.position.copy(at).add(this.shake.offset(this.tmpVec));
+    this.camera.lookAt(look);
+    this.camera.rotateZ(this.shake.roll);
+    this.camera.fov = damp(this.camera.fov, 46 * this.fovScale, 1.2, this.realTime);
+    this.camera.updateProjectionMatrix();
+    this.surround();
+  }
+
   private film(director: Director, dt: number): void {
     const p = this.world.localRacer;
     const { s, lateral } = this.crashes?.seen(p) ?? p;
@@ -1414,6 +1471,10 @@ export class GameView {
   }
 
   private updateCamera(dt: number, playerInput?: Readonly<RacerInput>): void {
+    if (this.aftermath) {
+      this.mourn(this.aftermath, dt);
+      return;
+    }
     if (this.director) {
       this.film(this.director, dt);
       return;

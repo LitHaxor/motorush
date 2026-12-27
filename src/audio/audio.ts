@@ -423,6 +423,19 @@ export class GameAudio {
     this.burst({ type: 'noise', dur: 0.16, gain: 0.14, filter: 1100, sweep: -700, q: 2 });
   }
 
+  /** The tank going up, and everything on it coming down. */
+  blast(): void {
+    this.burst({ type: 'sine', freq: 82, sweep: -54, dur: 1.5, gain: 0.7 });
+    this.burst({ type: 'noise', dur: 1.7, gain: 0.55, filter: 1900, sweep: -1780, q: 0.9 });
+    this.burst({ type: 'noise', dur: 0.09, gain: 0.5, filter: 6500, sweep: -3000, q: 0.7 });
+  }
+
+  /** A word landing on the screen. */
+  slam(): void {
+    this.burst({ type: 'sine', freq: 64, sweep: -34, dur: 1.1, gain: 0.7 });
+    this.burst({ type: 'noise', dur: 0.3, gain: 0.3, filter: 700, sweep: -560, q: 1.4 });
+  }
+
   bust(): void {
     this.burst({ type: 'sawtooth', freq: 320, sweep: -240, dur: 0.9, gain: 0.3 });
   }
