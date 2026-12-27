@@ -509,6 +509,10 @@ button { font-family: inherit; cursor: pointer; }
 .field__input:focus { border-color: var(--hot); box-shadow: 0 0 0 3px rgba(255,90,31,0.2); }
 
 .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.choices--pair { grid-template-columns: repeat(2, 1fr); }
+/* Side by side, so the switch does not push the start button off a short screen. */
+.menu__row { display: grid; grid-template-columns: 3fr 2fr; gap: 14px; }
+@media (max-width: 520px) { .menu__row { grid-template-columns: 1fr; } }
 .choice {
   padding: 11px 6px; border-radius: 9px; border: 1px solid var(--edge);
   background: rgba(0,0,0,0.45); color: var(--muted);

@@ -134,6 +134,8 @@ export function generateObstacles(
       const distance = urban || density.reach <= 0
         ? rng.range(nearest, nearest + 3)
         : rng.range(nearest, Math.max(nearest + 4, density.reach));
+      // Past the middle of a bend this is somewhere else entirely.
+      if (distance > track.ownGround(s, sign) - radius) continue;
 
       out.push({ id: id++, s, lateral: sign * distance, radius, height, onIsland: false });
     }

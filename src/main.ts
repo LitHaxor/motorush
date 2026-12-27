@@ -9,6 +9,7 @@ import { GameAudio } from './audio/audio';
 import { InputManager, type AttackSide } from './input/input';
 import { Hud } from './ui/hud';
 import { Screens, type LinkTrouble, type StartOptions } from './ui/screens';
+import { LineSetting } from './ui/linesetting';
 import { isRiding } from './sim/racer';
 import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
@@ -165,6 +166,7 @@ class Game {
   private readonly input = new InputManager();
   private readonly hud = new Hud();
   private readonly screens: Screens;
+  private readonly line = new LineSetting((on) => this.view?.setRacingLine(on));
 
   private mode: Mode = 'boot';
   private accumulator = 0;
@@ -253,6 +255,9 @@ class Game {
 
     this.input.onPause = () => this.togglePause();
     this.input.onMute = () => this.toggleMute();
+    this.input.onLine = () => {
+      this.hud.toast(this.line.toggle() ? 'RACING LINE ON' : 'RACING LINE OFF', 'cool');
+    };
 
     document.getElementById('btn-mute')?.addEventListener('click', () => this.toggleMute());
     // The only way out of a race on a phone: there is no Escape key to press.
@@ -279,6 +284,7 @@ class Game {
       this.screens.setLoadingText('WEBGL UNAVAILABLE — TRY ANOTHER BROWSER');
       return;
     }
+    this.view.setRacingLine(this.line.on);
     this.hud.enableTouch(this.input);
     this.mode = 'menu';
     this.screens.show('splash');

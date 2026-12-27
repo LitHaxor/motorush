@@ -1,0 +1,299 @@
+// Where the road does something: corners you have to brake for.
+//
+// Sited from the seed once the country and the splits are known, in the
+// stretches of single road between splits, and spaced so each has room to be
+// seen coming. Corners turn the road to a new direction for good, so unlike the
+// wandering in between they can bring it back round on itself. Every layout is
+// therefore laid out on the ground and looked at before it is used, and
+// changed - always in the same order, so always to the same answer - until no
+// part of the road comes near another.
+
+import { TRACK } from './config';
+import { makeRng } from './mathx';
+import type { BiomeKind, BiomeSegment, DividedSection } from './biomes';
+import {
+  arcCurvature, arcLength, bendNoise, naturalCurvature, smoothstep, trace, type Arc, type Centreline,
+} from './centreline';
+import type { Rng } from './types';
+
+export type FeatureKind = 'turn';
+
+export interface RoadFeature {
+  kind: FeatureKind;
+  /** The stretch it has to itself, run in and run out included. */
+  from: number;
+  to: number;
+  /** The middle of what it is. */
+  at: number;
+  /** Which way it sends the road: 1 a quarter turn left, -1 right, 0 straight on. */
+  turn: -1 | 0 | 1;
+  radius: number;
+  arcs: Arc[];
+  /** The country it stands in, which decides what is built round it. */
+  biome: BiomeKind;
+}
+
+const FEATURE_SALT = 0x2f0b;
+const QUARTER = Math.PI / 2;
+
+export const FEATURES = {
+  /** Nothing before this, so the field has sorted itself out first. */
+  firstAt: 380,
+  /** Nor this near the line, which is meant to be a sprint. */
+  finishClear: 220,
+  /** Clear of the start of a split and of the end of one. */
+  splitClear: 30,
+  /** Open road between one and the next. */
+  gap: [90, 280] as [number, number],
+  /** Metres over which the road's own wandering dies away before one. */
+  settle: 60,
+  turn: {
+    /** Straight before the corner, to see it and brake in, and after it. */
+    runIn: 85,
+    runOut: 45,
+    /** Built-up corners are tighter than open ones. */
+    tight: [18, 26] as [number, number],
+    open: [24, 35] as [number, number],
+  },
+  /**
+   * How close two parts of the road may come that are not next to each other.
+   * Room for the verges, and a row of buildings, on both.
+   */
+  apart: 95,
+  /** How much clear water there has to be off a coast road. */
+  sea: 330,
+};
+
+/**
+ * What suits each kind of country, by weight. Nothing goes beside the sea or
+ * among the paddies: both are laid out in lines alongside a road that has to
+ * keep going the same way.
+ */
+const SUITS: Record<BiomeKind, Partial<Record<FeatureKind, number>>> = {
+  city: { turn: 3 },
+  village: { turn: 3 },
+  country: { turn: 1 },
+  hills: { turn: 1 },
+  jungle: { turn: 1 },
+  mountain: { turn: 0.8 },
+  coast: {},
+  paddy: {},
+};
+/** Out in the open there is often nothing at all. */
+const NOTHING: Record<BiomeKind, number> = {
+  city: 0, village: 0, country: 1, hills: 1, jungle: 1, mountain: 1, coast: 1, paddy: 1,
+};
+/** A sea and a flooded field reach past their own ends. */
+const SPREAD: Partial<Record<BiomeKind, number>> = { coast: 170, paddy: 60 };
+
+const kindAt = (biomes: readonly BiomeSegment[], s: number): BiomeKind =>
+  biomes.find((b) => {
+    const spread = SPREAD[b.kind] ?? 0;
+    return s >= b.from - spread && s < b.to + spread;
+  })?.kind ?? 'country';
+
+function makeTurn(rng: Rng, from: number, biome: BiomeKind): RoadFeature {
+  const { runIn, runOut, tight, open } = FEATURES.turn;
+  const town = biome === 'city' || biome === 'village';
+  const [least, most] = town ? tight : open;
+  const radius = rng.range(least, most);
+  // Streets meet square. Country corners only nearly do.
+  const angle = QUARTER * (town ? 1 : rng.range(0.88, 1.08));
+  const ease = Math.min(16, radius * 0.55);
+  const length = arcLength(angle, radius, ease);
+  return {
+    kind: 'turn', from, to: from + runIn + length + runOut, at: from + runIn + length / 2,
+    turn: 1, radius, biome,
+    arcs: [{ from: from + runIn, to: from + runIn + length, curvature: 1 / radius, ease }],
+  };
+}
+
+const MAKERS: Record<FeatureKind, (rng: Rng, from: number, biome: BiomeKind) => RoadFeature> = {
+  turn: makeTurn,
+};
+
+function pick(rng: Rng, biome: BiomeKind): FeatureKind | null {
+  const choices = Object.entries(SUITS[biome]) as [FeatureKind, number][];
+  let roll = rng() * choices.reduce((sum, [, w]) => sum + w, NOTHING[biome]);
+  for (const [kind, weight] of choices) {
+    roll -= weight;
+    if (roll <= 0) return kind;
+  }
+  return null;
+}
+
+/** The stretches of single road between splits, and between start and finish. */
+function openRoad(divided: readonly DividedSection[], finish: number): [number, number][] {
+  const out: [number, number][] = [];
+  let from = FEATURES.firstAt;
+  const clear = TRACK.medianRamp + FEATURES.splitClear;
+  for (const d of divided) {
+    if (d.from - clear > from) out.push([from, d.from - clear]);
+    from = Math.max(from, d.to + clear);
+  }
+  if (from < finish) out.push([from, finish]);
+  return out.map(([a, b]): [number, number] => [a, Math.min(b, finish)]).filter(([a, b]) => b > a);
+}
+
+/** Turn a feature round to face the other way. */
+function flip(f: RoadFeature): void {
+  f.turn = -f.turn as -1 | 0 | 1;
+  f.arcs = f.arcs.map((a) => ({ ...a, curvature: -a.curvature }));
+}
+
+/** 1 where the road wanders as it likes, 0 where the layout is steering it. */
+export function wander(features: readonly RoadFeature[], s: number): number {
+  let free = 1;
+  for (const f of features) {
+    if (s < f.from - FEATURES.settle || s > f.to + FEATURES.settle) continue;
+    free *= 1 - smoothstep(Math.min(s - f.from, f.to - s) / FEATURES.settle + 1);
+  }
+  return free;
+}
+
+/** How much of the slope each takes out of the road it stands on. */
+const LEVEL: Record<FeatureKind, number> = { turn: 0.6 };
+
+/** 1 where the road is held level, 0 where it climbs and falls as it likes. */
+export function levelled(features: readonly RoadFeature[], s: number): number {
+  let most = 0;
+  for (const f of features) {
+    if (s < f.from - FEATURES.settle || s > f.to + FEATURES.settle) continue;
+    const into = Math.min(s - f.from, f.to - s) / FEATURES.settle + 1;
+    most = Math.max(most, LEVEL[f.kind] * smoothstep(into));
+  }
+  return most;
+}
+
+/** How the road bends for this seed when nothing has been put on it. */
+function naturalBends(seed: number, length: number, step: number): Float64Array {
+  const noise = bendNoise(seed);
+  const out = new Float64Array(Math.ceil(length / step) + 2);
+  for (let i = 0; i < out.length; i++) out[i] = naturalCurvature(noise, i * step);
+  return out;
+}
+
+/** The road's own bends with the layout's laid over them. */
+function withFeatures(
+  natural: Float64Array, step: number, features: readonly RoadFeature[],
+): Float64Array {
+  const out = natural.slice();
+  for (const f of features) {
+    const first = Math.max(0, Math.floor((f.from - FEATURES.settle) / step));
+    const last = Math.min(out.length - 1, Math.ceil((f.to + FEATURES.settle) / step));
+    for (let i = first; i <= last; i++) {
+      const s = i * step;
+      out[i]! *= wander([f], s);
+      for (const arc of f.arcs) out[i]! += arcCurvature(arc, s);
+    }
+  }
+  return out;
+}
+
+/** The road for this seed as it lies on the ground, corners and all. */
+export const layOut = (
+  seed: number, length: number, step: number, features: readonly RoadFeature[] = [],
+): Centreline => trace(withFeatures(naturalBends(seed, length, step), step, features), step);
+
+/** The first place the road comes too near an earlier part of itself. */
+export function closestPass(
+  line: Centreline, biomes: readonly BiomeSegment[] = [],
+): { early: number; late: number } | null {
+  const every = Math.round(8 / line.step);
+  const { xs, zs, dx, dz } = line;
+  // Two legs of one corner are near each other because they join up. Follow
+  // the road for this long and they are further apart than `apart` even so.
+  const joined = FEATURES.apart * 2.4;
+  const seas = biomes.filter((b) => b.kind === 'coast');
+  for (let j = 0; j < xs.length; j += every) {
+    for (let i = 0; i < j; i += every) {
+      const ax = xs[j]! - xs[i]!;
+      const az = zs[j]! - zs[i]!;
+      const gap = (j - i) * line.step;
+      if (gap > joined && ax * ax + az * az < FEATURES.apart * FEATURES.apart) {
+        return { early: i * line.step, late: j * line.step };
+      }
+      // Nor may it wade out into a sea, whichever of the two is the coast road.
+      if (gap < 400 || !seas.length || Math.abs(ax) > 700 || Math.abs(az) > 700) continue;
+      for (const [shore, sign] of [[i, 1], [j, -1]] as const) {
+        const s = shore * line.step;
+        const sea = seas.find((b) => s > b.from - 170 && s < b.to + 170);
+        if (!sea) continue;
+        const along = sign * (ax * dx[shore]! + az * dz[shore]!);
+        const across = sign * (-ax * dz[shore]! + az * dx[shore]!) * sea.side;
+        if (across > 0 && across < FEATURES.sea && Math.abs(along) < 8) {
+          return { early: i * line.step, late: j * line.step };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Choose what the road does and where.
+ *
+ * The first draft is dealt from the seed. Then, for as long as the road runs
+ * too near itself, the last corner on the loop that caused it is turned the
+ * other way, or if that has been tried, taken out. Every round uses one of
+ * those up, so it ends; and with none left the road only wanders, which cannot
+ * bring it back round.
+ */
+export function siteFeatures(
+  seed: number,
+  length: number,
+  finish: number,
+  biomes: readonly BiomeSegment[],
+  divided: readonly DividedSection[],
+): RoadFeature[] {
+  const rng = makeRng((seed ^ FEATURE_SALT) >>> 0);
+  let features: RoadFeature[] = [];
+
+  for (const [from, to] of openRoad(divided, finish - FEATURES.finishClear)) {
+    // Not always the moment there is room, or every race would open with one.
+    let s = from + rng.range(0, 150);
+    while (s < to - 100) {
+      // Asked about where the thing itself will be, not where its run in starts.
+      const biome = kindAt(biomes, s + 110);
+      const kind = pick(rng, biome);
+      const f = kind && MAKERS[kind](rng, s, biome);
+      const fits = f && f.to <= to
+        && [f.at - 60, f.at, f.at + 60, f.to].every((at) => f.kind in SUITS[kindAt(biomes, at)]);
+      if (!fits) {
+        s += 40;
+        continue;
+      }
+      features.push(f);
+      s = f.to + rng.range(FEATURES.gap[0], FEATURES.gap[1]);
+    }
+  }
+
+  // Left or right at random, but leaning back toward the way the race set off.
+  let quarters = 0;
+  for (const f of features) {
+    if (f.turn === 0) continue;
+    const left = rng.chance(quarters === 0 ? 0.5 : quarters > 0 ? 0.2 : 0.8);
+    if (left !== f.turn > 0) flip(f);
+    quarters += f.turn;
+  }
+
+  const step = TRACK.sampleStep;
+  const natural = naturalBends(seed, length, step);
+  const tried = new Set<RoadFeature>();
+  for (;;) {
+    const clash = closestPass(trace(withFeatures(natural, step, features), step), biomes);
+    if (!clash) return features;
+    const between = features.filter((f) => f.at > clash.early && f.at < clash.late);
+    const corners = between.filter((f) => f.turn !== 0);
+    const untried = corners.filter((f) => !tried.has(f)).pop();
+    if (untried) {
+      tried.add(untried);
+      flip(untried);
+      continue;
+    }
+    const culprit = corners.pop() ?? between.pop();
+    // Nothing between the two but the road's own wandering.
+    if (!culprit) return features;
+    features = features.filter((f) => f !== culprit);
+  }
+}

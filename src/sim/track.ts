@@ -15,17 +15,23 @@ import { clamp } from './mathx';
 import { makeNoise, type Noise } from './noise';
 import type { TrackSample } from './types';
 import { blendAt, type BiomeSegment, type DividedSection } from './biomes';
+import { layer, OwnGround, smoothstep } from './centreline';
+import { layOut, levelled, type RoadFeature } from './features';
+import { Pace } from './pace';
 
 /** Which biome covers this point, or open country if none says otherwise. */
 const biomeKindAt = (biomes: readonly BiomeSegment[], s: number): string =>
   biomes.find((b) => s >= b.from && s < b.to)?.kind ?? 'country';
 
+/** How far behind the start line the land is reckoned from. */
+const RUNUP = 120;
+
 /**
- * One layer of noise along the road. Layers sharing a field each start from
- * their own `offset` into it, or they would all begin from the same value.
+ * How far in towards the middle of a bend anybody may go, as a share of its
+ * radius. Lines square to the road all cross there, and past it further left
+ * is further right.
  */
-const layer = (noise: Noise, { amp, size }: { amp: number; size: number }, s: number, offset = 0): number =>
-  amp * noise.along(s / size + offset);
+const INSIDE = 0.82;
 
 export interface TrackOptions {
   seed?: number;
@@ -39,13 +45,9 @@ export interface TrackOptions {
    * undivided road, which is what tests about handling want.
    */
   divided?: readonly DividedSection[];
+  /** Corners and the like, already sited (see `siteFeatures`). */
+  features?: readonly RoadFeature[];
 }
-
-/** Smooth 0..1 ramp used to keep the start straight so the grid is fair. */
-const smoothstep = (t: number): number => {
-  const x = clamp(t, 0, 1);
-  return x * x * (3 - 2 * x);
-};
 
 const TMP: TrackSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
@@ -57,17 +59,25 @@ export class Track {
   readonly shoulder: number;
   readonly count: number;
 
-  private readonly bendNoise: Noise;
   private readonly hillNoise: Noise;
+  /** Height of the road before any sea levels it, at each sample. */
+  private readonly hills: Float64Array;
+  private land: OwnGround | null = null;
+  private ridden: Pace | null = null;
 
   /** Stretches where a median splits the carriageways. */
   readonly divided: readonly DividedSection[];
+  /** Corners and everything else the road does on purpose, in order. */
+  readonly features: readonly RoadFeature[];
 
   readonly xs: Float64Array;
   readonly ys: Float64Array;
   readonly zs: Float64Array;
   readonly headings: Float64Array;
   readonly curvatures: Float64Array;
+  /** Unit vector the way the road runs, at each sample. */
+  readonly dx: Float64Array;
+  readonly dz: Float64Array;
 
   /** Water surface height for each coast segment, keyed by its start. */
   readonly seaLevels = new Map<number, number>();
@@ -79,17 +89,37 @@ export class Track {
     step = TRACK.sampleStep,
     biomes = [],
     divided = [],
+    features = [],
   }: TrackOptions = {}) {
     this.biomes = biomes;
     this.divided = divided;
+    this.features = features;
     this.seed = seed;
     this.step = step;
     this.length = length;
     this.halfWidth = TRACK.halfWidth;
     this.shoulder = TRACK.shoulder;
 
-    this.bendNoise = makeNoise(seed ^ 0x51ed);
+    const line = layOut(seed, length, step, features);
+    this.count = line.xs.length;
+    this.xs = line.xs;
+    this.zs = line.zs;
+    this.headings = line.headings;
+    this.curvatures = line.curvatures;
+    this.dx = line.dx;
+    this.dz = line.dz;
+
+    // Built up from the climbs rather than read straight off the noise, so a
+    // corner can take the slope out of itself without a step at either end.
     this.hillNoise = makeNoise(seed ^ 0x7a11);
+    this.hills = new Float64Array(this.count);
+    let before = this.naturalElevation(0);
+    this.hills[0] = before;
+    for (let i = 1; i < this.count; i++) {
+      const here = this.naturalElevation(i * step);
+      this.hills[i] = this.hills[i - 1] + (here - before) * (1 - levelled(features, i * step));
+      before = here;
+    }
 
     // A sea has to be flat, so each coast section levels the road out and
     // records the water height to sit below it.
@@ -99,63 +129,21 @@ export class Track {
       this.seaLevels.set(seg.from, this.rawElevation(mid) - TRACK.coastDrop);
     }
 
-    const count = Math.ceil(length / step) + 2;
-    this.count = count;
-    this.xs = new Float64Array(count);
-    this.ys = new Float64Array(count);
-    this.zs = new Float64Array(count);
-    this.headings = new Float64Array(count);
-    this.curvatures = new Float64Array(count);
-
-    let x = 0;
-    let z = 0;
-    let heading = 0;
-    for (let i = 0; i < count; i++) {
-      const s = i * step;
-      const c = this.rawCurvature(s);
-      this.xs[i] = x;
-      this.ys[i] = this.elevation(s);
-      this.zs[i] = z;
-      this.headings[i] = heading;
-      this.curvatures[i] = c;
-      // Integrate forward for the next sample.
-      heading += c * step;
-      x += -Math.sin(heading) * step;
-      z += -Math.cos(heading) * step;
-    }
+    this.ys = new Float64Array(this.count);
+    for (let i = 0; i < this.count; i++) this.ys[i] = this.elevation(i * step);
   }
 
-  /**
-   * Which way the road points at `s`, before the start is straightened.
-   *
-   * The noise is the direction, and the bends are read off it - not the other
-   * way round. Curvature made of noise adds up without limit, so a few
-   * kilometres in the road would curl round and cross itself. A direction made
-   * of noise can only swing as far as the noise does.
-   */
-  private rawHeading(s: number): number {
-    const n = this.bendNoise;
-    const lively = 1 + layer(n, TRACK.cornerVariety, s, 500);
-    return layer(n, TRACK.sweepers, s) + layer(n, TRACK.corners, s, 97) * lively;
-  }
-
-  /** Curvature (1/radius) of the centreline at distance `s`. */
-  rawCurvature(s: number): number {
-    const c = (this.rawHeading(s + 2) - this.rawHeading(s - 2)) / 4;
-    // Ease into the tightest radius allowed. Gentle bends pass through all but
-    // untouched; only the few that would be unrideable are opened out.
-    const q = c * TRACK.minRadius;
-    const eased = c / Math.sqrt(Math.sqrt(1 + q * q * q * q));
-    // Hold the first stretch straight for the starting grid.
-    return eased * smoothstep((s - 40) / 200);
-  }
-
-  /** Elevation before any biome levelling. */
-  rawElevation(s: number): number {
+  private naturalElevation(s: number): number {
     // Brought in over 400 m: any quicker and the ramp itself is the steepest
     // hill on the course.
     const y = layer(this.hillNoise, TRACK.climbs, s) + layer(this.hillNoise, TRACK.crests, s, 97);
     return y * smoothstep(s / 400);
+  }
+
+  /** Elevation before any biome levelling. */
+  rawElevation(s: number): number {
+    const { i, t } = this.indexAt(s);
+    return this.hills[i] + (this.hills[i + 1] - this.hills[i]) * t;
   }
 
   elevation(s: number): number {
@@ -224,6 +212,33 @@ export class Track {
   curvatureAt(s: number): number {
     const { i, t } = this.indexAt(s);
     return this.curvatures[i] + (this.curvatures[i + 1] - this.curvatures[i]) * t;
+  }
+
+  /**
+   * Road covered at this distance out, for each metre of centreline.
+   *
+   * Round a corner the outside is the long way and the inside the short one: at
+   * eighteen metres' radius, nine metres either side of the middle is one and a
+   * half times as far or half as far. Anything travelling along `s` divides by
+   * this, or it would race round the outside and crawl round the inside.
+   */
+  stretch(s: number, lateral: number): number {
+    return Math.max(1 - INSIDE, 1 + this.curvatureAt(s) * lateral);
+  }
+
+  /**
+   * How far out on each side is this bit of road's own ground, and not nearer
+   * to some other part of it. Nothing beside the road may be put further out
+   * than this, or it lands on the far side of a bend, or on the next one.
+   */
+  ownGround(s: number, side: number): number {
+    this.land ??= new OwnGround(this, RUNUP);
+    return this.land.at(s, side);
+  }
+
+  /** How fast it can be ridden, and by what line. */
+  get pace(): Pace {
+    return this.ridden ??= new Pace(this);
   }
 
   headingAt(s: number): number {
@@ -334,14 +349,23 @@ export class Track {
   }
 
   isOutOfBounds(lateral: number, s = 0): boolean {
-    return Math.abs(lateral) > this.edgeAt(s) + this.shoulder;
+    return Math.abs(lateral) > this.limitAt(s, lateral);
+  }
+
+  /**
+   * Where the barrier stands on one side: past the shoulder, or short of the
+   * middle of the bend if that is nearer.
+   */
+  limitAt(s: number, side: number): number {
+    const out = this.edgeAt(s) + this.shoulder;
+    const inward = side < 0 ? this.curvatureAt(s) : -this.curvatureAt(s);
+    return inward * out > INSIDE ? INSIDE / inward : out;
   }
 
   /** Clamp a lateral offset to the drivable + shoulder corridor. */
   clampLateral(lateral: number, s = 0): number {
-    const limit = this.edgeAt(s) + this.shoulder;
     const median = this.medianAt(s);
-    const clamped = clamp(lateral, -limit, limit);
+    const clamped = clamp(lateral, -this.limitAt(s, -1), this.limitAt(s, 1));
     // Never leave anyone stranded inside the island; push them to the nearer
     // carriageway.
     if (median > TRACK.medianMinEffective && Math.abs(clamped) < median) {

@@ -8,6 +8,7 @@ import {
 import { isRocky } from '../../src/render/groundpatches';
 import { Track } from '../../src/sim/track';
 import type { BiomeKind, BiomeSegment } from '../../src/sim/biomes';
+import { corner } from './roads';
 
 const LENGTH = 6000;
 /** A photograph's worth of bumps, for the cliffs to be displaced by. */
@@ -61,6 +62,91 @@ describe('terrain', () => {
       for (let s = 200; s < LENGTH - 200; s += 23) {
         for (const lateral of [-120, 120]) {
           expect(height(s, lateral), `seed ${seed} at ${s} m`).toBeGreaterThan(5);
+        }
+      }
+    }
+  });
+});
+
+describe('the ground round a corner', () => {
+  // Lines square to the road all cross on the inside of a bend, and the fields
+  // beside the road before it are the fields beside the road after it.
+  const landscape = (kind: BiomeKind, radius: number) => {
+    const biomes = all(kind);
+    const features = [corner(1500, radius, 1), corner(2000, radius, -1), corner(2300, radius, -1)];
+    const track = new Track({ seed: 12, length: 3600, biomes, features });
+    return { track, ground: buildGround(track, biomes, BUMPS) };
+  };
+
+  it('is never folded over', () => {
+    for (const [kind, radius] of [['country', 18], ['mountain', 26]] as const) {
+      const { ground } = landscape(kind, radius);
+      for (const { geometry } of ground.chunks) {
+        const at = geometry.getAttribute('position');
+        const index = geometry.index!;
+        for (let i = 0; i < index.count; i += 3) {
+          const [a, b, c] = [0, 1, 2].map((k) => index.getX(i + k));
+          const up = (at.getZ(b) - at.getZ(a)) * (at.getX(c) - at.getX(a))
+            - (at.getX(b) - at.getX(a)) * (at.getZ(c) - at.getZ(a));
+          // Facing down by more than a sliver means it has turned inside out.
+          expect(up, `${kind}`).toBeGreaterThan(-0.6);
+        }
+      }
+    }
+  });
+
+  it('covers the ground once, without a gap', () => {
+    const { track, ground } = landscape('country', 20);
+    const triangles: number[][] = [];
+    for (const { geometry, fromS } of ground.chunks) {
+      if (fromS < 1100 || fromS > 2600) continue;
+      const at = geometry.getAttribute('position');
+      const index = geometry.index!;
+      for (let i = 0; i < index.count; i += 3) {
+        triangles.push([0, 1, 2].flatMap((k) => [at.getX(index.getX(i + k)), at.getZ(index.getX(i + k)), at.getY(index.getX(i + k))]));
+      }
+    }
+    let missed = 0;
+    let looked = 0;
+    let worst = 0;
+    for (let s = 1420; s < 2380; s += 23) {
+      for (const lateral of [-150, -110, -70, -40, -20, 20, 40, 70, 110, 150]) {
+        const p = track.toWorld(s + lateral * 0.03, lateral);
+        // Skip what is road, whichever bit of road it is.
+        let near = Infinity;
+        for (let i = 0; i < track.count; i++) near = Math.min(near, Math.hypot(track.xs[i]! - p.x, track.zs[i]! - p.z));
+        if (near < 15) continue;
+        looked++;
+        const heights: number[] = [];
+        for (const [ax, az, ay, bx, bz, by, cx, cz, cy] of triangles as [number, number, number, number, number, number, number, number, number][]) {
+          const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+          if (Math.abs(d) < 1e-9) continue;
+          const u = ((bz - cz) * (p.x - cx) + (cx - bx) * (p.z - cz)) / d;
+          const v = ((cz - az) * (p.x - cx) + (ax - cx) * (p.z - cz)) / d;
+          if (u < 0 || v < 0 || u + v > 1) continue;
+          heights.push(u * ay + v * by + (1 - u - v) * cy);
+        }
+        if (!heights.length) missed++;
+        else worst = Math.max(worst, Math.max(...heights) - Math.min(...heights));
+      }
+    }
+    expect(looked).toBeGreaterThan(250);
+    expect(missed).toBe(0);
+    // Where two strips meet they overlap by a hand's breadth, and agree there.
+    expect(worst).toBeLessThan(1.2);
+  });
+
+  it('never rises through any part of the road', () => {
+    for (const kind of ['hills', 'mountain'] as const) {
+      const { track, ground } = landscape(kind, 24);
+      for (const { geometry } of ground.chunks) {
+        const at = geometry.getAttribute('position');
+        for (let i = 0; i < at.count; i += 3) {
+          for (let k = 0; k < track.count; k += 3) {
+            if (Math.abs(track.xs[k]! - at.getX(i)) > 11 || Math.abs(track.zs[k]! - at.getZ(i)) > 11) continue;
+            const near = Math.hypot(track.xs[k]! - at.getX(i), track.zs[k]! - at.getZ(i));
+            if (near < 11) throw new Error(`${kind}: land ${near.toFixed(1)} m from the middle of the road`);
+          }
         }
       }
     }

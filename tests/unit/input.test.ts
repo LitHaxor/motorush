@@ -51,6 +51,17 @@ describe('driving keys', () => {
   });
 });
 
+describe('the racing line key', () => {
+  it('is L, once for each press, and not while typing', () => {
+    let presses = 0;
+    input.onLine = () => { presses++; };
+    win.fire('keydown', key('KeyL'));
+    win.fire('keydown', { ...key('KeyL'), repeat: true });
+    win.fire('keydown', key('KeyL', textField));
+    expect(presses).toBe(1);
+  });
+});
+
 describe('typing into a field beats driving', () => {
   it('leaves P to the field instead of pausing', () => {
     // P pauses the game and is swallowed with preventDefault, which meant a

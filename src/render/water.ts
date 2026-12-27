@@ -179,10 +179,6 @@ export interface Water {
   dispose(): void;
 }
 
-/** Bands of a flat ribbon on one side, in the order that faces it upward. */
-const strip = (side: number, near: number, far: number) =>
-  (side < 0 ? [far, near] : [near, far]).map((d, u) => ({ lateral: side * d, u }));
-
 export function buildWater(
   track: Track, biomes: readonly BiomeSegment[], ground: Ground, preset: SkyPreset,
 ): Water {
@@ -228,6 +224,11 @@ export function buildWater(
     group.add(mesh);
     bodies.push({ mesh, material, level });
   };
+  /** Out to `far`, or as far as this side of the road goes if that is nearer. */
+  const strip = (side: number, near: number, far: number) =>
+    (side < 0 ? [far, near] : [near, far]).map((d, u) => ({
+      lateral: (s: number) => side * Math.min(d, track.ownGround(s, side) + 0.4), u,
+    }));
   /** Level water, whatever the road beside it does. */
   const flat = (level: number) => (s: number): number => level - track.sampleAt(s).y;
   const tinted = (colour: number, share: number) =>
@@ -249,7 +250,7 @@ export function buildWater(
         for (let tier = 0; tier < 4; tier++) {
           const near = 16 + tier * 26;
           const bands = strip(side, near + 1.2, near + 24.8).map(({ lateral, u }) => ({
-            u, lateral: (s: number) => lateral + side * track.medianAt(s),
+            u, lateral: (s: number) => lateral(s) + side * track.medianAt(s),
           }));
           add(ribbonGeometry(track, bands, 30, () => -tier * 0.7 - 0.17, 8, start, end),
             null, tinted(0x4b5a2e, 0.1), 0.12);

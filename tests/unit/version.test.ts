@@ -18,6 +18,7 @@ import { World } from '../../src/sim/world';
  */
 const FINGERPRINTS: Record<number, string> = {
   2: '5f3d0de3f48e21b4',
+  3: '2ad386ccc7f718cc',
 };
 
 function fingerprint(): string {

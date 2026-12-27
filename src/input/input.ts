@@ -33,6 +33,7 @@ export class InputManager {
 
   onPause: (() => void) | null = null;
   onMute: (() => void) | null = null;
+  onLine: (() => void) | null = null;
   onAnyKey: (() => void) | null = null;
 
   /**
@@ -61,6 +62,10 @@ export class InputManager {
     }
     if (e.code === 'KeyM') {
       this.onMute?.();
+      return;
+    }
+    if (e.code === 'KeyL') {
+      if (!e.repeat) this.onLine?.();
       return;
     }
     if (!e.repeat) {

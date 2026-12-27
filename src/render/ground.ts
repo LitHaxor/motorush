@@ -150,6 +150,7 @@ export function siteLakes(track: Track, biomes: readonly BiomeSegment[]): Lake[]
     const from = s - half - 35;
     const to = s + half + 35;
     if (from < 60 || biomes.some((b) => b.from - 50 < to && b.to + 50 > from)) continue;
+    if (track.features.some((f) => f.from < to && f.to > from)) continue;
     let low = Infinity;
     let high = -Infinity;
     let bend = 0;
@@ -164,6 +165,10 @@ export function siteLakes(track: Track, biomes: readonly BiomeSegment[]): Lake[]
     if (split || high - low > LAKES.fall) continue;
     // On the outside of a bend, where there is room and you ride looking at it.
     const side = Math.abs(bend) < 0.004 ? (flip ? 1 : -1) : bend > 0 ? 1 : -1;
+    // And not where the road comes back round behind it.
+    let room = Infinity;
+    for (let at = from; at <= to; at += 20) room = Math.min(room, track.ownGround(at, side));
+    if (room < LAKES.near + LAKES.wide * 1.7) continue;
     found.push({
       s, half, side, near: LAKES.near, far: LAKES.near + LAKES.wide, level: low - 1.3, fall: high - low,
     });
@@ -176,6 +181,64 @@ export function siteLakes(track: Track, biomes: readonly BiomeSegment[]): Lake[]
     if (kept.every((k) => Math.abs(k.s - lake.s) > LAKES.apart)) kept.push(lake);
   }
   return kept.sort((a, b) => a.s - b.s);
+}
+
+// --------------------------------------------------------------- crossroads
+
+/** A part of the road near a point, that is not the part it is measured from. */
+interface OtherRoad {
+  at: number;
+  across: number;
+  /** How much say it has, from 1 where it is as near as our own to 0. */
+  share: number;
+}
+
+/** Half as far away again as our own road, and another has no say. */
+const SAY = 1.5;
+
+/**
+ * Which other parts of the road have a claim on a piece of ground beside it.
+ *
+ * A corner puts the road before it and the road after it either side of the
+ * same field. Nearly everywhere the answer is none, and that is quick to tell.
+ */
+function roadsNear(track: Track): (s: number, lateral: number) => readonly OtherRoad[] {
+  const every = Math.max(1, Math.round(4 / track.step));
+  const spacing = every * track.step;
+  const n = Math.floor((track.count - 1) / every) + 1;
+  const none: readonly OtherRoad[] = [];
+  const p = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+  const away = (q: number): number => {
+    const dx = track.xs[q * every] - p.x;
+    const dz = track.zs[q * every] - p.z;
+    return dx * dx + dz * dz;
+  };
+  return (s, lateral) => {
+    const out = Math.abs(lateral);
+    if (track.ownGround(s, lateral) > out * (SAY + 0.3)) return none;
+    track.toWorld(s, lateral, p);
+    const limit = out * SAY;
+    const here = Math.round(s / spacing);
+    const found: OtherRoad[] = [];
+    let before = Infinity;
+    let at = away(0);
+    for (let q = 0; q < n; q++) {
+      const after = q + 1 < n ? away(q + 1) : Infinity;
+      // Somewhere the road stops coming nearer and starts going away again,
+      // other than where we are standing.
+      if (at < limit * limit && at <= before && at < after && Math.abs(q - here) > 3) {
+        const curve = before - 2 * at + after;
+        const slip = Number.isFinite(curve) && curve > 0 ? clamp((before - after) / (2 * curve), -1, 1) : 0;
+        const i = q * every;
+        const side = (track.xs[i] - p.x) * track.dz[i] - (track.zs[i] - p.z) * track.dx[i];
+        const say = clamp(1 - (Math.sqrt(at) / out - 1) / (SAY - 1), 0, 1);
+        found.push({ at: (q + slip) * spacing, across: Math.sign(side || 1) * Math.sqrt(at), share: say * say });
+      }
+      before = at;
+      at = after;
+    }
+    return found.length ? found : none;
+  };
 }
 
 // ------------------------------------------------------------ displacement
@@ -274,8 +337,27 @@ export function buildGround(
    * road's edge out. Measured from the centreline, a widened road was cut into
    * the hillside with a gap left behind it.
    */
-  const dry: ElevateFn = (s, lateral) =>
+  const beside: ElevateFn = (s, lateral) =>
     shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.medianAt(s)));
+  const joins = roadsNear(track);
+  /**
+   * And where two parts of the road both have a claim on the ground, somewhere
+   * between what each would make of it. Halfway between them the two agree,
+   * so the land laid out from one meets the land laid out from the other.
+   */
+  const dry: ElevateFn = (s, lateral) => {
+    const own = beside(s, lateral);
+    const near = joins(s, lateral);
+    if (!near.length) return own;
+    const level = track.sampleAt(s).y;
+    let sum = level + own;
+    let weight = 1;
+    for (const { at, across, share } of near) {
+      sum += share * (track.sampleAt(at).y + beside(at, across));
+      weight += share;
+    }
+    return sum / weight - level;
+  };
 
   const lakes = siteLakes(track, biomes);
   const shore = makeNoise(track.seed ^ 0x5b0e);
@@ -302,20 +384,28 @@ export function buildGround(
   const sAt = (row: number): number => Math.min(track.length, row * ROW - START_RUNUP);
 
   /**
-   * Where a band falls at this point: pushed out by a fork, and held in on the
-   * inside of a bend.
+   * Where a band falls at this point: pushed out by a fork, and held in to
+   * this bit of road's own ground.
    *
    * Lines square to a curving road all cross at the centre of the curve. Land
-   * laid out along them past that point comes back the other way, inside out -
-   * so on that side it eases to a stop short of it.
+   * laid out along them past that point comes back the other way, inside out;
+   * and past the halfway point to another part of the road it lands on that.
+   * So the last band stops there and the rest close up behind it.
    */
+  const LAST = PLAIN[PLAIN.length - 1];
   const reach = (band: number, s: number, side: number): number => {
-    const edge = track.edgeAt(s) + track.shoulder;
-    const out = band === 0 ? edge + 0.4 : Math.max(band, edge + 2);
+    const edge = track.limitAt(s, side);
+    const first = edge + 0.4;
+    const out = band === 0 ? first : Math.max(band, edge + 2);
     const inward = -side * track.curvatureAt(s);
-    if (inward <= 0) return out;
-    const k = (out * inward) / 0.85;
-    return out / Math.sqrt(Math.sqrt(1 + k * k * k * k));
+    // A little over the join, or it would show as a crack - but not over the
+    // centre of a bend, where a little over is inside out again.
+    const end = Math.max(first + 1, Math.min(
+      LAST, track.ownGround(s, side) + 0.4, inward > 0 ? 0.985 / inward : LAST,
+    ));
+    const share = (end - first) / (LAST - first);
+    const t = (out - first) / (LAST - first);
+    return first + ((end - first) * t) / (share + t * (1 - share));
   };
 
   /** Height at a distance out, read off one row of a run. */
@@ -478,8 +568,10 @@ export function buildGround(
         down.subVectors(grid[r + 2][c], grid[r][c]);
         across.subVectors(grid[r + 1][Math.min(cols - 1, c + 1)], grid[r + 1][Math.max(0, c - 1)]);
         across.multiplyScalar(side).cross(down).normalize().toArray(normal, i * 3);
-        uv[i * 2] = (run.bands[c] || track.halfWidth + track.shoulder) / 40;
-        uv[i * 2 + 1] = s / 40;
+        // By the map rather than by the road, so it neither pinches on the
+        // inside of a corner nor jumps where two strips meet.
+        uv[i * 2] = position[i * 3] / 40;
+        uv[i * 2 + 1] = position[i * 3 + 2] / 40;
         rockUv[i * 2] = s / ROCK_TILE;
         rockUv[i * 2 + 1] = run.up[(first + r - run.first) * cols + c] / ROCK_TILE;
         if (r === rows - 1 || c === cols - 1) continue;

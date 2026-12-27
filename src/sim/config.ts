@@ -29,7 +29,7 @@ export const TRACK = {
   /** Lateral distance past the asphalt edge before you hit scenery and crash. */
   shoulder: 4.5,
   /** Centreline is sampled at this spacing and interpolated in between. */
-  sampleStep: 4,
+  sampleStep: 2,
 
   // --- the shape of the road ----------------------------------------------
   // Layers of noise. `size` is roughly how many metres of road one swing
@@ -89,9 +89,22 @@ export const BIKE = {
   steerSpeed: 13.5, // m/s of lateral movement at full lock, full speed
   steerLowSpeed: 0.34, // fraction of steering authority at a standstill
   driftFactor: 0.75, // how hard corners push you toward the outside
+  /**
+   * The cornering, in m/s^2, that the tyres will take. The road's own sweepers
+   * never ask for it, flat out or not; a street corner does at 110 km/h.
+   */
+  grip: 50,
+  /** Metres a second further wide for each m/s^2 asked for past that. */
+  washOut: 0.35,
+  /**
+   * How fast speed comes off when the surface will no longer carry it, m/s^2.
+   * All at once, running onto the gravel was the best brake on the bike.
+   */
+  scrub: 34,
   offroadGrip: 0.56, // speed multiplier once both wheels are on dirt
   offroadRumble: 2.4,
   leanMax: 0.62, // radians, visual only
+  leanPerG: 0.014, // share of that for each m/s^2 of cornering
   /** How strongly gradient pulls on you. 1 would be true gravity; this is
    *  arcade, so it is exaggerated enough to feel without being punishing. */
   slopeFactor: 3.2,
@@ -276,6 +289,8 @@ export const TRAFFIC = {
   avoidWidth: 2.2,
   brakeDecel: 18,
   accel: 5,
+  /** Share of a motorcycle's pace a car takes a corner at. */
+  corner: 0.6,
   /** Gap a driver tries to leave behind a rider, in metres. */
   followGap: 7,
   /**
@@ -314,6 +329,8 @@ export const RIVALS = {
   /** Per-rival skill floor/ceiling as a fraction of max speed. */
   skill: [0.93, 1.02] as [number, number],
   aggression: [0.25, 0.85] as [number, number],
+  /** Share of the pace a corner is taken at, from the most careful to the bravest. */
+  corner: [0.88, 1.02] as [number, number],
   /** Rubber-band: how much faster rivals go when trailing badly. */
   catchupGain: 0.1,
   catchupRange: 260,

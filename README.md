@@ -18,11 +18,17 @@ mentioning. Punch your rivals off their bikes, dodge oncoming traffic at
 | Steer                   | `A` `D` / `←` `→`| Left stick         | ◀ ▶            |
 | Punch left / right      | `Q` / `E`        | LB / RB            | ✊ ✊           |
 | Punch nearest rider     | `F`              | —                  | —              |
+| Racing line on / off    | `L`              | —                  | —              |
 | Pause                   | `P` / `Esc`      | —                  | —              |
 | Mute                    | `M`              | —                  | —              |
 
 **Holeshot:** hold the throttle as the lights go out for a launch boost. Jump
 the start and you lose it.
+
+**Corners:** most of the road is flat out. The quarter turns are not. The
+chevrons painted ahead show the line, coloured by your speed now against the
+speed to be doing there: green is fine, amber is close, red means brake. Take one
+too fast and the tyres let go, and you run wide into the barrier.
 
 **Going down:** crash and you tumble — how far depends on how fast you were
 going. Your rider gets up and runs back to the bike on their own; hold the
@@ -58,7 +64,10 @@ The game is split in two, and the split is the important design decision:
 src/
 ├── sim/        Headless simulation. No DOM, no Three.js, no rendering.
 │   ├── noise.ts      Seeded noise behind the road, hills, ground and camera
+│   ├── centreline.ts Bends turned into points on the ground, and whose ground is whose
+│   ├── features.ts   Corners: where they go, and keeping the road off itself
 │   ├── track.ts      Procedural centreline baked into flat arrays
+│   ├── pace.ts       How fast each metre can be ridden, and by what line
 │   ├── physics.ts    Arcade handling: speed, steering, cornering drift
 │   ├── combat.ts     Wind-up → strike → recovery melee
 │   ├── traffic.ts    Recycled car pool + collision resolution
@@ -79,6 +88,18 @@ with the AI at the controls and asserts the difficulty curve still holds.
 and `lateral` (signed offset from it), converted to world coordinates only at
 render time. Collisions, AI lane planning and overtaking logic are all trivial
 1-D problems in this space instead of awkward 3-D ones.
+
+**Corners.** A quarter turn sends the road off in a new direction, so nothing
+about the noise stops it coming back round into itself. `siteFeatures` lays each
+layout out on the ground, looks for the first place the road comes too near an
+earlier part, turns the last corner before it the other way (or takes it out), and
+tries again. Beside the road, `track.ownGround(s, side)` says how far out is still
+this bit of road's land rather than the next bit's, and the terrain, trees and
+buildings all stop there.
+
+**One pace.** `track.pace` is worked out once from the same sums the handling
+uses. Rivals and patrols ride to it, traffic drives to a share of it, and the
+racing line is coloured by it.
 
 **Determinism.** The simulation is seeded (mulberry32) and runs on a fixed
 timestep, so a given seed always produces exactly the same race — which is what

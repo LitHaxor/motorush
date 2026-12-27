@@ -327,7 +327,7 @@ export class TrafficSystem {
         for (const r of racers) {
           if (!isRiding(r) && r.state !== 'down') continue;
           if (Math.abs(r.lateral - car.lateral) > TRAFFIC.avoidWidth) continue;
-          const gap = r.s - car.s;
+          const gap = (r.s - car.s) * this.track.stretch(car.s, car.lateral);
           if (gap < 0 || gap > TRAFFIC.lookAhead) continue;
           car.brake = Math.max(car.brake, brakeDemand(gap, car.speed - r.speed));
         }
@@ -339,21 +339,33 @@ export class TrafficSystem {
       for (const other of this.cars) {
         if (other === car || !other.active || other.dir !== car.dir) continue;
         if (Math.abs(other.lateral - car.lateral) > sideClearance(car, other)) continue;
-        // Bumper to bumper, along the direction this car is travelling.
-        const gap = (other.s - car.s) * car.dir - (car.type.length + other.type.length) / 2;
+        // Along the direction this car is travelling, and as the road runs in
+        // this lane: round the inside of a bend it is shorter.
+        const ahead = (other.s - car.s) * car.dir * this.track.stretch(car.s, car.lateral);
+        // Whoever is behind is watching out for us, not the other way round. A
+        // driver who stopped for them would stop them too, and so on back.
+        if (ahead < 0 || (ahead === 0 && other.id > car.id)) continue;
+        // Bumper to bumper.
+        const gap = ahead - (car.type.length + other.type.length) / 2;
         if (gap > TRAFFIC.lookAhead) continue;
         if (gap <= 0) { car.brake = 1; continue; }
         car.brake = Math.max(car.brake, brakeDemand(gap, car.speed - other.speed));
       }
+      // What the driver would like to be doing here: their own cruise, or
+      // whatever the corner they are coming to allows a car.
+      const cruise = Math.min(
+        car.cruise, this.track.pace.speedAt(car.s, car.dir) * TRAFFIC.corner,
+      );
       if (car.brake > 0) {
-        const target = car.cruise * (1 - car.brake);
+        const target = cruise * (1 - car.brake);
         car.speed = Math.max(0, car.speed - TRAFFIC.brakeDecel * car.brake * dt);
         if (car.speed < target) car.speed = target;
-      } else if (car.speed < car.cruise) {
-        car.speed = Math.min(car.cruise, car.speed + TRAFFIC.accel * dt);
+      } else if (car.speed < cruise) {
+        car.speed = Math.min(cruise, car.speed + TRAFFIC.accel * dt);
       }
+      if (car.speed > cruise) car.speed = Math.max(cruise, car.speed - TRAFFIC.brakeDecel * dt);
 
-      car.s += car.speed * car.dir * dt;
+      car.s += (car.speed * car.dir * dt) / this.track.stretch(car.s, car.lateral);
       // Lazy lane drift so traffic does not look like it is on rails. The
       // lane itself moves outward where a median splits the carriageways.
       const lane = this.track.laneAt(TRACK.laneCentres[car.laneIndex], car.s);
@@ -426,7 +438,8 @@ export class TrafficSystem {
         // Resolve each pair once, from the trailing car's point of view.
         if (ahead <= 0) continue;
         if (Math.abs(other.lateral - car.lateral) > sideClearance(car, other)) continue;
-        const minGap = (car.type.length + other.type.length) / 2 + 0.6;
+        const minGap = ((car.type.length + other.type.length) / 2 + 0.6)
+          / this.track.stretch(car.s, car.lateral);
         if (ahead >= minGap) continue;
         car.s = other.s - car.dir * minGap;
         if (car.speed > other.speed) car.speed = other.speed;
@@ -466,7 +479,7 @@ export function collideWithTraffic(racers: readonly Racer[], traffic: TrafficSys
     if (!isRiding(r)) continue;
     for (const car of traffic.cars) {
       if (!car.active) continue;
-      const ds = car.s - r.s;
+      const ds = (car.s - r.s) * traffic.track.stretch(car.s, car.lateral);
       const halfLen = car.type.length / 2 + BIKE_HALF.length;
       if (Math.abs(ds) > halfLen) continue;
       const dx = car.lateral - r.lateral;

@@ -245,12 +245,14 @@ export function buildRoad(
   applyPbr(dirtMat, textures.gravel, { normalScale: 1.2, roughness: 1 });
   patchGround(dirtMat, patches, PATCH_TINTS.gravel);
   for (const sign of [-1, 1]) {
-    const inner = (s: number) => sign * (track.edgeAt(s) - 0.05);
-    const outer = (s: number) => sign * (track.edgeAt(s) + track.shoulder + 0.6);
+    // Tucked under the edge of the tarmac. Level with it, the two fought over
+    // the last few centimetres wherever the road bends.
+    const inner = (s: number) => sign * (track.edgeAt(s) - 0.3);
+    const outer = (s: number) => sign * (track.limitAt(s, sign) + 0.6);
     const bands: Band[] = sign < 0
       ? [{ lateral: outer, u: 0 }, { lateral: inner, u: 1 }]
       : [{ lateral: inner, u: 0 }, { lateral: outer, u: 1 }];
-    const geo = ribbonGeometry(track, bands, 8, undefined, SPLIT_STEP);
+    const geo = ribbonGeometry(track, bands, 8, () => -0.025, SPLIT_STEP);
     const mesh = new THREE.Mesh(geo, dirtMat);
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -358,7 +360,7 @@ export function buildRoad(
     side: THREE.DoubleSide,
   });
   for (const sign of [-1, 1]) {
-    const geo = railGeometry(track, (s) => sign * (track.edgeAt(s) + track.shoulder), 0.42, 0.95, SPLIT_STEP);
+    const geo = railGeometry(track, (s) => sign * track.limitAt(s, sign), 0.42, 0.95, SPLIT_STEP);
     const rail = new THREE.Mesh(geo, railMat);
     // The posts cast; the rail does not. It has no thickness, so what it throws
     // is a line too fine for the shadow map, which breaks up into specks.

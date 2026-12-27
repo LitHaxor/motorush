@@ -1,6 +1,43 @@
 import { describe, it, expect } from 'vitest';
-import { chordBow, clearsRoad, islandDepth, outerSetback } from '../../src/render/siting';
+import {
+  chordBow, clearsRoad, islandDepth, outerSetback, overlaps, wallToRoad, type Footprint,
+} from '../../src/render/siting';
 import { TRACK, CITY } from '../../src/sim/config';
+import { Track } from '../../src/sim/track';
+import { corner } from './roads';
+
+describe('a plot on a street corner', () => {
+  const track = new Track({ seed: 4, length: 1500, features: [corner(700, 20, 1)] });
+  const plot = (s: number, lateral: number, halfLength = 8, halfDepth = 7): Footprint => {
+    const at = track.toWorld(s, lateral);
+    return { x: at.x, z: at.z, turn: at.heading + Math.PI / 2, halfLength, halfDepth };
+  };
+
+  it('is measured from the nearest wall to the nearest tarmac', () => {
+    // On the straight before it, that is just the setback.
+    expect(wallToRoad(track, plot(560, 24), 560)).toBeCloseTo(24 - 7 - TRACK.halfWidth, 0);
+  });
+
+  it('sees the road after the corner as well as the one before it', () => {
+    // Inside the bend, forty metres short of it: clear of this street, and
+    // with its far end in the next.
+    const inside = plot(664, -36, 26, 7);
+    expect(Math.abs(-36) - 7).toBeGreaterThan(TRACK.halfWidth + CITY.buildingSetback);
+    expect(wallToRoad(track, inside, 664)).toBeLessThan(CITY.buildingSetback);
+  });
+
+  it('is not shared', () => {
+    const a = plot(560, 24);
+    expect(overlaps(a, plot(566, 24))).toBe(true);
+    expect(overlaps(a, plot(577, 24))).toBe(false);
+    expect(overlaps(a, { ...a, x: a.x + 40 })).toBe(false);
+    // Corner to corner on the slant, near but not touching.
+    expect(overlaps(
+      { x: 0, z: 0, turn: 0, halfLength: 5, halfDepth: 5 },
+      { x: 10, z: 10, turn: Math.PI / 4, halfLength: 5, halfDepth: 5 },
+    )).toBe(false);
+  });
+});
 
 describe('how far a straight block bows off a curving road', () => {
   it('is nothing at all on a straight', () => {

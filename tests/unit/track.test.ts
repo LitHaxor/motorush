@@ -122,9 +122,10 @@ describe('Track: the shape of the road', () => {
     expect(total / sample.length).toBeLessThan(0.6);
   });
 
-  it('never doubles back on itself', () => {
+  it('never doubles back on itself while it is only wandering', () => {
     // Short of a right angle either way the road is always making ground, so
-    // it cannot loop round and run through itself.
+    // it cannot loop round and run through itself. This is what siting corners
+    // falls back on (features.ts): take them all out and the road is clear.
     for (const seed of seeds) {
       const t = new Track({ seed, length: LENGTH });
       expect(Math.max(...t.headings.map(Math.abs)), `seed ${seed}`).toBeLessThan(Math.PI / 2);

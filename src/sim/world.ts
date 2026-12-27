@@ -18,6 +18,7 @@ import {
   buildBiomes, buildRoadLayout, citySegments,
   type BiomeSegment, type CitySegment, type DividedSection,
 } from './biomes';
+import { siteFeatures, type RoadFeature } from './features';
 import { generatePedestrians, stepPedestrians, type Crossing, type Pedestrian } from './pedestrians';
 import { collideObstacles, generateObstacles, type Obstacle } from './obstacles';
 import type {
@@ -90,6 +91,8 @@ export class World implements AiWorldView {
   readonly pickups: Pickup[];
   readonly biomes: BiomeSegment[];
   readonly divided: DividedSection[];
+  /** Corners and everything else the road does on purpose, in order. */
+  readonly features: RoadFeature[];
   readonly citySegments: CitySegment[];
   readonly crossings: Crossing[];
   readonly pedestrians: Pedestrian[];
@@ -236,11 +239,13 @@ export class World implements AiWorldView {
       gap: TRACK.medianGap,
       cityMargin: TRACK.splitBiomeMargin,
     });
+    this.features = siteFeatures(seed, trackLength, this.raceDistance, this.biomes, this.divided);
     this.track = new Track({
       seed,
       length: trackLength,
       biomes: this.biomes,
       divided: this.divided,
+      features: this.features,
     });
     this.traffic = new TrafficSystem(this.track, this.rng, { density: preset.traffic });
     this.pickups = generatePickups(this.track, this.rng, this.raceDistance);
@@ -680,7 +685,7 @@ export class World implements AiWorldView {
     if (Math.abs(claim.s - r.s) > reach + CLAIM_SLACK) return false;
     if (claim.speed > BIKE.maxSpeed * CLAIM_SPEED_SLACK || claim.speed < -1) return false;
     // Off the road entirely is a claim to be somewhere there is no road.
-    if (Math.abs(claim.lateral) > this.track.edgeAt(claim.s) + TRACK.shoulder + CLAIM_SLACK) {
+    if (Math.abs(claim.lateral) > this.track.limitAt(claim.s, claim.lateral) + CLAIM_SLACK) {
       return false;
     }
 

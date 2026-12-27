@@ -44,9 +44,17 @@ export interface StepContext {
   elapsed?: number;
 }
 
-/** Lateral push from cornering forces, m/s. Quadratic in speed. */
+/**
+ * Lateral push from cornering forces, m/s. Quadratic in speed.
+ *
+ * Up to a point. A corner flat out is over in half a second, which is not long
+ * enough for a push of this size to move anybody very far; what stops you
+ * taking one that way is that the tyres let go.
+ */
 export function corneringDrift(curvature: number, speed: number): number {
-  return curvature * speed * speed * 0.23 * BIKE.driftFactor;
+  const force = curvature * speed * speed;
+  const slide = Math.max(0, Math.abs(force) - BIKE.grip) * BIKE.washOut;
+  return force * 0.23 * BIKE.driftFactor + Math.sign(force) * slide;
 }
 
 /** Steering authority 0..1 - you cannot flick the bike around at walking pace. */
@@ -95,7 +103,7 @@ export function stepRacer(
     r.speed = damp(r.speed, 0, CRASH.slideDrag, dt);
     // Even sliding on your back, a hill still has an opinion.
     r.speed = Math.max(0, r.speed - GRAVITY * track.slopeAt(r.s) * BIKE.slopeFactor * dt);
-    r.s += r.speed * dt;
+    r.s += (r.speed * dt) / track.stretch(r.s, r.lateral);
 
     // Holding the throttle hurries every stage of getting going again.
     const hustle = 1 + clamp(input.throttle ?? 0, 0, 1) * CRASH.hustleBonus;
@@ -152,14 +160,14 @@ export function stepRacer(
 
   if (r.state === 'busted') {
     r.speed = damp(r.speed, 0, 3, dt);
-    r.s += r.speed * dt;
+    r.s += (r.speed * dt) / track.stretch(r.s, r.lateral);
     return events;
   }
 
   if (r.state === 'finished') {
     // Roll out past the line rather than stopping dead on it.
     r.speed = damp(r.speed, 0, 0.9, dt);
-    r.s += r.speed * dt;
+    r.s += (r.speed * dt) / track.stretch(r.s, r.lateral);
     r.lean = damp(r.lean, 0, 6, dt);
     r.wheelAngle += (r.speed / 0.33) * dt;
     return events;
@@ -192,7 +200,7 @@ export function stepRacer(
 
   // A descent can carry you past the normal cap, but only so far.
   const ceiling = slope < 0 ? cap * BIKE.downhillOverspeed : cap * 1.02;
-  r.speed = clamp(r.speed, 0, ceiling);
+  r.speed = Math.max(0, r.speed > ceiling ? Math.max(ceiling, r.speed - BIKE.scrub * dt) : r.speed);
   if (r.speed > r.bestSpeed) r.bestSpeed = r.speed;
 
   // --- lateral ---------------------------------------------------------
@@ -215,7 +223,11 @@ export function stepRacer(
     }
   }
 
-  const curvature = track.curvatureAt(r.s);
+  // The bend as it is out here rather than in the middle of the road: gentler
+  // round the outside, tighter round the inside, and that much further or
+  // nearer to the other end of it.
+  const round = track.stretch(r.s, r.lateral);
+  const curvature = track.curvatureAt(r.s) / round;
   let dx = steer * BIKE.steerSpeed * steerAuthority(r.speed) * dt;
   dx += corneringDrift(curvature, r.speed) * dt;
   dx += r.staggerPush * dt;
@@ -282,10 +294,12 @@ export function stepRacer(
   }
 
   // --- pose + odometry --------------------------------------------------
-  const leanTarget = clamp(steer * 0.85 + curvature * r.speed * 0.09, -1, 1) * BIKE.leanMax;
+  // Into the bend, by how hard it is being taken, and further for the bars.
+  const cornering = curvature * r.speed * r.speed * BIKE.leanPerG;
+  const leanTarget = clamp(steer * 0.6 - cornering, -1, 1) * BIKE.leanMax;
   r.lean = damp(r.lean, leanTarget, 8, dt);
   r.wheelAngle += (r.speed / 0.33) * dt;
-  r.s += r.speed * dt;
+  r.s += (r.speed * dt) / round;
 
   // --- finish line -------------------------------------------------------
   const finishAt = ctx.raceDistance ?? TRACK.raceDistance;

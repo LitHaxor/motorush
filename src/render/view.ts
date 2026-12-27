@@ -34,6 +34,8 @@ import { Lights } from './lights';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
 } from './weather';
+import { RacingLine } from './racingline';
+import { buildRoadFeatures, type FeatureHandle } from './roadfeatures';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { Post } from './post';
@@ -177,6 +179,7 @@ export class GameView {
   private scenery: SceneryHandle | null = null;
   private trackProps: THREE.Group | null = null;
   private water: Water | null = null;
+  private features: FeatureHandle | null = null;
   private paddies: { group: THREE.Group; dispose(): void } | null = null;
   private pavements: { group: THREE.Group; dispose(): void } | null = null;
 
@@ -196,6 +199,7 @@ export class GameView {
   private crossingsGroup: { group: THREE.Group; dispose(): void } | null = null;
   private readonly downAnim = new Map<number, number>();
 
+  private readonly line = new RacingLine();
   private readonly particles = new ParticleField();
   private readonly shake = new CameraShake(
     window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -332,7 +336,7 @@ export class GameView {
     this.scene.add(this.sun.target);
 
     hideFromMirror(this.particles.points);
-    this.scene.add(this.particles.points);
+    this.scene.add(this.particles.points, this.line.mesh);
     this.air = new Air(p);
     hideFromMirror(this.air.group);
     this.scene.add(this.air.group);
@@ -386,6 +390,9 @@ export class GameView {
     this.water = buildWater(world.track, world.biomes, ground, this.preset);
     this.water.setMirror(this.quality === 'high');
     this.scene.add(this.water.group);
+
+    this.features = buildRoadFeatures(world.track);
+    this.scene.add(this.features.group);
 
     this.paddies = buildPaddies(world.track, world.biomes);
     this.scene.add(this.paddies.group);
@@ -530,6 +537,11 @@ export class GameView {
       this.water.dispose();
       this.water = null;
     }
+    if (this.features) {
+      this.scene.remove(this.features.group);
+      this.features.dispose();
+      this.features = null;
+    }
     if (this.paddies) {
       this.scene.remove(this.paddies.group);
       this.paddies.dispose();
@@ -558,6 +570,10 @@ export class GameView {
       if (m.isMesh && !high) m.castShadow = false;
     });
     this.resize();
+  }
+
+  setRacingLine(on: boolean): void {
+    this.line.setOn(on);
   }
 
   setQuality(level: QualityLevel): void {
@@ -662,6 +678,7 @@ export class GameView {
     this.lights?.update(this.bikeRigs, this.world.localRacer.id, this.playerBrake, this.camera.position);
     this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
+    this.line.update(this.world.track, this.world.localRacer, dt);
 
     const start = performance.now();
     this.water?.reflect(this.renderer, this.scene, this.camera);
@@ -1208,6 +1225,7 @@ export class GameView {
       this.scenery.mountains.position.set(this.camera.position.x, 0, this.camera.position.z);
       this.scenery.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
       this.road?.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
+      this.features?.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
     }
 
     // Brake lights follow the player's actual input.
@@ -1308,6 +1326,7 @@ export class GameView {
 
   dispose(): void {
     this.teardownWorld();
+    this.line.dispose();
     this.particles.dispose();
     this.air.dispose();
     this.rain.dispose();

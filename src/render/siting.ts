@@ -63,6 +63,79 @@ export function islandDepth(median: number, pavement: number, bow: number): numb
   return Math.max(0, median - pavement - bow) * 2;
 }
 
+/** The plan of a building: where its middle is, which way it lies, how big. */
+export interface Footprint {
+  x: number;
+  z: number;
+  /** Along its length, as a turn about the vertical. */
+  turn: number;
+  halfLength: number;
+  halfDepth: number;
+}
+
+/** Corners, and points along each wall no further apart than a doorway. */
+function outline(f: Footprint): [number, number][] {
+  const cos = Math.cos(f.turn);
+  const sin = Math.sin(f.turn);
+  const out: [number, number][] = [];
+  for (const u of [-1, -0.5, 0, 0.5, 1]) {
+    for (const v of [-1, 0, 1]) {
+      if (Math.abs(u) < 1 && v === 0) continue;
+      const a = u * f.halfLength;
+      const b = v * f.halfDepth;
+      out.push([f.x + cos * a + sin * b, f.z - sin * a + cos * b]);
+    }
+  }
+  return out;
+}
+
+/** A road as this file needs it: points along the middle, and its width. */
+export interface RoadPlan {
+  xs: ArrayLike<number>;
+  zs: ArrayLike<number>;
+  step: number;
+  count: number;
+  edgeAt(s: number): number;
+}
+
+/**
+ * How far the nearest wall is from the tarmac, looking at the road for `reach`
+ * metres either way from `s`.
+ *
+ * The bow above is enough on a bend a car would not slow for. Round a street
+ * corner a building beside one stretch of road can have its end in the next.
+ */
+export function wallToRoad(road: RoadPlan, f: Footprint, s: number, reach = 160): number {
+  const first = Math.max(0, Math.floor((s - reach) / road.step));
+  const last = Math.min(road.count - 1, Math.ceil((s + reach) / road.step));
+  const walls = outline(f);
+  let least = Infinity;
+  for (let i = first; i <= last; i++) {
+    const edge = road.edgeAt(i * road.step);
+    for (const [x, z] of walls) {
+      least = Math.min(least, Math.hypot(road.xs[i]! - x, road.zs[i]! - z) - edge);
+    }
+  }
+  return least;
+}
+
+/** Do two buildings stand in each other? Apart along either's axes, they do not. */
+export function overlaps(a: Footprint, b: Footprint): boolean {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  for (const f of [a, b]) {
+    const cos = Math.cos(f.turn);
+    const sin = Math.sin(f.turn);
+    for (const [ux, uz] of [[cos, -sin], [sin, cos]] as const) {
+      const spread = [a, b].reduce((sum, g) => sum
+        + Math.abs(ux * Math.cos(g.turn) - uz * Math.sin(g.turn)) * g.halfLength
+        + Math.abs(ux * Math.sin(g.turn) + uz * Math.cos(g.turn)) * g.halfDepth, 0);
+      if (Math.abs(dx * ux + dz * uz) >= spread) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Does this footprint clear the road?
  *

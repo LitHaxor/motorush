@@ -146,6 +146,7 @@
               <input id="rider-name" class="field__input" maxlength="12" placeholder="PICK A NAME" autocomplete="off" spellcheck="false" />
             </label>
 
+            <div class="menu__row">
             <div class="field">
               <span class="field__label">DIFFICULTY</span>
               <div class="choices" id="difficulty-choices" role="radiogroup" aria-label="Difficulty">
@@ -153,6 +154,15 @@
                 <button class="choice is-active" data-difficulty="normal" role="radio" aria-checked="true">RASHER</button>
                 <button class="choice" data-difficulty="hard" role="radio" aria-checked="false">OUTLAW</button>
               </div>
+            </div>
+
+            <div class="field">
+              <span class="field__label">RACING LINE</span>
+              <div class="choices choices--pair" role="radiogroup" aria-label="Racing line">
+                <button class="choice is-active" data-line="on" role="radio" aria-checked="true">ON</button>
+                <button class="choice" data-line="off" role="radio" aria-checked="false">OFF</button>
+              </div>
+            </div>
             </div>
 
             <button class="btn btn--primary" id="btn-start">TWIST THE THROTTLE</button>
@@ -179,6 +189,7 @@
               <div><dt>A D / ← →</dt><dd>Steer</dd></div>
               <div><dt>Q / E</dt><dd>Punch left / right</dd></div>
               <div><dt>F</dt><dd>Punch nearest rider</dd></div>
+              <div><dt>L</dt><dd>Racing line on / off</dd></div>
               <div><dt>P / Esc</dt><dd>Pause</dd></div>
               <div><dt>M</dt><dd>Mute</dd></div>
             </dl>

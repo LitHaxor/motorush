@@ -22,7 +22,9 @@ import { instanceModel, FIRST_BROADLEAF, type ModelLibrary } from './models';
 import type { FacadeSet, FacadeTextures, PbrSet } from './assets';
 import type { Obstacle } from '../sim/obstacles';
 import { makeRng } from '../sim/mathx';
-import { chordBow, islandDepth, maxChordLength } from './siting';
+import {
+  chordBow, islandDepth, maxChordLength, overlaps, wallToRoad, type Footprint,
+} from './siting';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { inCity, biomeAt, coastAt, type BiomeSegment } from '../sim/biomes';
 import {
@@ -180,6 +182,9 @@ export function buildScenery(
   const maxMedian = track.divided.reduce((m, d) => Math.max(m, d.halfWidth), 0);
   const edge = track.halfWidth + track.shoulder + maxMedian;
   const edgeAt = (s: number) => track.edgeAt(s) + track.shoulder;
+  /** Is this spot beside this bit of road, with `room` to spare, and no other? */
+  const ours = (s: number, lateral: number, room: number): boolean =>
+    Math.abs(lateral) + room < track.ownGround(s, lateral);
   const elevate = ground.heightAt;
   const submerged = (s: number, lateral: number): boolean =>
     track.sampleAt(s).y + elevate(s, lateral) < ground.waterAt(s, lateral < 0 ? -1 : 1) + 0.2;
@@ -267,6 +272,7 @@ export function buildScenery(
       keep: (s, lateral) => {
         const sea = coastAt(biomes, s);
         if (sea.blend > 0.2 && Math.sign(lateral) === sea.side) return false;
+        if (!ours(s, lateral, 1)) return false;
         return !submerged(s, lateral) && ground.normalAt(s, lateral).y > 0.72;
       },
     });
@@ -351,7 +357,9 @@ export function buildScenery(
         if (inCity(biomes, s)) return false;
         const sea = coastAt(biomes, s);
         if (sea.blend > 0.4 && Math.sign(lateral) === sea.side) return false;
-        if (submerged(s, lateral)) return false;
+        if (!ours(s, lateral, 0) || submerged(s, lateral)) return false;
+        // Thinned on the inside of a corner, where there is less ground to fill.
+        if (((s * 7.13) % 1 + 1) % 1 > track.stretch(s, lateral)) return false;
         return Math.abs(lateral) < 22 || !isRocky(ground.normalAt(s, lateral).y);
       },
     });
@@ -381,12 +389,13 @@ export function buildScenery(
   for (let i = 0; i < rockCount; i++) {
     const s = rng.range(10, track.length);
     if (inCity(biomes, s)) continue;
-    rockPlacements.push({
+    const rock = {
       s,
       lateral: (rng.chance(0.5) ? -1 : 1) * rng.range(edge + 1.2, 60),
       scale: rng.range(0.7, 2.6),
       rot: rng() * Math.PI * 2,
-    });
+    };
+    if (ours(rock.s, rock.lateral, 2)) rockPlacements.push(rock);
   }
 
   if (models.ok && models.rocks.length) {
@@ -446,7 +455,7 @@ export function buildScenery(
     for (const sign of [-1, 1]) {
       if (pi >= postCount) break;
       // Same line as the guardrail beam in roadmesh.ts.
-      const p = track.toWorld(s, sign * edge);
+      const p = track.toWorld(s, sign * track.limitAt(s, sign));
       dummy.position.set(p.x, p.y + 0.42, p.z);
       dummy.rotation.set(0, p.heading, 0);
       dummy.scale.setScalar(1);
@@ -616,6 +625,7 @@ export function buildScenery(
   for (const seg of biomes) {
     // Buildings belong to the city, not to every biome.
     if (seg.kind !== 'city') continue;
+    const standing: Footprint[] = [];
     for (const sign of [-1, 1]) {
       // Walk the block, packing buildings shoulder to shoulder along the kerb.
       let s = seg.from;
@@ -625,7 +635,11 @@ export function buildScenery(
         // Cut to a length that follows the bend rather than cutting across it.
         // Height is left alone: a short building is a narrow one, not a stunted
         // one, and a terrace of narrow houses around a corner is exactly right.
-        const curve = track.toWorld(s, 0).curvature;
+        // The bend as it is at the building line: round the outside of a
+        // corner that is a good deal gentler than down the middle, and longer.
+        const line = sign * (track.edgeAt(s) + CITY.buildingSetback);
+        const round = Math.max(0.3, 1 + track.curvatureAt(s) * line);
+        const curve = track.curvatureAt(s) / round;
         const longest = maxChordLength(curve, FOLLOW_BOW);
         const lengthScale = Math.max(0.35, Math.min(rng.range(0.85, 1.2), longest / proto.w));
         const tallScale = rng.range(0.9, 1.15);
@@ -637,13 +651,22 @@ export function buildScenery(
         // the street splay open exactly where a city should feel tightest.
         const setback = track.edgeAt(s) + CITY.buildingSetback
           + rng.range(0, CITY.buildingJitter) + chordBow(width, curve);
-        const at = track.toWorld(s + width / 2, sign * (setback + proto.d / 2));
+        const at = track.toWorld(s + width / 2 / round, sign * (setback + proto.d / 2));
         bv.set(at.x, at.y + (proto.h * tallScale) / 2 - 0.4, at.z);
         // See the island block above: a quarter turn puts `w` along the road.
-        bq.setFromAxisAngle(up, at.heading + Math.PI / 2);
+        const turn = at.heading + Math.PI / 2;
+        const plan: Footprint = {
+          x: at.x, z: at.z, turn, halfLength: width / 2, halfDepth: proto.d / 2,
+        };
+        s += (width + rng.range(1.5, 6)) / round;
+        // On the inside of a street corner the two rows want the same plot.
+        // Whoever was there first keeps it, and nobody builds on the pavement.
+        if (wallToRoad(track, plan, s) < CITY.pavementWidth - 0.6) continue;
+        if (standing.some((other) => overlaps(plan, other))) continue;
+        standing.push(plan);
+        bq.setFromAxisAngle(up, turn);
         bs.set(lengthScale, tallScale, 1);
         buildingSlots[idx].push(bm.compose(bv, bq, bs).clone());
-        s += width + rng.range(1.5, 6);
       }
     }
   }
@@ -704,6 +727,10 @@ export function buildScenery(
           const house = HOUSES[idx];
           const scale = rng.range(0.85, 1.2);
           const setback = edgeAt(s) + rng.range(7, 22);
+          if (!ours(s, sign * setback, house.w)) {
+            s += 12;
+            continue;
+          }
           const pos = groundAt(track, s, sign * setback, elevate);
           // Turned roughly toward the road, but not regimented.
           const facing = track.headingAt(s) + (sign > 0 ? Math.PI / 2 : -Math.PI / 2)
@@ -765,6 +792,7 @@ export function buildScenery(
     if (inCity(biomes, s)) continue;
     const sign = rng.chance(0.5) ? -1 : 1;
     const lateral = sign * rng.range(20, 30);
+    if (!ours(s, lateral, 6)) continue;
     const pos = groundAt(track, s, lateral, elevate);
     const tex = makeSignTexture(slogans[Math.floor(rng() * slogans.length)]);
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75, side: THREE.DoubleSide });

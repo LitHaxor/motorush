@@ -247,11 +247,13 @@ export class GrassField {
       const half = this.track.medianAt(s) - 0.35;
       return half > 0.8 ? [-half, half] : [0, 0];
     }
-    const edge = this.track.edgeAt(s) + this.track.shoulder + 0.65;
+    const edge = this.track.limitAt(s, side) + 0.65;
     // A paddy starts a few steps from the road, and grass does not grow in it.
     const reach = GRASS.out * (1 - blendAt(this.biomes, s, 'paddy') * 0.88);
     const sea = coastAt(this.biomes, s);
-    return [edge, edge + (sea.side === side ? reach * (1 - sea.blend * 0.75) : reach)];
+    const out = edge + (sea.side === side ? reach * (1 - sea.blend * 0.75) : reach);
+    // Inside a corner there is only so much ground before it is the other side.
+    return [edge, Math.max(edge, Math.min(out, this.track.ownGround(s, side) - 0.3))];
   }
 
   private plant(cell: GrassCell, s: number): void {
@@ -288,7 +290,10 @@ export class GrassField {
     // The island is a narrow strip and needs fewer to be as thick.
     const wanted = side === 0
       ? Math.min(GRASS.perCell, Math.floor((b - a) * CELL * 9))
-      : Math.floor(GRASS.perCell * clamp((b - a) / GRASS.out + 0.25, 0, 1));
+      // And on the inside of a corner the same length of road has less ground
+      // beside it.
+      : Math.floor(GRASS.perCell * clamp((b - a) / GRASS.out + 0.25, 0, 1)
+        * clamp(track.stretch(s + CELL / 2, side * (a + b) / 2), 0.15, 1));
     let n = 0;
     for (let k = 0; k < wanted; k++) {
       const u = rng() * (ROWS - 1);
