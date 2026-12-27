@@ -40,6 +40,7 @@ const ROADWAY = 4;
 const BEHIND = LINE + 54;
 const DEEP = LINE + 118;
 
+const PUDDLE = plain(0x15171a, 0.1);
 const PAINT_LINE = plain(0xcfccc2, 1.5);
 const TACTILE = paint('slabs', 0xc9a94a);
 const STONE = paint('concrete', 0xa9a59a);
@@ -446,6 +447,10 @@ class CityBuilder {
       b.thing('manhole', 0, -0.035, 0, rng() * 6);
       if (kind !== 'modern' && rng.chance(0.3)) b.smoke(0, 0.05, 0, 'steam');
     }
+    for (let i = rng.int(1, 3); i > 0; i--) {
+      this.stand(b, side, rng.range(from + 5, to - 5), rng.range(1.4, REACHED - 0.7), 0.031);
+      this.puddle(b, 0, 0, rng.range(0.8, 2.6), rng.range(0.3, 0.75));
+    }
     // Gullies in the gutter.
     b.paint(plain(0x17181a, 1, 0.5));
     for (let x = from + 6; x < to; x += 19) {
@@ -495,7 +500,8 @@ class CityBuilder {
   private terrace(b: Builder, side: -1 | 1, s: number, long: number): void {
     const { rng } = this;
     const hue = rng.pick(['b84a2f', 'c8bfa8', '2c5b41', 'd8a13a', '34506e']);
-    this.stand(b, side, s + long / 2, LANE + 1.1, LIFT);
+    // Straight, on a street that may not be, so pulled in by as much as it bends.
+    this.stand(b, side, s + long / 2, LANE + 1.1 + chordBow(long, this.track.curvatureAt(s + long / 2)), LIFT);
     const w = long - 0.8;
     // Planters along the road side, which is what keeps it from being the road.
     b.paint(paint('planks', 0x7a5a3c)).box(0, 0, -0.1, w, 0.03, 1.95);
@@ -665,6 +671,13 @@ class CityBuilder {
       }
       s.box(e * ((ROADWAY + half) / 2), -0.05, -(KERB - LANE), half - ROADWAY, LIFT + 0.1, 0.14);
     }
+    this.stand(b, side, mid, LANE);
+    for (let i = 0; i < 3; i++) {
+      const z = rng.range(-30, -7);
+      b.at(b.x, base + rise(0, z) + 0.074, b.z, b.yaw);
+      this.puddle(b, rng.pick([-1, 1]) * rng.range(1.5, 3), z, rng.range(0.4, 1), rng.range(0.8, 2.4));
+    }
+    b.at(b.x, base, b.z, b.yaw);
     // Paint: a line to stop at, a line down the middle, somewhere to cross.
     b.paint(PAINT_LINE);
     g.sheet([-ROADWAY + 0.2, 0.078, -0.3], [-0.2, 0.078, -0.3], [-0.2, 0.078, -0.65], [-ROADWAY + 0.2, 0.078, -0.65]);
@@ -755,6 +768,18 @@ class CityBuilder {
 
   // --------------------------------------------------------- behind the scenes
 
+  /** Water lying in the gutter, some hours after the rain. */
+  private puddle(b: Builder, x: number, z: number, wide: number, deep: number): void {
+    const { rng } = this;
+    const turn = rng() * 6;
+    const ring = Array.from({ length: 11 }, (_, i): [number, number, number] => {
+      const a = (i / 11) * Math.PI * 2;
+      const r = 0.72 + 0.28 * Math.sin(a * 3 + turn) * Math.cos(a * 2 + turn * 2);
+      return [x + Math.cos(a) * wide * r, 0, z - Math.sin(a) * deep * r];
+    });
+    b.paint(PUDDLE).sheet(...ring);
+  }
+
   private rear(side: -1 | 1, from: number, to: number): void {
     const { rng, kind, plan, track } = this;
     const b = this.builder();
@@ -791,6 +816,13 @@ class CityBuilder {
     // Traffic on the street behind, which you see when a side street goes by.
     const lamp = b.solid;
     this.pave(lamp, side, from - 2, to + 2, BEHIND - 4, BEHIND + 4, 0.075, paint('tarmac', 0x3f3e3d), 9);
+    if (kind !== 'port' && kind !== 'neon' && rng.chance(0.42)) {
+      for (const o of [-2.52, -1.08, 1.08, 2.52]) this.pave(lamp, side, from - 2, to + 2, BEHIND + o - 0.04, BEHIND + o + 0.04, 0.082, plain(0x8f9397, 0.5, 0.8), 9);
+      const dir = rng.chance(0.5) ? 1 : -1;
+      plan.bustle.trams.push({
+        side, out: BEHIND + (dir * side > 0 ? 1.8 : -1.8), s: rng.range(this.quarter.from, this.quarter.to), from: this.quarter.from, to: this.quarter.to, dir, speed: 8.5,
+      });
+    }
     for (let i = (to - from) / 34; i > 0; i--) {
       const dir = rng.chance(0.5) ? 1 : -1;
       const name: CarName = rng.chance(0.14) && plan.cars.has('bus') ? 'bus' : this.anyCar();

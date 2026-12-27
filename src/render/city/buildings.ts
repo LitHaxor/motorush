@@ -273,8 +273,8 @@ function brick(b: Builder, { w, d, trade, corner }: Lot): void {
   const tall = rng.range(3.7, 4.2);
   const ground = 4.6;
   const kind = rng.pick(['brick', 'brick', 'oldbrick', 'palebrick'] as const);
-  const colour = rng.pick(kind === 'brick' ? [0x9a5a42, 0x8a4a38, 0xa86c50, 0x7d5140]
-    : kind === 'oldbrick' ? [0x6e3b2c, 0x5c3428, 0x7a4a36] : [0xc4b59f, 0xa9a296, 0x8c9296, 0xb58f7a]);
+  const colour = rng.pick(kind === 'brick' ? [0x86604f, 0x785245, 0x93705e, 0x6e5046]
+    : kind === 'oldbrick' ? [0x644437, 0x553c33, 0x6f5042] : [0xc4b59f, 0xa9a296, 0x8c9296, 0xb58f7a]);
   const iron = rgb(rng.pick([0x20262a, 0x2f3a33, 0x4a2a20, 0xd9d4c6]));
   const works = rng.chance(0.68);
   const body = style(kind, colour, works ? 'works' : 'sash', {
@@ -435,7 +435,7 @@ function midrise(b: Builder, { w, d, trade, corner }: Lot): void {
   const floors = rng.int(5, 11);
   const floor = 3.6;
   const skin = rng.pick(['ashlar', 'concrete', 'brick', 'granite'] as const);
-  const hue = rng.pick(skin === 'brick' ? [0x8d5a44, 0x6f4a3c] : skin === 'granite' ? [0x55585c, 0x77736c] : [0xc7b999, 0xb3ada1, 0xd2cab8]);
+  const hue = rng.pick(skin === 'brick' ? [0x7f5e4f, 0x685046] : skin === 'granite' ? [0x55585c, 0x77736c] : [0xc7b999, 0xb3ada1, 0xd2cab8]);
   const frame = rgb(rng.pick([0x23282c, 0x3a3f42, 0x4b3a2a]));
   const body = style(skin, hue, rng.pick(['ribbon', 'curtain', 'sash', 'works'] as const), {
     bay: rng.range(2.6, 3.6), floor, recess: 0.34, frame, mirror: 0.45, glass: rng.pick(COATINGS), lit: 0.4,
@@ -566,7 +566,7 @@ function port(b: Builder, lot: Lot): void {
   }
   const eaves = rng.range(6.5, 10);
   const steel = kind === 'shed';
-  const hue = steel ? rng.pick([0x7f9099, 0x8c5a42, 0x5f7a6c, 0xb0aa9c, 0x45647c, 0x9b9fa1]) : rng.pick([0x8a4a38, 0x6e3b2c, 0x9a6a50]);
+  const hue = steel ? rng.pick([0x7f9099, 0x8c5a42, 0x5f7a6c, 0xb0aa9c, 0x45647c, 0x9b9fa1]) : rng.pick([0x7a5245, 0x644238, 0x8a6a58]);
   const skin = steel ? 'sheet' : 'oldbrick';
   const wall = style(skin, hue, steel ? 'none' : 'works', { bay: 4.2, floor: eaves - 1, hole: [0.16, 0.84, 0.34, 0.9], recess: 0.3, frame: rgb(0x2b3133), lit: 0.3 });
   b.volume(-w / 2, w / 2, -d, 0, 0, eaves, { front: wall, side: wall, back: wall }, { from: 0.4, to: eaves });
@@ -622,7 +622,7 @@ function modern(b: Builder, { w, d, trade, corner }: Lot): void {
   const floor = 3.05;
   const ground = 3.8;
   const skin = rng.pick(['plaster', 'palebrick', 'concrete', 'planks', 'brick'] as const);
-  const hue = rng.pick(skin === 'planks' ? [0x9b7650, 0x7d5f43] : skin === 'brick' ? [0x9a6450, 0x5e4a44] : [0xe4e1da, 0xd3cfc6, 0xb8b8b4, 0xc9bfae, 0x8f9698]);
+  const hue = rng.pick(skin === 'planks' ? [0x9b7650, 0x7d5f43] : skin === 'brick' ? [0x8a6858, 0x584a45] : [0xe4e1da, 0xd3cfc6, 0xb8b8b4, 0xc9bfae, 0x8f9698]);
   const frame = rgb(rng.pick([0x24282b, 0x3c4144, 0x24282b]));
   const body = style(skin, hue, 'french', {
     bay: rng.range(3.2, 3.8), floor, recess: 0.16, frame, lit: 0.46, hole: [0.14, 0.86, 0.02, 0.8],
@@ -696,7 +696,7 @@ export function backdrop(b: Builder, kind: District, w: number, d: number, tall:
   }
   const glassy = tall > 34 && rng.chance(kind === 'downtown' ? 0.8 : 0.45);
   const hues: Record<District, number[]> = {
-    downtown: [0x9c9890, 0x7a7d80, 0xc2bcae, 0x5b6066], brick: [0x8a5442, 0x6e4336, 0x9d7a66, 0x7c7468],
+    downtown: [0x9c9890, 0x7a7d80, 0xc2bcae, 0x5b6066], brick: [0x7c5a4c, 0x664a3f, 0x937a6a, 0x7a7268],
     terrace: STUCCO, neon: [0x5a5258, 0x7a7276, 0x8d8780, 0x44505a], port: [0x8b5a48, 0x7f8788, 0x9b948a], modern: [0xd8d5cd, 0xc0bcb2, 0x9ea3a4, 0xb79c86],
   };
   const skin: SkinName = kind === 'brick' ? rng.pick(['brick', 'oldbrick', 'palebrick']) : kind === 'terrace' ? 'plaster' : rng.pick(['concrete', 'plaster', 'palebrick']);

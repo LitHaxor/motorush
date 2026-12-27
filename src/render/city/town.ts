@@ -132,7 +132,8 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
 
   field.finish();
   hideFromMirror(field.group);
-  bustle.finish();
+  const tram = kit.shape('tram:2f5b4a');
+  bustle.finish(tram && { geometry: tram.geometry, material: solid });
   hideFromMirror(bustle.group);
   const park = new CarPark(kit.cars, glow, clock, night);
   park.parked.push(...yard.cars);

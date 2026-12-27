@@ -508,6 +508,29 @@ const THINGS: Record<string, Making> = {
     return { reach: 220 };
   },
 
+  tram(s, colour) {
+    // One half of one, nine metres of it, running along z. Two make a tram.
+    const cream = plain(0xe6dfcb, 0.45, 0.1);
+    s.paint(plain(colour, 0.4, 0.1)).box(0, 0.42, 0, 2.36, 0.95, 9.1, true);
+    s.paint(cream).box(0, 2.42, 0, 2.36, 0.42, 9.1, true);
+    s.paint(plain(0x4a4f52, 0.8, 0.3)).box(0, 2.84, 0, 1.9, 0.16, 8.4);
+    s.paint(plain(0xffe2b0, 1, 0, 0.2)).box(0, 1.4, 0, 2.2, 1.02, 8.9, true);
+    s.paint(plain(0x14181b, 0.16));
+    for (const x of [-1.14, 1.14]) for (let i = 0; i < 6; i++) s.box(x, 1.37, -3.68 + i * 1.47, 0.07, 1.05, 0.14);
+    s.box(0, 1.37, -4.52, 2.2, 1.05, 0.06);
+    s.box(0, 1.37, 4.52, 2.2, 1.05, 0.06);
+    s.paint(plain(colour, 0.4, 0.1));
+    for (const x of [-1.17, 1.17]) for (const z of [-2.2, 2.2]) s.box(x, 0.4, z, 0.06, 2.05, 0.09);
+    s.paint(BLACK).box(0, 0.1, 0, 2, 0.34, 7.6);
+    s.paint(COOL).box(0, 0.8, -4.57, 0.34, 0.2, 0.05, true);
+    s.paint(plain(0xff2a18, 1, 0, 0.35));
+    for (const x of [-0.9, 0.9]) s.box(x, 0.8, 4.57, 0.16, 0.12, 0.05, true);
+    s.paint(IRON).bar(0, 3, 0.9, 0, 4.3, -0.1, 0.05);
+    s.bar(0, 4.3, -0.1, 0, 5, 0.8, 0.05);
+    s.bar(-0.8, 5, 0.8, 0.8, 5, 0.8, 0.05);
+    return { reach: 330 };
+  },
+
   // ------------------------------------------------------ on the buildings
   balcony(s) {
     // Wrought iron on a stone slab; one metre wide, to be stretched.
@@ -699,7 +722,7 @@ const THINGS: Record<string, Making> = {
   },
   whitewall(s) {
     s.paint(paint('plaster', 0xeae4d6)).box(0, -0.4, 0, 3.02, 1.2, 0.34);
-    s.paint(paint('clay', 0xb8653a)).box(0, 0.8, 0, 3.02, 0.08, 0.46, true);
+    s.paint(paint('clay', 0xa8694c)).box(0, 0.8, 0, 3.02, 0.08, 0.46, true);
     return { reach: 330 };
   },
   cane(s) {

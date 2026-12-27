@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import type { Rng } from '../../sim/types';
+import { copies } from './coarse';
 import type { Track } from '../../sim/track';
 import { LAMPS, type TownCar } from './cars';
 import { PACE, type Person } from './crowd';
@@ -61,6 +62,9 @@ export interface Turner {
   dir: 1 | -1;
 }
 
+/** A tram on the street behind: two halves, each following the bend by itself. */
+export interface Tram { side: -1 | 1; out: number; s: number; from: number; to: number; dir: 1 | -1; speed: number }
+
 interface Bird { x: number; y: number; z: number; home: THREE.Vector3; vx: number; vy: number; vz: number; yaw: number; up: number; phase: number }
 
 const FLOCK_WAKES = 17;
@@ -73,12 +77,14 @@ export class Bustle {
   readonly strollers: Stroller[] = [];
   readonly passers: Passer[] = [];
   readonly turners: Turner[] = [];
+  readonly trams: Tram[] = [];
   readonly group = new THREE.Group();
   readonly people: Person[] = [];
   readonly cars: TownCar[] = [];
 
   private readonly flocks: Bird[][] = [];
   private birds: THREE.InstancedMesh | null = null;
+  private halves: THREE.InstancedMesh | null = null;
   private readonly at = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
   private readonly matrix = new THREE.Matrix4();
   private readonly turn = new THREE.Euler();
@@ -105,7 +111,13 @@ export class Bustle {
     }));
   }
 
-  finish(): void {
+  /** `tram` is half of one, and what it is made of, from the parts box. */
+  finish(tram: { geometry: THREE.BufferGeometry; material: THREE.Material } | null): void {
+    if (tram && this.trams.length) {
+      this.halves = copies(tram.geometry, tram.material, this.trams.length * 2, false);
+      this.halves.name = 'tram';
+      this.group.add(this.halves);
+    }
     const count = this.flocks.reduce((n, f) => n + f.length, 0);
     if (!count) return;
     // A body and two wings, which are folded up by squashing them.
@@ -199,6 +211,26 @@ export class Bustle {
       this.cars.push(car);
     }
 
+    if (this.halves) {
+      let i = 0;
+      for (const t of this.trams) {
+        t.s += t.dir * t.speed * dt;
+        if (t.s > t.to) t.s = t.from;
+        else if (t.s < t.from) t.s = t.to;
+        for (const e of [-4.65, 4.65]) {
+          const s = t.s - e * t.dir;
+          track.toWorld(s, t.side * (track.edgeAt(s) + t.out), at);
+          if (!within(eye, at.x, at.z, 330)) continue;
+          const yaw = at.heading + (t.dir > 0 ? 0 : Math.PI);
+          this.matrix.compose(this.here.set(at.x, at.y + 0.08, at.z), this.spin.setFromEuler(this.turn.set(0, yaw, 0, 'YXZ')), this.size.set(1, 1, 1));
+          this.halves.setMatrixAt(i++, this.matrix);
+        }
+      }
+      this.halves.count = i;
+      this.halves.visible = i > 0;
+      if (i) this.halves.instanceMatrix.needsUpdate = true;
+    }
+
     if (!this.birds) return;
     let n = 0;
     for (const flock of this.flocks) {
@@ -251,6 +283,7 @@ export class Bustle {
   }
 
   dispose(): void {
+    this.halves?.dispose();
     if (!this.birds) return;
     this.birds.geometry.dispose();
     (this.birds.material as THREE.Material).dispose();

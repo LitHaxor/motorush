@@ -224,7 +224,7 @@ function cottage(b: Builder): void {
   const stone = wall(rng.chance(0.82) ? 'rubble' : 'plaster', hue, { recess: 0.36, hole: [0.35, 0.65, 0.36, 0.78], bay: rng.range(2.5, 3), floor: 2.5 });
   const floors = rng.chance(0.6) ? 2 : 1;
   const eaves = floors * 2.5 + 0.35;
-  const roof = thatched ? paint('thatch', rng.pick([0x9a7f4e, 0x7d6a48])) : paint('slate', rng.pick([0x5d6166, 0x6a645a, 0x54585c]));
+  const roof = thatched ? paint('thatch', rng.pick([0x8c7a56, 0x74684e])) : paint('slate', rng.pick([0x5d6166, 0x6a645a, 0x54585c]));
   gabled(b, 0, 0, {
     w, d, eaves, rise: d * (thatched ? 0.62 : 0.5), over: thatched ? 0.55 : 0.3, verge: thatched ? 0.45 : 0.18,
     roof, trim: thatched ? paint('thatch', 0x7d6a42) : paint('planks', 0xe2ddd0), walls: stone, gable: { ...stone, windows: rng.chance(0.4) ? 'sash' : 'none' }, thick: thatched ? 0.42 : 0.14,
@@ -290,7 +290,7 @@ function whitewashed(b: Builder): void {
   const blue = rng.pick([0x2a6fa8, 0x3f86b4, 0x2f7f7a, 0x7a5a3a]);
   const lime = wall('plaster', rng.pick([0xf0ece2, 0xf3efe6, 0xe9dfc9]), { bay: rng.range(2.6, 3.2), floor: 2.8, hole: [0.35, 0.65, 0.3, 0.78], recess: 0.34, frame: rgb(blue), shutters: rgb(blue) });
   const eaves = floors * 2.8 + 0.25;
-  const tiles = paint('clay', rng.pick([0xb8653a, 0xc4744a, 0xa85c38]));
+  const tiles = paint('clay', rng.pick([0xa8694c, 0xb27a5c, 0x9a6248]));
   const white = paint('plaster', 0xefeade);
   if (rng.chance(0.62)) {
     gabled(b, 0, 0, { w, d, eaves, rise: d * 0.21, over: 0.35, verge: 0.18, roof: tiles, trim: white, walls: lime, gable: { ...lime, windows: 'none' }, thick: 0.13 });
@@ -369,7 +369,7 @@ function farmhouse(b: Builder): void {
   const { rng } = b;
   const w = rng.range(10, 13);
   const d = rng.range(7, 8.5);
-  const boards = wall(rng.chance(0.65) ? 'siding' : 'brick', rng.chance(0.65) ? rng.pick([0xe4e0d4, 0xc9d0cc, 0xd8cda8]) : 0x95543e, { bay: 2.7, floor: 2.8, hole: [0.33, 0.67, 0.3, 0.82], recess: 0.13, shutters: rng.chance(0.5) ? rgb(rng.pick([0x2f4a3a, 0x26394a, 0x5a2a24])) : undefined });
+  const boards = wall(rng.chance(0.65) ? 'siding' : 'brick', rng.chance(0.65) ? rng.pick([0xe4e0d4, 0xc9d0cc, 0xd8cda8]) : 0x855a4a, { bay: 2.7, floor: 2.8, hole: [0.33, 0.67, 0.3, 0.82], recess: 0.13, shutters: rng.chance(0.5) ? rgb(rng.pick([0x2f4a3a, 0x26394a, 0x5a2a24])) : undefined });
   const eaves = 5.7;
   const roof = paint(rng.chance(0.6) ? 'slate' : 'sheet', rng.pick([0x5b5a58, 0x6b3a30, 0x4c5a5c]));
   const white = paint('planks', 0xe6e2d8);
@@ -402,7 +402,7 @@ export function barn(b: Builder): void {
   const { rng } = b;
   const w = rng.range(10, 13);
   const d = rng.range(15, 20);
-  const red = rng.pick([0x7d2a20, 0x6b2820, 0x5c4a3a, 0x8a8a84]);
+  const red = rng.pick([0x74332a, 0x64312a, 0x5c4a3a, 0x8a8a84]);
   const boards = wall('planks', red, { windows: 'none' });
   const eaves = 4.6;
   const roof = paint('sheet', rng.pick([0x7c8184, 0x6a4034, 0x8f9290]), { rough: 1.1 });
