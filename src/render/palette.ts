@@ -184,6 +184,9 @@ export function askedHour(): SkyPreset | null {
   return SKY_PRESETS.find((s) => s.key === key) ?? null;
 }
 
+/** The hour of that name, or the first there is. */
+export const skyAt = (key: string): SkyPreset => SKY_PRESETS.find((s) => s.key === key) ?? SKY_PRESETS[0]!;
+
 export function pickSky(seed: number): SkyPreset {
   return SKY_PRESETS[Math.abs(seed) % SKY_PRESETS.length];
 }

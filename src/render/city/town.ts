@@ -65,6 +65,8 @@ export interface Towns {
   covers(x: number, z: number): boolean;
   cull: DistanceCull;
   update(frame: TownFrame): void;
+  /** The same town at another hour: what is lit, and what there is to see it by. */
+  setSky(preset: SkyPreset): void;
   /**
    * Have `draw` draw one of everything there is, wherever it is, so that no shape
    * has to be sent to the card and no shader made once the race is on.
@@ -121,17 +123,24 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
   const rng = makeRng((seed ^ TOWN_SALT) >>> 0);
   const group = new THREE.Group();
   group.name = 'towns';
-  const night = { value: preset.night };
+  const night = { value: 0 };
   const clock = { value: 0 };
   const glow = new GlowField();
 
-  // What comes in at a window by day: sky from above, and the street's own glare.
-  const street = new THREE.Color(preset.ambient).multiplyScalar(preset.ambientIntensity)
-    .add(new THREE.Color(preset.sun).multiplyScalar(preset.sunIntensity * 0.22));
-  const shared = { skins: kit.skins, glow, night, street: { value: street }, soaking, hollows };
+  const street = { value: new THREE.Color() };
+  const sun = { value: new THREE.Vector3() };
+  const light = (sky: SkyPreset): void => {
+    night.value = sky.night;
+    // What comes in at a window by day: sky from above, and the street's own glare.
+    street.value.set(sky.ambient).multiplyScalar(sky.ambientIntensity)
+      .add(new THREE.Color(sky.sun).multiplyScalar(sky.sunIntensity * 0.22));
+    sun.value.set(...sky.sunDir).setY(Math.max(0.34, sky.sunDir[1])).normalize();
+  };
+  light(preset);
+  const shared = { skins: kit.skins, glow, night, street, soaking, hollows };
   const solid = solidMaterial(shared);
   const facade = facadeMaterial({
-    ...shared, rooms: kit.rooms, sun: { value: new THREE.Vector3(...preset.sunDir).setY(Math.max(0.34, preset.sunDir[1])).normalize() }, clock,
+    ...shared, rooms: kit.rooms, sun, clock,
   });
   const sign = signMaterial(kit.signs, shared, clock);
   const glass = new THREE.MeshStandardMaterial({ color: 0x5d7074, transparent: true, opacity: 0.2, roughness: 0.05, metalness: 0.1, depthWrite: false });
@@ -210,6 +219,10 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
     solids: [...blocks(plots, track, ground), ...parked(yard.cars), ...trunks(yard.plants), ...field.solids()],
     covers: (x, z) => cover.has(x, z),
     cull: cullByDistance(chunks),
+    setSky(sky) {
+      light(sky);
+      smoke.setSky(sky);
+    },
     update({ camera, dt, time, rider, lit, full }) {
       clock.value = time;
       bustle.update(dt, time, camera.position, rider);

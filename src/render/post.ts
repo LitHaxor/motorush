@@ -484,12 +484,15 @@ const HAZE = /* glsl */ `
       float gap = max(length(to - ray * along), max(0.3, reach * reach * 0.02));
       float a = atan((from - along) / gap), fan = atan((till - along) / gap) - a;
       float glow = 0.0;
+      // The tangent of each angle from the one before it, which is five fewer to work out.
+      float each = tan(fan / float(${BEAM_STEPS}));
+      float t = tan(a + fan * jitter / float(${BEAM_STEPS}));
       for (int i = 0; i < ${BEAM_STEPS}; i++) {
-        float t = tan(a + fan * (float(i) + jitter) / float(${BEAM_STEPS}));
         vec3 v = eye + ray * (along + gap * t) - beamAt[b];
         float d = length(v);
         float inside = smoothstep(beamShape[b].x, beamShape[b].y, dot(v / max(d, 0.001), beamToward[b]));
         glow += inside * exp(-d * beamShape[b].z) / (1.0 + d * 0.35) * (1.0 + t * t);
+        t = (t + each) / (1.0 - t * each);
       }
       gathered += beamTint[b] * glow * gap * fan / float(${BEAM_STEPS}) * (0.03 + density * 14.0);
     }

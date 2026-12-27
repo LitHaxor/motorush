@@ -175,6 +175,8 @@ export interface Water {
   /** Draw the mirror for the nearest water, if any is near. Before the frame. */
   reflect(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   setMirror(on: boolean): void;
+  /** The same water at another hour, or in other weather. */
+  setSky(preset: SkyPreset): void;
   /** Draw the mirror once whether or not there is water in view. */
   prepare(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   dispose(): void;
@@ -202,14 +204,26 @@ export function buildWater(track: Track, ground: Ground, preset: SkyPreset): Wat
     mirror: { value: picture.texture },
     lookup,
     time,
-    zenith: { value: new THREE.Color(preset.zenith) },
-    horizon: { value: new THREE.Color(preset.horizon) },
-    haze: { value: new THREE.Color(preset.haze) },
+    zenith: { value: new THREE.Color() },
+    horizon: { value: new THREE.Color() },
+    haze: { value: new THREE.Color() },
+    sunColor: { value: new THREE.Color() },
+    sunDir: { value: new THREE.Vector3() },
+    fogColor: { value: new THREE.Color() },
+    fogDensity: { value: 0 },
+  };
+  /** What each stretch of it is made of, and how much of the horizon is in that. */
+  const deeps: { deep: THREE.Color; own: number; share: number }[] = [];
+  const setSky = (sky: SkyPreset): void => {
+    shared.zenith.value.set(sky.zenith);
+    shared.horizon.value.set(sky.horizon);
+    shared.haze.value.set(sky.haze);
     // What glitters is as bright as whatever is up there, and the moon is not the sun.
-    sunColor: { value: new THREE.Color(preset.sun).multiplyScalar(preset.moon ? preset.sunIntensity * 0.4 : 1) },
-    sunDir: { value: new THREE.Vector3(...preset.sunDir).normalize() },
-    fogColor: { value: new THREE.Color(preset.fog) },
-    fogDensity: { value: preset.fogDensity },
+    shared.sunColor.value.set(sky.sun).multiplyScalar(sky.moon ? sky.sunIntensity * 0.4 : 1);
+    shared.sunDir.value.set(...sky.sunDir).normalize();
+    shared.fogColor.value.set(sky.fog);
+    shared.fogDensity.value = sky.fogDensity;
+    for (const { deep, own, share } of deeps) deep.set(own).lerp(shared.horizon.value, share).multiplyScalar(0.5);
   };
 
   const bodies: Body[] = [];
@@ -231,8 +245,11 @@ export function buildWater(track: Track, ground: Ground, preset: SkyPreset): Wat
     }));
   /** Level water, whatever the road beside it does. */
   const flat = (level: number) => (s: number): number => level - track.sampleAt(s).y;
-  const tinted = (colour: number, share: number) =>
-    new THREE.Color(colour).lerp(new THREE.Color(preset.horizon), share).multiplyScalar(0.5);
+  const tinted = (own: number, share: number): THREE.Color => {
+    const deep = new THREE.Color();
+    deeps.push({ deep, own, share });
+    return deep;
+  };
 
   for (const { from, to, side, level } of ground.seas) {
     add(ribbonGeometry(track, strip(side, 14, 420), 40, flat(level), 8, from, to),
@@ -280,6 +297,8 @@ export function buildWater(track: Track, ground: Ground, preset: SkyPreset): Wat
     );
   }
 
+  setSky(preset);
+
   const camera = new THREE.PerspectiveCamera();
   const frustum = new THREE.Frustum();
   const view = new THREE.Matrix4();
@@ -317,6 +336,7 @@ export function buildWater(track: Track, ground: Ground, preset: SkyPreset): Wat
     setMirror(on) {
       enabled = on;
     },
+    setSky,
     reflect(renderer, scene, main) {
       let nearest: Body | null = null;
       let closest = MIRROR_REACH;

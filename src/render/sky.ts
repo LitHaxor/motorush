@@ -48,24 +48,32 @@ const FRAG = /* glsl */ `
 
   // Half its width, in radians: three times what it really is, and as wide as anybody remembers it.
   const float MOON = 0.0165;
-  /** The stars, and the moon in front of them. A photograph of either is a smear. */
-  vec3 afterDark(vec3 sky, vec3 dir, float dot_) {
+  /** What there is of a star in this direction, which is mostly nothing. */
+  vec3 starlight(vec3 dir, float dot_) {
     // One to a box of sky at most, and none that reaches out of its own, so that the
     // boxes round about need never be asked.
     vec3 box = floor(dir * 64.0);
     vec3 dice = fract(sin(vec3(dot(box, vec3(127.1, 311.7, 74.7)), dot(box, vec3(269.5, 183.3, 246.1)), dot(box, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+    float lot = fract(dice.x * 91.7 + dice.y * 37.3 + dice.z * 11.9);
+    if (lot < 0.6) return vec3(0.0);
     vec3 star = normalize(box + 0.1 + 0.8 * dice);
     vec3 inside = abs(star * 64.0 - box - 0.5);
-    float own = step(max(inside.x, max(inside.y, inside.z)), 0.36);
+    if (max(inside.x, max(inside.y, inside.z)) > 0.36) return vec3(0.0);
     float size = max(0.0005, dot_ * 0.7);
     float off = length(dir - star) / size;
+    // Nearly all of the sky is nowhere near one.
+    if (off > 3.5) return vec3(0.0);
     // Few are bright and most can hardly be seen.
-    float lot = fract(dice.x * 91.7 + dice.y * 37.3 + dice.z * 11.9);
-    float bright = own * (0.05 + 1.6 * pow(lot, 24.0)) * step(0.6, lot);
+    float bright = 0.05 + 1.6 * pow(lot, 24.0);
     // Low down they shine through more air, and tremble.
     bright *= 1.0 - 0.45 * smoothstep(0.5, 0.05, dir.y) * (0.5 + 0.5 * sin(uTime * (5.0 + dice.x * 6.0) + dice.y * 40.0));
     vec3 tint = mix(vec3(1.0, 0.82, 0.62), vec3(0.72, 0.84, 1.0), smoothstep(0.1, 0.5, dice.z));
-    sky += tint * bright * exp(-off * off) * smoothstep(0.02, 0.24, dir.y) * uMoon;
+    return tint * bright * exp(-off * off) * smoothstep(0.02, 0.24, dir.y) * uMoon;
+  }
+
+  /** The stars, and the moon in front of them. A photograph of either is a smear. */
+  vec3 afterDark(vec3 sky, vec3 dir, float dot_) {
+    if (dir.y > 0.02) sky += starlight(dir, dot_);
 
     vec3 toMoon = normalize(uSunDir);
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toMoon));
