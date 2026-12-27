@@ -3,7 +3,7 @@ import { Track } from '../../src/sim/track';
 import { makeRng } from '../../src/sim/mathx';
 import { createRacer } from '../../src/sim/racer';
 import { TrafficSystem, collideWithTraffic, collideRacers, CAR_TYPES } from '../../src/sim/traffic';
-import { TRACK, TRAFFIC, CRASH, HEALTH } from '../../src/sim/config';
+import { BIKE_HALF, TRACK, TRAFFIC, CRASH, HEALTH } from '../../src/sim/config';
 import type { Car } from '../../src/sim/types';
 import { World } from '../../src/sim/world';
 
@@ -295,6 +295,25 @@ describe('racer-on-racer contact', () => {
     const events = collideRacers([a, b]);
     expect(events.some((e) => e.type === 'bump')).toBe(true);
     expect(b.lateral - a.lateral).toBeGreaterThan(0.2);
+  });
+
+  it('shoves them over rather than putting them there', () => {
+    // Straight into the back of somebody, which is as far as there is to go.
+    const a = createRacer({ id: 1, s: 100, lateral: 2, speed: 60 });
+    const b = createRacer({ id: 2, s: 101.5, lateral: 2.02, speed: 55 });
+    let steps = 0;
+    for (; Math.abs(b.lateral - a.lateral) < BIKE_HALF.width * 2 && steps < 60; steps++) {
+      const [was, theirs] = [a.lateral, b.lateral];
+      collideRacers([a, b]);
+      // A hand's breadth at a time. It was over half a metre, and looked like a fault.
+      expect(Math.abs(a.lateral - was)).toBeLessThan(0.13);
+      expect(Math.abs(b.lateral - theirs)).toBeLessThan(0.13);
+    }
+    // All the same it is a shove: clear of each other inside a sixth of a second.
+    expect(steps).toBeLessThanOrEqual(10);
+    // And it costs about what it did.
+    expect(a.speed).toBeGreaterThan(60 * 0.95);
+    expect(a.speed).toBeLessThan(60);
   });
 
   it('reports contact once rather than every tick', () => {
