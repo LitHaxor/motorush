@@ -136,6 +136,25 @@ describe('the ground round a corner', () => {
     expect(worst).toBeLessThan(1.2);
   });
 
+  it('comes to one height at the centre of the bend, and not a comb of them', () => {
+    // A dozen rows end within a step of each other there. Each brought a height of
+    // its own, and the cliff's bumps with it, and they stood side by side as slats.
+    for (const radius of [23, 29, 32]) {
+      const { ground } = landscape('mountain', radius);
+      for (const { geometry, rows, cols, fromS, step, laterals } of ground.chunks) {
+        const at = geometry.getAttribute('position');
+        for (let i = cols; i < rows * cols; i++) {
+          const s = fromS + Math.floor(i / cols) * step;
+          // Beyond this it is the middle of some bend you would never call one.
+          if (laterals(s, i % cols) > 45) continue;
+          const apart = Math.hypot(at.getX(i) - at.getX(i - cols), at.getZ(i) - at.getZ(i - cols));
+          if (apart > 0.6) continue;
+          expect(Math.abs(at.getY(i) - at.getY(i - cols)), `${radius} m bend, at ${s} m`).toBeLessThan(0.35);
+        }
+      }
+    }
+  });
+
   it('never rises through any part of the road', () => {
     for (const kind of ['hills', 'mountain'] as const) {
       const { track, ground } = landscape(kind, 24);

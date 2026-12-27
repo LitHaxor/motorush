@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { TRACK } from '../sim/config';
 import { clamp, makeRng } from '../sim/mathx';
 import { makeNoise } from '../sim/noise';
+import { smoothstep } from '../sim/centreline';
 import { BIOME, blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
 import { groundworks, type SideRoad } from './groundworks';
 import { valleys } from './valley';
@@ -501,10 +502,36 @@ export function buildGround(
     return sum / weight - level;
   };
 
+  /**
+   * The ground at the centre of each tight corner. Every line square to the road
+   * all the way round one comes to that point, each with a height of its own for
+   * it, and the land stood there in a comb of thin slats. So near it they are all
+   * brought to the one height, the lowest of the lot.
+   */
+  const hubs = track.features.filter((f) => f.kind === 'turn' && f.biome !== 'city').map((f) => {
+    const side = -f.turn;
+    const { x, z } = track.toWorld(f.at, side * f.radius);
+    let y = Infinity;
+    for (let k = -2; k <= 2; k++) {
+      const s = f.at + (k * f.radius) / 3;
+      y = Math.min(y, track.sampleAt(s).y + dry(s, side * f.radius * 0.97));
+    }
+    return { x, y, z, side, at: f.at, along: f.radius * 2, reach: f.radius - track.limitAt(f.at, side) - 1 };
+  });
+  const point = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+  const cornered: ElevateFn = (s, lateral) => {
+    const h = dry(s, lateral);
+    const hub = hubs.find((c) => c.side * lateral > 0 && Math.abs(s - c.at) < c.along);
+    if (!hub) return h;
+    track.toWorld(s, lateral, point);
+    const away = Math.hypot(point.x - hub.x, point.z - hub.z) / hub.reach;
+    return h + (hub.y - point.y - h) * (1 - smoothstep((away - 0.15) / 0.85));
+  };
+
   const lakes = siteLakes(track, biomes);
   /** The same land with the lakes dug out of it and their banks smoothed off. */
   const dugOut: ElevateFn = (s, lateral) => {
-    const h = dry(s, lateral);
+    const h = cornered(s, lateral);
     const side = lateral < 0 ? -1 : 1;
     const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 2.5);
     if (!lake) return h;
@@ -591,6 +618,7 @@ export function buildGround(
     const flat = run.heights.slice();
     for (let r = 0; r < rows; r++) {
       const s = sAt(run.first + r);
+      const last = run.out[r * cols + cols - 1];
       const back = Math.max(0, r - 1);
       const on = Math.min(rows - 1, r + 1);
       for (let c = 1; c < cols - 1; c++) {
@@ -604,8 +632,12 @@ export function buildGround(
         const v = run.up[i];
         const stands = reliefAt(photo, s / ROCK_TILE, v / ROCK_TILE) * RELIEF_DEPTH
           + buttress.at(s / 27, v / 13 + side * 50) * BUTTRESS;
+        // Less of it where a bend has squeezed the rows together, or one jumps past
+        // the next; and none at the far edge, which some other bit of road's land
+        // has to meet without knowing how this one stands out.
+        const room = Math.min(1, track.stretch(s, side * run.out[i])) * Math.min(1, (last - run.out[i]) / 6);
         // Out of the slope, expressed as height: the steeper, the more of it.
-        run.heights[i] += (stands * bare * fade(run.first + r)) / Math.max(0.5, facing);
+        run.heights[i] += (stands * bare * room * fade(run.first + r)) / Math.max(0.5, facing);
       }
     }
   };
