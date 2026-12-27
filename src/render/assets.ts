@@ -64,6 +64,8 @@ export interface GroundTextures {
   gravel: PbrSet;
   /** For slopes too steep for grass. Null if it did not load: they stay green. */
   rock: RockSet | null;
+  /** Withered turf, for the dry patches. */
+  dry: THREE.Texture | null;
   /** False when we fell back to the procedural set. */
   pbr: boolean;
   dispose(): void;
@@ -150,6 +152,7 @@ function fallback(grass: string, grassAccent: string): GroundTextures {
     grass: { map: grassTex, normalMap: null, armMap: null },
     gravel: { map: gravel, normalMap: null, armMap: null },
     rock: null,
+    dry: null,
     pbr: false,
     dispose() {
       asphalt.dispose();
@@ -166,11 +169,11 @@ export async function loadGroundTextures(
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const loader = new THREE.TextureLoader();
   try {
-    const [asphalt, grassSet, gravel, rock] = await Promise.all([
+    const [asphalt, grassSet, gravel, rock, dry] = await Promise.all([
       // Road UVs run 0..1 across the full 18 m width, so repeat to land the
       // asphalt grain at roughly 4 m per tile.
       loadSet(loader, 'asphalt', new THREE.Vector2(4.5, 4.5), aniso),
-      loadSet(loader, 'grass', new THREE.Vector2(6, 6), aniso),
+      loadSet(loader, 'grass', new THREE.Vector2(11, 11), aniso),
       loadSet(loader, 'gravel', new THREE.Vector2(1.5, 6), aniso),
       // Sized by the geometry instead (`rockUv`), and caught on its own: green
       // cliffs are no reason to give up the photographed road with them.
@@ -178,6 +181,9 @@ export async function loadGroundTextures(
         console.warn('[motorush] rock textures unavailable, leaving slopes green', err);
         return null;
       }),
+      loadOne(loader, `${BASE}/dry_diff.jpg`)
+        .then((t) => configure(t, new THREE.Vector2(1, 1), true, aniso))
+        .catch(() => null),
     ]);
     const all = rock ? [asphalt, grassSet, gravel, rock] : [asphalt, grassSet, gravel];
     return {
@@ -185,8 +191,10 @@ export async function loadGroundTextures(
       grass: grassSet,
       gravel,
       rock,
+      dry,
       pbr: true,
       dispose() {
+        dry?.dispose();
         for (const set of all) {
           set.map.dispose();
           set.normalMap?.dispose();

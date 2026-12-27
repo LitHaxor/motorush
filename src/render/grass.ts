@@ -12,7 +12,7 @@ import { clamp, makeRng } from '../sim/mathx';
 import { blendAt, coastAt, inCity, type BiomeSegment } from '../sim/biomes';
 import type { Track } from '../sim/track';
 import type { Ground } from './ground';
-import { PATCH_TINTS } from './groundpatches';
+import { DRYNESS, PATCH_TINTS } from './groundpatches';
 import { leafLight } from './foliage';
 
 export const GRASS = {
@@ -28,8 +28,9 @@ export const GRASS = {
 /** Length of road one cell covers. A multiple of the land's own rows. */
 export const CELL = 12;
 
-/** What the ground photograph averages out to, so the grass can match it. */
-const TURF_COLOUR = new THREE.Color().setRGB(101 / 255, 132 / 255, 44 / 255, THREE.SRGBColorSpace);
+/** What the two ground photographs average out to, so the grass can match them. */
+const TURF_COLOUR = new THREE.Color().setRGB(151 / 255, 132 / 255, 89 / 255, THREE.SRGBColorSpace);
+const DRY_COLOUR = new THREE.Color().setRGB(172 / 255, 148 / 255, 122 / 255, THREE.SRGBColorSpace);
 
 /** Thick by the road, thin further out: where in the strip a patch falls, 0..1. */
 const spread = (t: number): number => t * t * (0.55 + 0.45 * t);
@@ -81,7 +82,7 @@ export function bladePatch(seed: number): THREE.BufferGeometry {
 
 function grassMaterial(patches: THREE.Texture, uniforms: Record<string, THREE.IUniform>): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
-    color: TURF_COLOUR, side: THREE.DoubleSide, roughness: 0.9, metalness: 0, vertexColors: true,
+    side: THREE.DoubleSide, roughness: 0.9, metalness: 0, vertexColors: true,
   });
   const tint = PATCH_TINTS.grass;
   material.onBeforeCompile = (shader) => {
@@ -89,6 +90,8 @@ function grassMaterial(patches: THREE.Texture, uniforms: Record<string, THREE.IU
       patchMap: { value: patches },
       patchLow: { value: new THREE.Vector3(...tint.low) },
       patchHigh: { value: new THREE.Vector3(...tint.high) },
+      lush: { value: TURF_COLOUR },
+      withered: { value: DRY_COLOUR },
     });
     // Blades are placed here rather than by a matrix each: a root, a turn, a
     // size and a place in the queue to be dropped with distance.
@@ -101,12 +104,16 @@ uniform float grassTime;
 uniform float grassReach;
 uniform sampler2D patchMap;
 uniform vec3 patchLow;
-uniform vec3 patchHigh;`)
+uniform vec3 patchHigh;
+uniform vec3 lush;
+uniform vec3 withered;`)
       .replace('#include <color_vertex>', `
 float patchAt = texture2D(patchMap, rootAt.xz / 331.0).r * 0.6 + texture2D(patchMap, rootAt.zx / 59.0).r * 0.4;
 float straw = smoothstep(0.82, 1.0, fract(blade.y * 7.0 + look.w * 3.0));
-vColor = mix(patchLow, patchHigh, patchAt) * mix(vec3(1.0), vec3(1.7, 1.25, 1.1), straw)
-  * mix(0.4, 1.12, blade.x) * (0.8 + 0.35 * blade.y) * vec3(1.0, 0.93, 1.1);`)
+float dryness = ${DRYNESS};
+straw = max(straw, step(blade.y, dryness * 0.55));
+vColor = mix(lush, withered, dryness) * mix(patchLow, patchHigh, patchAt)
+  * mix(vec3(0.82, 1.12, 0.8), vec3(1.75, 1.35, 1.25), straw) * mix(0.32, 1.35, blade.x) * (0.75 + 0.5 * blade.y);`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
 objectNormal.xz = mat2(look.x, look.y, -look.y, look.x) * objectNormal.xz;`)
       .replace('#include <begin_vertex>', `
@@ -124,7 +131,7 @@ float gust = sin(rootAt.x * 0.11 + grassTime * 1.7) * sin(rootAt.z * 0.09 - gras
 float shiver = sin(grassTime * 5.0 + blade.y * 40.0 + rootAt.x);
 transformed.xz += vec2(0.8, 0.6) * (0.13 * gust + 0.03 * shiver + 0.06) * blade.x * blade.x * grown;
 transformed += rootAt;`);
-    leafLight(shader);
+    leafLight(shader, '0.55');
   };
   return material;
 }

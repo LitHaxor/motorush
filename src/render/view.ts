@@ -32,6 +32,7 @@ import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
 import { buildGround } from './ground';
 import { GrassField } from './grass';
+import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
@@ -219,6 +220,7 @@ export class GameView {
   private models!: ModelLibrary;
   private treeVariants: TreeVariant[] = [];
   private turf: TurfKit | null = null;
+  private plants: PlantLibrary | null = null;
 
   // Scratch objects reused every frame to keep the GC quiet.
   private readonly tmpVec = new THREE.Vector3();
@@ -259,15 +261,17 @@ export class GameView {
     const view = new GameView(canvas, world, opts);
     const preset = view.preset;
     // Ground textures and props load in parallel; both fall back gracefully.
-    const [textures, models, foliage, facades] = await Promise.all([
+    const [textures, models, foliage, facades, plants] = await Promise.all([
       loadGroundTextures(view.renderer, { grass: preset.grass, grassAccent: preset.grassAccent }),
       loadModels(),
       loadFoliageAtlas(),
       loadFacadeTextures(view.renderer),
+      loadPlants(view.renderer),
     ]);
     view.textures = textures;
     view.models = models;
     view.facades = facades;
+    view.plants = plants;
     const foliageRng = makeRng(world.seed ^ 0x5eed);
     view.treeVariants = buildTreeVariants(foliage, foliageRng);
     view.turf = buildTurf(foliage, foliageRng);
@@ -351,7 +355,7 @@ export class GameView {
     this.scenery = buildScenery(
       world.track, world.seed, this.preset, this.models,
       world.biomes, ground, this.treeVariants, this.turf, this.facades, world.obstacles,
-      this.textures.rock,
+      this.textures.rock, this.plants,
     );
     this.scene.add(this.scenery.group);
 
@@ -1204,6 +1208,10 @@ export class GameView {
     }
     for (const g of this.turf?.clumps ?? []) g.dispose();
     this.turf?.texture.dispose();
+    for (const { colour, facing } of this.plants?.values() ?? []) {
+      colour.dispose();
+      facing.dispose();
+    }
     this.composer.dispose();
     disposeBikeGeometry();
     disposeCarGeometry();

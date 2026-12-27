@@ -11,6 +11,7 @@ import { stoneBoulder } from './boulders';
 import { isRocky } from './groundpatches';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type Ground } from './ground';
+import { forest, plantTrees, type PlantLibrary } from './plants';
 import { ribbonGeometry, type Band } from './roadmesh';
 import { hideFromMirror } from './water';
 import {
@@ -110,6 +111,7 @@ function chunkInstances(mesh: THREE.InstancedMesh, chunkSize = CHUNK): THREE.Ins
     chunk.name = mesh.name;
     chunk.castShadow = mesh.castShadow;
     chunk.receiveShadow = mesh.receiveShadow;
+    chunk.customDepthMaterial = mesh.customDepthMaterial;
     if (colour) {
       chunk.instanceColor = new THREE.InstancedBufferAttribute(
         new Float32Array(indices.length * 3), 3,
@@ -143,6 +145,7 @@ function chunkInstances(mesh: THREE.InstancedMesh, chunkSize = CHUNK): THREE.Ins
  */
 const SCENERY_SALT = 0x51ce;
 const TURF_SALT = 0x70f5;
+const WOODS_SALT = 0x3d0d;
 /** Tree *appearance* draws from here, so a missing atlas cannot move a wall. */
 const FOLIAGE_SALT = 0xf01a;
 
@@ -161,6 +164,8 @@ export function buildScenery(
   obstacles: readonly Obstacle[] = [],
   /** The cliff photograph, for the boulders. Null leaves them as modelled. */
   rock: PbrSet | null = null,
+  /** Photographed trees. Null falls back to the ones built from leaves. */
+  plants: PlantLibrary | null = null,
 ): SceneryHandle {
   const rng: Rng = makeRng((seed ^ SCENERY_SALT) >>> 0);
   // Appearance only - species, tint, which way a trunk faces. Positions and
@@ -212,7 +217,7 @@ export function buildScenery(
     bySpecies.set(v.species, list);
   });
 
-  interface TreeSpot { s: number; lateral: number; height: number; rot: number; kind: number; tint: number }
+  interface TreeSpot { s: number; lateral: number; height: number; rot: number; kind: number; tint: number; species: TreeSpecies }
   const treePlacements: TreeSpot[] = [];
 
   /*
@@ -224,7 +229,7 @@ export function buildScenery(
    * identical trees in the identical places. All that is left here is what a
    * tree looks like: which species, which way round, and how it is tinted.
    */
-  if (treeVariants.length) {
+  if (treeVariants.length || plants) {
     for (const o of obstacles) {
       const biome = biomeAt(biomes, o.s);
       const species = o.onIsland
@@ -241,6 +246,7 @@ export function buildScenery(
         // Subtle per-tree tint so no two neighbours match exactly.
         tint: foliageRng.range(0.78, 1.12),
         kind,
+        species: pick,
       });
       // None standing in a lake. They are far behind the barrier, so there is
       // nobody to ride into the one that is not drawn.
@@ -250,7 +256,27 @@ export function buildScenery(
 
   const instancedMeshes: THREE.InstancedMesh[] = [];
 
-  if (treeVariants.length && treePlacements.length) {
+  if (plants) {
+    // Roadside trees where the simulation put them, and the woods behind.
+    const woods = forest(makeRng((seed ^ WOODS_SALT) >>> 0), {
+      from: 0,
+      to: track.length,
+      kindAt: (s) => biomeAt(biomes, s),
+      keep: (s, lateral) => {
+        const sea = coastAt(biomes, s);
+        if (sea.blend > 0.2 && Math.sign(lateral) === sea.side) return false;
+        return !submerged(s, lateral) && ground.normalAt(s, lateral).y > 0.72;
+      },
+    });
+    const planted = plantTrees(plants, [
+      ...treePlacements.map((t) => ({
+        ...t, pick: (t.rot * 1.7) % 1, at: groundAt(track, t.s, t.lateral, elevate),
+      })),
+      ...woods.map((t) => ({ ...t, at: groundAt(track, t.s, t.lateral, elevate) })),
+    ]);
+    instancedMeshes.push(...planted.meshes);
+    disposables.push(planted);
+  } else if (treeVariants.length && treePlacements.length) {
     const buckets: TreeSpot[][] = treeVariants.map(() => []);
     for (const spot of treePlacements) buckets[Math.min(spot.kind, treeVariants.length - 1)].push(spot);
 
@@ -340,7 +366,7 @@ export function buildScenery(
         dummy.scale.setScalar(c.size);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
-        mesh.setColorAt(i, tint.setRGB(c.tint * 0.6, c.tint * 0.78, c.tint * 0.42));
+        mesh.setColorAt(i, tint.setRGB(c.tint * 0.62, c.tint * 0.62, c.tint * 0.5));
       });
       turfMeshes.push(mesh);
     });

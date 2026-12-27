@@ -1,0 +1,125 @@
+<!doctype html><meta charset="utf-8"><title>bake</title>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const VIEWS = 12, COLS = 4, ROWS = 3, SKY = 56, SHADOW = 1024;
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+const loader = new GLTFLoader();
+const cache = new Map();
+const load = async (scan) => {
+  if (!cache.has(scan)) { cache.clear(); cache.set(scan, await loader.loadAsync(`/scans/${scan}/${scan}.gltf`)); }
+  return cache.get(scan);
+};
+
+// One material per purpose, given each part's own cut-out.
+const vertex = `
+  varying vec2 vUv; varying vec3 vN; varying vec3 vP;
+  uniform mat3 uvm;
+  void main() { vUv = (uvm * vec3(uv, 1.0)).xy; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const cut = `uniform sampler2D map; uniform float cut; uniform vec3 tint; varying vec2 vUv; varying vec3 vN; varying vec3 vP;
+  vec4 leaf() { vec4 c = texture2D(map, vUv); if (c.a < cut) discard; return vec4(c.rgb * tint, 1.0); }`;
+const FRAG = {
+  colour: `${cut} void main() { gl_FragColor = leaf(); }`,
+  // Facing the camera, whichever way the leaf was modelled.
+  normal: `${cut} uniform mat3 toView; void main() { leaf(); vec3 n = normalize(toView * vN); if (n.z < 0.0) n = -n; gl_FragColor = vec4(n * 0.5 + 0.5, 1.0); }`,
+  depth: `${cut} void main() { leaf(); gl_FragColor = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0); }`,
+  open: `${cut} uniform sampler2D shade; uniform mat4 sun; uniform float weight; void main() { leaf(); vec3 p = (sun * vec4(vP, 1.0)).xyz * 0.5 + 0.5; float lit = step(p.z - 0.004, texture2D(shade, p.xy).r); gl_FragColor = vec4(vec3(lit * weight), 1.0); }`,
+};
+const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
+
+window.bake = async ({ scan, nodes, frame, scatter }) => {
+  const gltf = await load(scan);
+  const root = new THREE.Group();
+  const add = (name, matrix) => gltf.scene.getObjectByName(name).traverse((o) => {
+    if (!o.isMesh) return;
+    const m = new THREE.Mesh(o.geometry, o.material); m.matrixAutoUpdate = false; m.matrix.copy(matrix); root.add(m);
+  });
+  if (scatter) {
+    let a = 7; const rnd = () => { a = (Math.imul(a, 48271) >>> 0) % 2147483647; return a / 2147483647; };
+    for (let i = 0; i < scatter.count; i++) {
+      const p = new THREE.Vector3((rnd() - 0.5) * scatter.width, 0, (rnd() - 0.5) * scatter.depth);
+      add(nodes[Math.floor(rnd() * nodes.length)], new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.283), new THREE.Vector3().setScalar(0.75 + rnd() * 0.6)));
+    }
+  } else for (const n of nodes) add(n, new THREE.Matrix4());
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  // Square on its own trunk, which is where the scan's origin is.
+  const half = Math.max(Math.abs(box.min.x), box.max.x, Math.abs(box.min.z), box.max.z);
+  const tall = box.max.y, span = Math.max(tall, half * 2) * 1.02;
+  const scene = new THREE.Scene(); scene.add(root);
+  const parts = []; root.traverse((o) => o.isMesh && parts.push(o));
+  const materials = {};
+  for (const [k, fragmentShader] of Object.entries(FRAG)) materials[k] = parts.map((p) => {
+    const s = p.material; const map = s.map ?? white; if (s.map) { map.updateMatrix(); map.anisotropy = 16; }
+    return new THREE.ShaderMaterial({ vertexShader: vertex, fragmentShader, side: THREE.DoubleSide, uniforms: { map: { value: map }, uvm: { value: map.matrix }, tint: { value: s.color }, cut: { value: s.transparent || s.alphaTest ? 0.35 : 0 }, toView: { value: new THREE.Matrix3() }, shade: { value: null }, sun: { value: new THREE.Matrix4() }, weight: { value: 0 } } });
+  });
+  const wear = (k, set = {}) => parts.forEach((p, i) => { p.material = materials[k][i]; for (const [u, v] of Object.entries(set)) p.material.uniforms[u].value = v; });
+
+  const over = 2, px = frame * over;
+  const target = (type, w = px, h = px) => new THREE.WebGLRenderTarget(w, h, { type, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const shots = { colour: target(THREE.FloatType), normal: target(THREE.FloatType), open: target(THREE.FloatType) };
+  const shade = target(THREE.FloatType, SHADOW, SHADOW);
+  const W = frame * COLS, H = frame * ROWS;
+  const colour = new Float32Array(W * H * 3), facing = new Float32Array(W * H * 2), solid = new Float32Array(W * H);
+  const camera = new THREE.OrthographicCamera(-span / 2, span / 2, span, 0, 0.1, span * 6);
+  const sunCam = new THREE.OrthographicCamera(-span * 0.8, span * 0.8, span * 0.8, -span * 0.8, 0.1, span * 6);
+  const read = (t) => { const a = new Float32Array(px * px * 4); renderer.readRenderTargetPixels(t, 0, 0, px, px, a); return a; };
+  renderer.setClearColor(0x000000, 0);
+
+  for (let v = 0; v < VIEWS; v++) {
+    const yaw = (v / VIEWS) * Math.PI * 2;
+    camera.position.set(Math.sin(yaw) * span * 3, 0, Math.cos(yaw) * span * 3); camera.lookAt(0, 0, 0); camera.updateMatrixWorld();
+    const snap = (k, t, set) => { wear(k, set); renderer.setRenderTarget(t); renderer.clear(); renderer.render(scene, camera); };
+    snap('colour', shots.colour);
+    snap('normal', shots.normal, { toView: new THREE.Matrix3().setFromMatrix4(camera.matrixWorldInverse) });
+    // How much open sky each leaf can see, by asking from a few dozen places in it.
+    const sum = new Float32Array(px * px);
+    for (let k = 0; k < SKY; k++) {
+      const y = 0.06 + 0.94 * ((k + 0.5) / SKY), r = Math.sqrt(1 - y * y), a = k * 2.399963;
+      sunCam.position.set(Math.cos(a) * r, y, Math.sin(a) * r).multiplyScalar(span * 3).add(mid); sunCam.lookAt(mid); sunCam.updateMatrixWorld();
+      wear('depth'); renderer.setClearColor(0xffffff, 1); renderer.setRenderTarget(shade); renderer.clear(); renderer.render(scene, sunCam); renderer.setClearColor(0x000000, 0);
+      snap('open', shots.open, { shade: shade.texture, sun: new THREE.Matrix4().multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse), weight: 1 / SKY });
+      const o = read(shots.open); for (let i = 0; i < sum.length; i++) sum[i] += o[i * 4];
+    }
+    const c = read(shots.colour), n = read(shots.normal);
+    const ox = (v % COLS) * frame, oy = Math.floor(v / COLS) * frame;
+    for (let y = 0; y < frame; y++) for (let x = 0; x < frame; x++) {
+      let r = 0, g = 0, b = 0, nx = 0, ny = 0, w = 0;
+      for (let j = 0; j < over; j++) for (let i = 0; i < over; i++) {
+        const q = ((frame - 1 - y) * over + j) * px + x * over + i; if (c[q * 4 + 3] < 0.5) continue;
+        const open = 0.16 + 0.84 * Math.min(1, sum[q] * 1.5); r += c[q * 4] * open; g += c[q * 4 + 1] * open; b += c[q * 4 + 2] * open; nx += n[q * 4]; ny += n[q * 4 + 1]; w++;
+      }
+      const o = (oy + y) * W + ox + x; if (!w) continue;
+      colour.set([r / w, g / w, b / w], o * 3); facing.set([nx / w, ny / w], o * 2); solid[o] = w / (over * over);
+    }
+  }
+  renderer.setRenderTarget(null);
+  // Spread colour out past the edges, so nothing dark creeps in from the gaps.
+  const known = Float32Array.from(solid, (s) => (s > 0 ? 1 : 0));
+  for (let pass = 0; pass < 14; pass++) {
+    const was = known.slice();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const o = y * W + x; if (was[o]) continue; let n = 0; const s = [0, 0, 0, 0, 0];
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const q = Y * W + X; if (!was[q]) continue; n++; for (let k = 0; k < 3; k++) s[k] += colour[q * 3 + k]; s[3] += facing[q * 2]; s[4] += facing[q * 2 + 1]; }
+      if (n) { colour.set([s[0] / n, s[1] / n, s[2] / n], o * 3); facing.set([s[3] / n, s[4] / n], o * 2); known[o] = 1; }
+    }
+  }
+  const mean = [0, 0, 0]; let count = 0; for (let i = 0; i < solid.length; i++) if (solid[i] > 0.5) { for (let k = 0; k < 3; k++) mean[k] += colour[i * 3 + k]; count++; }
+  const srgb = (x) => Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
+  const encode = async (fill) => {
+    const canvas = new OffscreenCanvas(W, H), ctx = canvas.getContext('2d'), img = ctx.createImageData(W, H);
+    for (let i = 0; i < W * H; i++) { img.data.set(fill(i), i * 4); img.data[i * 4 + 3] = 255; }
+    ctx.putImageData(img, 0, 0); const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.86 });
+    const bytes = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s);
+  };
+  const files = {
+    c: await encode((i) => (known[i] ? [srgb(colour[i * 3]), srgb(colour[i * 3 + 1]), srgb(colour[i * 3 + 2])] : mean.map((m) => srgb(m / count)))),
+    n: await encode((i) => [known[i] ? facing[i * 2] * 255 : 128, known[i] ? facing[i * 2 + 1] * 255 : 128, solid[i] * 255]),
+  };
+  for (const t of [...Object.values(shots), shade]) t.dispose(); Object.values(materials).flat().forEach((m) => m.dispose());
+  return { files, tall: tall / span, info: `${W}x${H} tall ${(tall / span).toFixed(3)} of frame, real ${tall.toFixed(1)}m, cover ${(count / (W * H)).toFixed(2)}, mean ${mean.map((m) => srgb(m / count))}` };
+};
+</script>

@@ -1,0 +1,12 @@
+[
+  { "name": "fir_a", "scan": "fir_sapling_medium", "nodes": ["fir_sapling_medium_a_LOD0"], "frame": 640 },
+  { "name": "fir_b", "scan": "fir_sapling_medium", "nodes": ["fir_sapling_medium_b_LOD0"], "frame": 640 },
+  { "name": "fir_c", "scan": "fir_sapling_medium", "nodes": ["fir_sapling_medium_c_LOD0"], "frame": 640 },
+  { "name": "jacaranda", "scan": "jacaranda_tree", "nodes": ["jacaranda_tree_LOD0"], "frame": 768 },
+  { "name": "island_a", "scan": "island_tree_01", "nodes": ["island_tree_01_LOD0"], "frame": 768 },
+  { "name": "island_b", "scan": "island_tree_02", "nodes": ["island_tree_02_LOD0"], "frame": 640 },
+  { "name": "small_tree", "scan": "tree_small_02", "nodes": ["tree_small_02_LOD0"], "frame": 640 },
+  { "name": "bush_a", "scan": "searsia_burchellii", "nodes": ["searsia_burchellii_large_LOD0"], "frame": 448 },
+  { "name": "bush_b", "scan": "searsia_burchellii", "nodes": ["searsia_burchellii_medium_LOD0"], "frame": 448 },
+  { "name": "bush_c", "scan": "searsia_lucida", "nodes": ["searsia_lucida_a_LOD0"], "frame": 448 }
+]

@@ -21,11 +21,14 @@ export interface PatchTint {
   high: Rgb;
 }
 
-/** Each pair averages out at 1, so the ground as a whole stays as bright. */
 export const PATCH_TINTS = {
-  /** Deep green in the hollows, sun-dried on the rises. */
-  grass: { low: [0.66, 0.8, 0.7], high: [1.36, 1.24, 1.12] },
-  /** Damp gravel to dusty. */
+  /**
+   * Damp in the hollows, bleached on the rises. Well under 1: the photograph is
+   * of turf from straight above in flat light, where a good deal of what you see
+   * is dead leaf, and a verge seen from the side is mostly living blades.
+   */
+  grass: { low: [0.3, 0.52, 0.34], high: [0.66, 0.74, 0.56] },
+  /** Damp gravel to dusty, and as bright as it was on the whole. */
   gravel: { low: [0.78, 0.77, 0.76], high: [1.24, 1.23, 1.2] },
 } satisfies Record<string, PatchTint>;
 
@@ -72,9 +75,12 @@ const ROCK_TO = 0.76;
 /** Whether ground facing this way is more rock than grass. */
 export const isRocky = (up: number): boolean => up < (ROCK_FROM + ROCK_TO) / 2;
 
+/** How far the turf has withered here, from the same patches. */
+export const DRYNESS = '(smoothstep(0.46, 0.72, patchAt) * 0.75)';
+
 /**
  * Lay the patches over a ground material, and rock over the steep parts of it
- * if `rock` is given. Patches are placed by world position, so they run
+ * if `rock` is given, and withered turf over the bleached ones if `dry` is. Patches are placed by world position, so they run
  * straight across the joins between verge, shoulder and median. Rock needs the
  * geometry to carry `rockUv` (see `addRockUvs`).
  */
@@ -83,15 +89,18 @@ export function patchGround(
   patches: THREE.Texture,
   tint: PatchTint,
   rock: PbrSet | null = null,
+  dry: THREE.Texture | null = null,
 ): void {
   // A define rather than a branch in the text: three shares one compiled shader
   // between materials it cannot tell apart, and it can tell these apart.
   if (rock) material.defines = { ...material.defines, GROUND_ROCK: '' };
+  if (dry) material.defines = { ...material.defines, GROUND_DRY: '' };
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.patchMap = { value: patches };
     shader.uniforms.patchLow = { value: new THREE.Vector3(...tint.low) };
     shader.uniforms.patchHigh = { value: new THREE.Vector3(...tint.high) };
+    if (dry) shader.uniforms.dryMap = { value: dry };
     if (rock) {
       shader.uniforms.rockMap = { value: rock.map };
       shader.uniforms.rockNormalMap = { value: rock.normalMap };
@@ -124,6 +133,9 @@ varying vec2 vGround;
 uniform sampler2D patchMap;
 uniform vec3 patchLow;
 uniform vec3 patchHigh;
+#ifdef GROUND_DRY
+  uniform sampler2D dryMap;
+#endif
 #ifdef GROUND_ROCK
   varying vec2 vRockUv;
   varying float vUp;
@@ -134,6 +146,9 @@ uniform vec3 patchHigh;
       .replace('#include <map_fragment>', `#include <map_fragment>
 float patchAt = texture2D(patchMap, vGround / 331.0).r * 0.6
   + texture2D(patchMap, vGround.yx / 59.0).r * 0.4;
+#ifdef GROUND_DRY
+  diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(dryMap, vGround / 3.7).rgb, ${DRYNESS});
+#endif
 diffuseColor.rgb *= mix(patchLow, patchHigh, patchAt);
 #ifdef GROUND_ROCK
   float rock = 1.0 - smoothstep(${ROCK_TO}, ${ROCK_FROM}, vUp + (patchAt - 0.5) * 0.36);

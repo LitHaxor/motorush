@@ -10,7 +10,8 @@ attribution, but the sources deserve it anyway.
 | Asphalt (road surface)     | [Poly Haven — Asphalt Track](https://polyhaven.com/a/asphalt_track) | CC0 |
 | Gravel (shoulders)         | [Poly Haven — Bicolour Gravel](https://polyhaven.com/a/bicolour_gravel) | CC0 |
 | Rock (slopes, boulders)    | [Poly Haven — Marble Cliff 05](https://polyhaven.com/a/marble_cliff_05) | CC0 |
-| Grass (terrain)            | [ambientCG — Grass005](https://ambientcg.com/view?id=Grass005) | CC0 |
+| Turf (terrain)             | [Poly Haven — Leafy Grass](https://polyhaven.com/a/leafy_grass), [Withered Grass](https://polyhaven.com/a/withered_grass) | CC0 |
+| Trees and bushes           | [Poly Haven](https://polyhaven.com) — Fir Sapling Medium, Jacaranda Tree, Island Tree 01 and 02, Tree Small 02, Searsia Burchellii, Searsia Lucida | CC0 |
 | Conifer branches (trees)   | [ambientCG — LeafSet019](https://ambientcg.com/view?id=LeafSet019) | CC0 |
 | Broadleaf leaves (trees)   | [ambientCG — LeafSet005](https://ambientcg.com/view?id=LeafSet005) | CC0 |
 | City facade (brick)        | [ambientCG — Facade018A](https://ambientcg.com/view?id=Facade018A) | CC0 |
@@ -28,6 +29,12 @@ Colour is kept at 1K and the normal and roughness maps at 512: surface detail
 on a building two hundred metres away is not worth six megabytes on a phone.
 
 ### Trees and turf
+
+The trees are photo scans, up to four million triangles each, photographed from
+twelve sides by `tools/bake` with which way every leaf faces. The game draws one
+card per tree that turns to face you and shows the right side, lit by its own sun
+(`src/render/plants.ts`). If the pictures do not load it falls back to trees
+built from leaves, as follows.
 
 Whole-tree cut-outs are not something the CC0 libraries carry, but leaf sheets
 are. A couple of dozen photographed leaves are arranged into a clump at runtime

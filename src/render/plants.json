@@ -1,0 +1,12 @@
+{
+  "fir_a": 0.9804,
+  "fir_b": 0.9804,
+  "fir_c": 0.9804,
+  "jacaranda": 0.7331,
+  "island_a": 0.95,
+  "island_b": 0.562,
+  "small_tree": 0.7636,
+  "bush_a": 0.5716,
+  "bush_b": 0.6364,
+  "bush_c": 0.9804
+}

@@ -25,10 +25,12 @@ describe('ground patches', () => {
     expect(mean).toBeGreaterThan(0.45);
     expect(mean).toBeLessThan(0.55);
     expect(Math.max(...px) - Math.min(...px)).toBeGreaterThan(180);
-    for (const { low, high } of Object.values(PATCH_TINTS)) {
-      const middle = [0, 1, 2].reduce((a, i) => a + (low[i] + high[i]) / 2, 0) / 3;
-      expect(middle).toBeCloseTo(1, 1);
-    }
+    const { gravel, grass } = PATCH_TINTS;
+    expect([0, 1, 2].reduce((a, i) => a + (gravel.low[i] + gravel.high[i]) / 2, 0) / 3).toBeCloseTo(1, 1);
+    // Damp ground is greener than dry, and neither is the green of a crayon.
+    const green = ([r, g]: readonly number[]) => g / r;
+    expect(green(grass.low)).toBeGreaterThan(green(grass.high));
+    expect(green(grass.low)).toBeLessThan(2);
   });
 
   it('finds the places it hooks into in the shader three really ships', () => {

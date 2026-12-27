@@ -537,8 +537,11 @@ export function scatterTurf(
  */
 const LEAF_GLOW = 'vec3(1.5, 1.75, 0.45)';
 
-/** Light something thin the same from either side, with the sun coming through. */
-export function leafLight(shader: { fragmentShader: string }): void {
+/**
+ * Light something thin the same from either side, with the sun coming through.
+ * `open` is how little of the plant is in the way, as shader code.
+ */
+export function leafLight(shader: { fragmentShader: string }, open = 'vColor.g * vColor.g'): void {
   shader.fragmentShader = shader.fragmentShader
     .replace(
       '#include <normal_fragment_begin>',
@@ -549,7 +552,7 @@ export function leafLight(shader: { fragmentShader: string }): void {
   vec3 toSun = directionalLights[0].direction;
   float ahead = saturate(dot(geometryViewDir, -toSun));
   float leafGlow = (0.26 * saturate(0.3 - dot(normal, toSun)) + 0.9 * ahead * ahead * ahead)
-  * vColor.g * vColor.g;
+  * ${open};
   reflectedLight.directDiffuse += leafGlow * diffuseColor.rgb * ${LEAF_GLOW} * directionalLights[0].color
   * RECIPROCAL_PI;
 #endif`);

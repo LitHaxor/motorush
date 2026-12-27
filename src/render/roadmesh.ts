@@ -261,7 +261,7 @@ export function buildRoad(
   if (track.divided.length) {
     const medianMat = new THREE.MeshStandardMaterial({ roughness: 1 });
     applyPbr(medianMat, textures.grass, { normalScale: 0.9, roughness: 1 });
-    patchGround(medianMat, patches, PATCH_TINTS.grass);
+    patchGround(medianMat, patches, PATCH_TINTS.grass, null, textures.dry);
     // Several columns across, so a wide island is not two long thin triangles.
     const columns = 6;
     const top: Band[] = Array.from({ length: columns + 1 }, (_, i) => {
@@ -369,7 +369,7 @@ export function buildRoad(
   // --- terrain ------------------------------------------------------------
   const grassMat = new THREE.MeshStandardMaterial({ roughness: 1 });
   applyPbr(grassMat, textures.grass, { normalScale: 0.9, roughness: 1 });
-  patchGround(grassMat, patches, PATCH_TINTS.grass, textures.rock);
+  patchGround(grassMat, patches, PATCH_TINTS.grass, textures.rock, textures.dry);
   const land = ground.chunks.map(({ geometry }) => {
     const mesh = new THREE.Mesh(geometry, grassMat);
     mesh.receiveShadow = true;
