@@ -11,7 +11,7 @@ import { J as AT, JOINTS, type JointName, type Skeleton } from '../rider';
 import {
   JOINT_SPECS, LEATHER_FRICTION, PARTS, PART_INDEX, PART_SPECS, type HingeSpec, type PartName,
 } from './bodies';
-import { LAYER, STEP, type PhysicsWorld, type Solid, type Tag } from './engine';
+import { LAYER, real, STEP, type PhysicsWorld, type Solid, type Tag } from './engine';
 import { HingeLimit, SwingLimit } from './joints';
 
 type Limb = 'upperArm' | 'forearm' | 'thigh' | 'shin';
@@ -285,6 +285,10 @@ export class Person {
   launch(pose: Skeleton, velocity: THREE.Vector3, spin: THREE.Vector3, clear = NOWHERE): void {
     this.fit(pose);
     for (const p of this.at) p.add(clear);
+    // All of it before any of it: half a body cannot be taken apart again.
+    for (const p of this.at) real(p.x + p.y + p.z);
+    for (const t of this.turn) real(t.x + t.y + t.z + t.w);
+    real(velocity.x + velocity.y + velocity.z + spin.x + spin.y + spin.z);
     const { bodies } = this.world;
     this.active = true;
     this.age = 0;

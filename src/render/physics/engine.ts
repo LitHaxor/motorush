@@ -149,6 +149,15 @@ export interface SolidOptions {
   handOver?: boolean;
 }
 
+/**
+ * Everything on its way into Jolt or out of it comes past here. A step with something
+ * in it that is not a number never ends, and nothing can catch that: the whole game is
+ * locked up. An error before the next one costs somebody their fall, and that is all.
+ */
+export function real(sum: number): void {
+  if (!Number.isFinite(sum)) throw new RangeError('something in the physics is not a number');
+}
+
 /** A body in the world. Made once, then put in and taken out as needed. */
 export class Solid {
   added = false;
@@ -170,6 +179,7 @@ export class Solid {
   /** Put it in the world here, moving like this. */
   place(at: THREE.Vector3, turn: THREE.Quaternion, awake = true): void {
     const { J, bodies, r1, q1 } = this.world;
+    real(at.x + at.y + at.z + turn.x + turn.y + turn.z + turn.w);
     r1.Set(at.x, at.y, at.z);
     q1.Set(turn.x, turn.y, turn.z, turn.w);
     const mode = awake ? J.EActivation_Activate : J.EActivation_DontActivate;
@@ -185,6 +195,7 @@ export class Solid {
   /** Carry it to where the simulation has it, shoving whatever is in the way. */
   carry(at: THREE.Vector3, turn: THREE.Quaternion, dt: number): void {
     const { bodies, r1, q1 } = this.world;
+    real(at.x + at.y + at.z + turn.x + turn.y + turn.z + turn.w);
     r1.Set(at.x, at.y, at.z);
     q1.Set(turn.x, turn.y, turn.z, turn.w);
     bodies.MoveKinematic(this.id, r1, q1, dt);
@@ -195,6 +206,7 @@ export class Solid {
     at.set(p.GetX(), p.GetY(), p.GetZ());
     const q = this.body.GetRotation();
     turn.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
+    real(at.x + at.y + at.z + turn.x + turn.y + turn.z + turn.w);
   }
 
   velocity(out: THREE.Vector3): THREE.Vector3 {
@@ -209,6 +221,8 @@ export class Solid {
 
   move(velocity: THREE.Vector3, spin?: THREE.Vector3): void {
     const { v1 } = this.world;
+    real(velocity.x + velocity.y + velocity.z);
+    if (spin) real(spin.x + spin.y + spin.z);
     v1.Set(velocity.x, velocity.y, velocity.z);
     this.body.SetLinearVelocityClamped(v1);
     if (!spin) return;
@@ -218,6 +232,7 @@ export class Solid {
 
   nudge(dx: number, dy: number, dz: number): void {
     const { bodies, v1 } = this.world;
+    real(dx + dy + dz);
     v1.Set(dx, dy, dz);
     bodies.AddLinearVelocity(this.id, v1);
   }
@@ -225,6 +240,7 @@ export class Solid {
   /** Push at a point in the world, in newton-seconds. */
   push(impulse: THREE.Vector3, at: THREE.Vector3): void {
     const { bodies, v1, r1 } = this.world;
+    real(impulse.x + impulse.y + impulse.z + at.x + at.y + at.z);
     v1.Set(impulse.x, impulse.y, impulse.z);
     r1.Set(at.x, at.y, at.z);
     bodies.AddImpulse(this.id, v1, r1);

@@ -173,8 +173,10 @@ function hurried(frames) {
     out.forEach((f, i) => {
       const off = middle.clone().invert().multiply(frames[i].turns[bone]);
       if (off.w < 0) off.set(-off.x, -off.y, -off.z, -off.w);
-      const angle = 2 * Math.acos(Math.min(1, off.w));
-      const s = Math.sqrt(1 - off.w * off.w);
+      // Right in the middle it can come to a hair over one, which has no root.
+      const w = Math.min(1, off.w);
+      const angle = 2 * Math.acos(w);
+      const s = Math.sqrt(1 - w * w);
       if (s < 1e-5) return;
       f.turns[bone] = middle.clone().multiply(new THREE.Quaternion()
         .setFromAxisAngle(new THREE.Vector3(off.x / s, off.y / s, off.z / s), angle * by));

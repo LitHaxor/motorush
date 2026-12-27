@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { moveFor, rateOf } from '../../src/render/crowd';
 import { PED, type Pedestrian } from '../../src/sim/pedestrians';
 
@@ -60,6 +61,36 @@ describe('the files behind it', () => {
         expect(new Set(counts).size).toBe(1);
       }
     }
+  });
+
+  // One that was not a number got as far as the physics, when somebody was knocked
+  // down in just that frame of crossing the road, and the game never came back.
+  it('has a proper turn for every bone in every frame', async () => {
+    await MeshoptDecoder.ready;
+    const file = readFileSync(new URL('moves.glb', folder));
+    const moves = json('moves.glb');
+    const binary = file.subarray(20 + file.readUInt32LE(12) + 8);
+    const wrong: string[] = [];
+    let turns = 0;
+    for (const { name, channels, samplers } of moves.animations) {
+      for (const { sampler, target } of channels) {
+        const values = moves.accessors[samplers[sampler].output];
+        expect(values.componentType).toBe(5126);
+        const { byteOffset = 0, byteLength, byteStride, count, mode, filter } =
+          moves.bufferViews[values.bufferView].extensions.EXT_meshopt_compression;
+        const out = new Uint8Array(count * byteStride);
+        MeshoptDecoder.decodeGltfBuffer(out, count, byteStride, binary.subarray(byteOffset, byteOffset + byteLength), mode, filter);
+        const parts = values.type === 'VEC4' ? 4 : 3;
+        for (let i = 0; i < values.count; i++) {
+          const at = new Float32Array(out.buffer, (values.byteOffset ?? 0) + i * byteStride, parts);
+          turns++;
+          const size = Math.hypot(...at);
+          if (!(parts === 4 ? Math.abs(size - 1) < 0.01 : size < 3)) wrong.push(`${name} ${moves.nodes[target.node].name} ${i}`);
+        }
+      }
+    }
+    expect(turns).toBeGreaterThan(20_000);
+    expect(wrong).toEqual([]);
   });
 
   it('has people who can be seen near and far, and says whose they are', () => {
