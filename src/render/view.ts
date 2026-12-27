@@ -303,6 +303,7 @@ export class GameView {
     (window as unknown as { __rbView?: GameView }).__rbView = view;
     view.applyQuality();
     view.resize();
+    view.warm();
     return view;
   }
 
@@ -426,9 +427,26 @@ export class GameView {
     this.camLateral = world.localRacer.lateral;
     this.camLookCentre = 0;
     this.camSide = Math.sign(world.localRacer.lateral || 1);
-    // Everything now, while there is a loading screen up. Left to itself the
-    // first lake of the race is compiled as it comes into view, and drops frames.
-    this.renderer.compile(this.scene, this.camera);
+  }
+
+  /**
+   * Draw one of everything while there is a loading screen up.
+   *
+   * Shaders are compiled the first time each is used, and what is compiled
+   * depends on what it is being drawn into - so preparing them for the screen,
+   * when the world goes into the post chain, prepared nothing. The first frame of
+   * a race built twenty-five of them and every bike on the grid: 0.3 s, with the
+   * lights about to go out.
+   */
+  private warm(): void {
+    this.syncRacers(0);
+    this.syncTraffic();
+    this.syncPedestrians(0);
+    this.updateCamera(0);
+    this.updateSun();
+    this.post.prepare(this.scene, this.camera);
+    this.water?.prepare(this.renderer, this.scene, this.camera);
+    this.render(0);
   }
 
   /** Swap in a fresh race (new seed means a new track, so this rebuilds). */
@@ -458,6 +476,7 @@ export class GameView {
     }
     this.shake.reset();
     this.buildWorld();
+    this.warm();
   }
 
   private teardownWorld(): void {

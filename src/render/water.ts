@@ -176,6 +176,8 @@ export interface Water {
   /** Draw the mirror for the nearest water, if any is near. Before the frame. */
   reflect(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   setMirror(on: boolean): void;
+  /** Draw the mirror once whether or not there is water in view. */
+  prepare(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   dispose(): void;
 }
 
@@ -274,6 +276,21 @@ export function buildWater(
   const view = new THREE.Matrix4();
   let enabled = true;
 
+  const photograph = (
+    renderer: THREE.WebGLRenderer, scene: THREE.Scene, main: THREE.PerspectiveCamera, level: number,
+  ): void => {
+    mirrorCamera(main, level, camera, lookup.value);
+    const before = renderer.getRenderTarget();
+    const shadows = renderer.shadowMap.autoUpdate;
+    // The shadows are the same ones; there is no call to draw them again.
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(picture);
+    renderer.clear();
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(before);
+    renderer.shadowMap.autoUpdate = shadows;
+  };
+
   return {
     group,
     update(now) {
@@ -299,17 +316,10 @@ export function buildWater(
       }
       if (!nearest) return;
       nearest.material.uniforms.mirrored!.value = 1;
-      mirrorCamera(main, nearest.level!, camera, lookup.value);
-
-      const before = renderer.getRenderTarget();
-      const shadows = renderer.shadowMap.autoUpdate;
-      // The shadows are the same ones; there is no call to draw them again.
-      renderer.shadowMap.autoUpdate = false;
-      renderer.setRenderTarget(picture);
-      renderer.clear();
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(before);
-      renderer.shadowMap.autoUpdate = shadows;
+      photograph(renderer, scene, main, nearest.level!);
+    },
+    prepare(renderer, scene, main) {
+      if (enabled && bodies.some((b) => b.level !== null)) photograph(renderer, scene, main, main.position.y - 2);
     },
     dispose() {
       for (const { mesh, material } of bodies) {
