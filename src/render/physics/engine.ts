@@ -8,6 +8,7 @@
 
 import type Jolt from 'jolt-physics/wasm';
 import type * as THREE from 'three';
+import { download, HASTY, PATIENT } from '../download';
 import { GRAVITY } from './bodies';
 
 export type JoltModule = typeof Jolt;
@@ -16,21 +17,37 @@ export type JoltModule = typeof Jolt;
 export const STEP = 1 / 60;
 const MAX_CONTACTS = 96;
 
+/** What it promised, or an error if that takes too long. A script that hangs says nothing. */
+export function within<T>(seconds: number, promise: Promise<T>): Promise<T> {
+  let clock: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => {
+    clock = setTimeout(() => reject(new Error(`nothing after ${seconds} seconds`)), seconds * 1000);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(clock));
+}
+
 /**
- * Fetch and start Jolt, or null if this browser will not have it. Imported on
- * demand so its megabyte is only paid for behind the loading screen.
+ * Fetch and start Jolt, or null if this browser will not have it, or it does not
+ * come. Imported on demand so its megabyte is only paid for behind the loading
+ * screen, and there is a simpler way to crash if it never arrives.
  */
 export async function loadJolt(): Promise<JoltModule | null> {
+  let address = '';
   try {
     if (typeof WebAssembly !== 'object') return null;
-    const [{ default: start }, { default: url }] = await Promise.all([
+    const [{ default: start }, { default: url }] = await within(PATIENT, Promise.all([
       import('jolt-physics/wasm'),
       import('jolt-physics/jolt-physics.wasm.wasm?url'),
-    ]);
-    return (await start({ locateFile: () => url })) as unknown as JoltModule;
+    ]));
+    // Fetched here, since left to itself it would wait for ever.
+    const file = await download(url, HASTY);
+    address = URL.createObjectURL(new Blob([file], { type: 'application/wasm' }));
+    return (await within(PATIENT, start({ locateFile: () => address }))) as unknown as JoltModule;
   } catch (err) {
     console.warn('[motorush] physics unavailable, using the simple crashes', err);
     return null;
+  } finally {
+    if (address) URL.revokeObjectURL(address);
   }
 }
 

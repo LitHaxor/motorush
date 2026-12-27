@@ -9,7 +9,7 @@ const ONE_OF_EACH = [
   'textures/asphalt_diff.jpg', 'textures/grass_nor_gl.jpg', 'textures/rock_disp.png', 'textures/concrete_diff.jpg',
   'textures/grassblade_color.png', 'plants/fir_a_n.webp', 'sky/highnoon.webp', 'models/bike/bike.glb',
   'models/traffic/sedan.glb', 'models/people/moves.glb', 'models/detail.png', 'models/nature/rock_largeA.glb',
-  'town/brick_c.webp', 'town/props.bin', 'people/people.bin',
+  'town/brick_c.webp', 'town/props.bin', 'people/people.bin', '*jolt-physics*.wasm',
 ];
 
 test('a race starts even if some of the files never answer', async ({ page }) => {
