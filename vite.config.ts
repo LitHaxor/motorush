@@ -2,6 +2,10 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: '/',
+  // Several checkouts can share one node_modules, and two dev servers sharing one
+  // cache throw each other's away and serve 504s. Point each somewhere of its own.
+  cacheDir: process.env.VITE_CACHE_DIR ?? 'node_modules/.vite',
+  optimizeDeps: { entries: ['index.html'] },
   build: {
     target: 'es2022',
     outDir: 'dist',
@@ -16,7 +20,7 @@ export default defineConfig({
       },
     },
   },
-  server: { port: 5173, host: true },
+  server: { port: 5173, host: true, watch: { ignored: ['**/.claude/**'] } },
   preview: { port: 4173, host: true },
   test: {
     environment: 'node',
