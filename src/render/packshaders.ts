@@ -93,6 +93,113 @@ float lay(vec4 a, vec4 b, out uvec2 steps) {
   return wrong;
 }
 
+// ---- For blocks no one line goes through: a line for three of the channels and
+// another for the fourth, with only four steps along each.
+
+/** Change the last channel for another. Doing it twice puts it back. */
+vec4 turned(vec4 c, int with) {
+  return with == 1 ? c.agbr : with == 2 ? c.rabg : with == 3 ? c.rgab : c;
+}
+float along4(float s) { return floor(s * 64.0 / 3.0 + 0.5) / 64.0; }
+vec4 ends4(vec4 c) {
+  c = clamp(c, 0.0, 255.0);
+  vec3 seven = floor(c.rgb * 127.0 / 255.0 + 0.5);
+  return vec4(seven * 2.0 + floor(seven / 64.0), floor(c.a + 0.5));
+}
+
+float lay4(int with, vec4 w, vec4 a, vec4 b, out uvec2 steps) {
+  vec4 way = b - a;
+  vec2 scale = 3.0 / max(vec2(dot(way.rgb * way.rgb, w.rgb), way.a * way.a), 1e-4);
+  float wrong = 0.0;
+  steps = uvec2(0u);
+  for (int i = 0; i < 16; i++) {
+    vec4 c = turned(px[i], with);
+    vec4 d = (c - a) * way;
+    vec2 s = clamp(floor(vec2(dot(d.rgb, w.rgb), d.a) * scale + 0.5), 0.0, 3.0);
+    vec4 off = floor(mix(a, b, vec4(vec3(along4(s.x)), along4(s.y))) + 0.5) - c;
+    wrong += dot(off * off, w);
+    steps |= uvec2(s) << (2 * i);
+  }
+  return wrong;
+}
+
+float split(int with, out vec4 a, out vec4 b, out uvec2 steps) {
+  vec4 w = turned(weigh, with);
+  vec3 root = sqrt(w.rgb);
+  vec4 middle = vec4(0.0);
+  vec2 far = vec2(255.0, 0.0);
+  for (int i = 0; i < 16; i++) {
+    vec4 c = turned(px[i], with);
+    middle += c / 16.0;
+    far = vec2(min(far.x, c.a), max(far.y, c.a));
+  }
+  mat3 spread = mat3(0.0);
+  for (int i = 0; i < 16; i++) {
+    vec3 v = (turned(px[i], with).rgb - middle.rgb) * root;
+    spread += outerProduct(v, v);
+  }
+  vec3 way = spread[0][0] >= spread[1][1] && spread[0][0] >= spread[2][2] ? spread[0] : spread[1][1] >= spread[2][2] ? spread[1] : spread[2];
+  for (int i = 0; i < 5; i++) {
+    way = spread * way;
+    way /= max(max(abs(way.x), abs(way.y)), max(abs(way.z), 1e-6));
+  }
+  way /= max(length(way), 1e-6);
+  vec2 reach = vec2(0.0);
+  for (int i = 0; i < 16; i++) {
+    float t = dot((turned(px[i], with).rgb - middle.rgb) * root, way);
+    reach = vec2(min(reach.x, t), max(reach.y, t));
+  }
+  way /= max(root, vec3(1e-3));
+  a = ends4(vec4(middle.rgb + way * reach.x, far.x));
+  b = ends4(vec4(middle.rgb + way * reach.y, far.y));
+  float wrong = lay4(with, w, a, b, steps);
+  for (int turn = 0; turn < 2; turn++) {
+    vec4 aa = vec4(0.0), ab = vec4(0.0), bb = vec4(0.0), sa = vec4(0.0), sb = vec4(0.0);
+    for (int i = 0; i < 16; i++) {
+      vec4 c = turned(px[i], with);
+      uvec2 s = (steps >> (2 * i)) & 3u;
+      vec4 t = vec4(vec3(along4(float(s.x))), along4(float(s.y)));
+      vec4 u = 1.0 - t;
+      aa += u * u;
+      ab += u * t;
+      bb += t * t;
+      sa += u * c;
+      sb += t * c;
+    }
+    vec4 whole = aa * bb - ab * ab;
+    bvec4 can = greaterThan(whole, vec4(1e-3));
+    vec4 by = max(whole, vec4(1e-3));
+    vec4 tryA = ends4(mix(a, (sa * bb - sb * ab) / by, vec4(can)));
+    vec4 tryB = ends4(mix(b, (sb * aa - sa * ab) / by, vec4(can)));
+    uvec2 trySteps;
+    float tryWrong = lay4(with, w, tryA, tryB, trySteps);
+    if (tryWrong >= wrong) break;
+    wrong = tryWrong;
+    a = tryA;
+    b = tryB;
+    steps = trySteps;
+  }
+  return wrong;
+}
+
+uvec4 written4(int with, vec4 a, vec4 b, uvec2 steps) {
+  // The first pixel of each is a bit short, as below.
+  if ((steps.x & 2u) != 0u) { vec3 c = a.rgb; a.rgb = b.rgb; b.rgb = c; steps.x = ~steps.x; }
+  if ((steps.y & 2u) != 0u) { float c = a.a; a.a = b.a; b.a = c; steps.y = ~steps.y; }
+  uvec4 p = uvec4(uvec3(a.rgb) >> 1, uint(a.a));
+  uvec4 q = uvec4(uvec3(b.rgb) >> 1, uint(b.a));
+  uvec2 s = (steps & 1u) | ((steps >> 1) & 0xfffffffeu);
+  return uvec4(
+    32u | uint(with) << 6 | p.r << 8 | q.r << 15 | p.g << 22 | q.g << 29,
+    q.g >> 3 | p.b << 4 | q.b << 11 | p.a << 18 | q.a << 26,
+    q.a >> 6 | s.x << 2,
+    s.x >> 30 | s.y << 1
+  );
+}
+
+/** Off by more than this, squared, over a whole block, and it is worth trying to split it. */
+const float ROUGH_FIT = 48.0;
+
 void main() {
   ivec2 corner = blockAt(0);
   ivec2 size = SIZE(picture);
@@ -157,6 +264,26 @@ void main() {
     oddA = tryOddA;
     oddB = tryOddB;
     steps = trySteps;
+  }
+  if (wrong > ROUGH_FIT) {
+    int best = -1;
+    vec4 bestA, bestB;
+    uvec2 bestSteps;
+    for (int with = 0; with < 4; with++) {
+      vec4 tryA, tryB;
+      uvec2 trySteps;
+      float tryWrong = split(with, tryA, tryB, trySteps);
+      if (tryWrong >= wrong) continue;
+      wrong = tryWrong;
+      best = with;
+      bestA = tryA;
+      bestB = tryB;
+      bestSteps = trySteps;
+    }
+    if (best >= 0) {
+      made = written4(best, bestA, bestB, bestSteps);
+      return;
+    }
   }
   // The first pixel is one bit short, and has to be nearer the first end.
   if ((steps.x & 8u) != 0u) {
@@ -285,9 +412,15 @@ void main() {
 `;
 
 /** Points looked at to see whether what was packed is the picture that went in. */
-export const SPOTS = 64;
-/** The sizes of the picture they are spread over. */
+export const SPOTS = 128;
+/** The sizes of the picture that are judged on how good they are, biggest first. */
 export const SPOT_LEVELS = 4;
+/**
+ * One spot in this many goes on the sizes below those. They are a few blocks each
+ * and never as good, but some cards make nothing of the smallest, and that would
+ * show as a wood going black as it gets further off.
+ */
+export const SPOTS_BELOW = 8;
 
 /** How far off it is, at points scattered over the picture and its first few smaller copies. */
 export const COMPARE = `${READ}
@@ -299,8 +432,11 @@ export const COMPARE = `${READ}
 out vec4 off;
 void main() {
   int n = int(gl_FragCoord.y) * ${SPOTS} + int(gl_FragCoord.x);
-  level = n % levels;
-  layer = (n / levels) % layers;
+  int judged = min(levels, ${SPOT_LEVELS});
+  bool below = n % ${SPOTS_BELOW} == ${SPOTS_BELOW - 1} && levels > judged;
+  int turn = n / ${SPOTS_BELOW};
+  level = below ? judged + turn % (levels - judged) : (n + turn) % judged;
+  layer = turn % layers;
   ivec2 at = ivec2(fract(vec2(float(n)) * vec2(0.7548776662, 0.5698402910)) * vec2(SIZE(picture)));
   vec4 was = TEXEL(picture, at);
   vec4 now = TEXEL(copy, at);

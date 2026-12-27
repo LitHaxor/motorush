@@ -9,6 +9,7 @@ import { loadCars, type CarKit } from './cars';
 import { loadPeople, type PeopleKit } from './crowd';
 import type { Thing } from './field';
 import { download, HASTY } from '../download';
+import { packPicture } from '../packing';
 import { blankLayers, loadLayers, type LayerOptions, type Sheet } from './layers';
 import { Shape } from './shape';
 import { drawSigns } from './signs';
@@ -97,7 +98,8 @@ export async function loadTownKit(renderer: THREE.WebGLRenderer, models: Promise
     loadProps(),
     simplifierReady(),
   ]);
-  const signs = drawSigns();
+  // Eight million pixels of it, so worth the same trouble as a photograph.
+  const signs = await packPicture(drawSigns(), 'colour');
   const made = new Map<string, ReturnType<TownKit['shape']>>();
   return {
     skins: {

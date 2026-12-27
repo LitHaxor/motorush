@@ -53,7 +53,7 @@ downscaled and re-encoded for the web (~3.8 MB total).
 
 | Asset                 | Source                                                    | Licence |
 | --------------------- | --------------------------------------------------------- | ------- |
-| Trees, rocks          | [Kenney — Nature Kit](https://kenney.nl/assets/nature-kit) | CC0 |
+| Rocks                 | [Kenney — Nature Kit](https://kenney.nl/assets/nature-kit) | CC0 |
 | Townspeople           | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox), (c) 2020 Microsoft, by way of the glTF conversion rocketbox-threejs. Baked by `tools/town/people.mjs`; licence in `public/people/LICENSE.md` | MIT |
 
 ### Bikes, riders and traffic

@@ -17,7 +17,7 @@
 import * as THREE from 'three';
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { download, openImage, PATIENT } from './download';
-import { COMPARE, EVERYWHERE, PACK, SPOT_LEVELS, SPOTS } from './packshaders';
+import { COMPARE, EVERYWHERE, PACK, SPOT_LEVELS, SPOTS, SPOTS_BELOW } from './packshaders';
 
 /**
  * What a picture is of, which decides what may be lost from it.
@@ -51,13 +51,15 @@ const FORMS: Record<Kind, Form> = {
 /** The most a copy may be off by, root mean square, out of 255. */
 export const GOOD_ENOUGH = 5.5;
 /** Further off than this and it is not a poor copy, it is some other picture. */
-export const NONSENSE = 24;
+export const NONSENSE = 28;
 /** Smaller than this across and it is not worth the trouble. */
 const SMALLEST = 128;
 /** How many are worked on at once. Each one open is tens of megabytes. */
 const HANDS = 4;
-/** How long the card may take over any one thing, in milliseconds. */
+/** How long the card may take over a picture, in milliseconds. */
 const PATIENCE = 6000;
+/** And over working out the shaders, which it has the whole of the download to do. */
+const STUDY = 12_000;
 const ONE_CHANNEL = 'COMPRESSED_RED_RGTC1_EXT';
 
 /**
@@ -96,21 +98,23 @@ const blocks = (pixels: number): number => Math.ceil(pixels / 4);
 export function howFarOff(differences: Uint8Array, { weigh, layers = 1, levels = 1 }: {
   weigh?: Weights | undefined; layers?: number | undefined; levels?: number;
 } = {}): number {
-  const sums = new Float64Array(layers * 4);
-  const seen = new Uint32Array(layers);
+  // One pile for each layer, and one for the small sizes of all of them.
+  const sums = Array.from({ length: layers + 1 }, () => ({ seen: 0, off: [0, 0, 0, 0] }));
   for (let spot = 0; spot * 4 < differences.length; spot++) {
     // Dealt out the way COMPARE deals them.
-    const layer = Math.floor(spot / levels) % layers;
-    seen[layer]!++;
-    for (let c = 0; c < 4; c++) sums[layer * 4 + c]! += differences[spot * 4 + c]! ** 2;
+    const below = levels > SPOT_LEVELS && spot % SPOTS_BELOW === SPOTS_BELOW - 1;
+    const pile = sums[below ? layers : Math.floor(spot / SPOTS_BELOW) % layers]!;
+    pile.seen++;
+    for (let c = 0; c < 4; c++) pile.off[c]! += differences[spot * 4 + c]! ** 2;
   }
-  let worst = 0;
-  for (let layer = 0; layer < layers; layer++) {
-    const [r, g, b, a] = [0, 1, 2, 3].map((c) => sums[layer * 4 + c]! / (seen[layer]! || 1)) as Weights;
+  const marks = sums.map(({ seen, off }) => {
+    const [r, g, b, a] = off.map((o) => o / (seen || 1)) as Weights;
     const colour = weigh ? (r * weigh[0] + g * weigh[1] + b * weigh[2]) / (weigh[0] + weigh[1] + weigh[2]) : Math.max(r, g, b);
-    worst = Math.max(worst, colour, a);
-  }
-  return Math.sqrt(worst);
+    return Math.sqrt(Math.max(colour, a));
+  });
+  // The small ones are only asked to be the right picture.
+  const small = marks.pop()!;
+  return Math.max(small > NONSENSE ? small : 0, ...marks);
 }
 
 const DIRECTION_AT = `
@@ -141,6 +145,31 @@ const nap = (ms: number): Promise<void> => new Promise((done) => {
   port2.postMessage(0);
 });
 
+/** A card that has once failed to say it was done is not waited for again. */
+let answers = true;
+
+/**
+ * Wait until the card has done all it has been told to, while the page gets on
+ * with other things. False if it never does.
+ */
+export async function caughtUp(gl: WebGL2RenderingContext): Promise<boolean> {
+  if (!answers) return false;
+  const work = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  if (!work) return false;
+  const until = performance.now() + PATIENCE;
+  let state: number = gl.TIMEOUT_EXPIRED;
+  while (state === gl.TIMEOUT_EXPIRED && performance.now() < until) {
+    await nap(2);
+    state = gl.clientWaitSync(work, 0, 0);
+  }
+  gl.deleteSync(work);
+  const done = state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED;
+  // One that has been lost will be back.
+  if (!done && !gl.isContextLost()) answers = false;
+  return done;
+}
+
 // ----------------------------------------------------------------- the press
 
 /** A picture ready to go on the card. */
@@ -158,6 +187,7 @@ class Press {
   private readonly bptc;
   private readonly rgtc;
   private programs = new Map<string, WebGLProgram>();
+  private readonly good = new WeakSet<WebGLProgram>();
   private free = HANDS;
   private readonly waiting: (() => void)[] = [];
   /** Shut for good if the card turns out not to be trusted with it. */
@@ -205,13 +235,15 @@ class Press {
   private async ready(source: string, kind: Kind, stacked: boolean): Promise<void> {
     const { gl } = this;
     const program = this.program(source, kind, stacked);
+    if (this.good.has(program)) return;
     const aside = gl.getExtension('KHR_parallel_shader_compile');
-    const until = performance.now() + PATIENCE;
+    const until = performance.now() + STUDY;
     while (aside && !gl.getProgramParameter(program, aside.COMPLETION_STATUS_KHR)) {
       if (gl.isContextLost() || performance.now() > until) this.shut('the shader is not ready');
       await nap(4);
     }
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`no shader: ${gl.getProgramInfoLog(program)}`);
+    this.good.add(program);
   }
 
   /** Give up on packing altogether, so that nothing else has to wait to find out. */
@@ -308,7 +340,7 @@ class Press {
     const each = SPOTS * SPOTS * 4;
     const notes = gl.createBuffer();
     const tidy: (() => void)[] = [];
-    let done: WebGLSync | null = null;
+    let seen: Uint8Array | null = null;
     // Between here and `resetState` three does not know what is going on, so
     // nothing in between may wait.
     try {
@@ -346,28 +378,25 @@ class Press {
         this.compare(this.held(texture), kinds[i]!, from, picture);
         gl.readPixels(0, 0, SPOTS, SPOTS, gl.RGBA, gl.UNSIGNED_BYTE, i * each);
       });
-      done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
+      seen = new Uint8Array(each * made.length);
     } finally {
       for (const t of tidy) t();
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
       gl.bindVertexArray(null);
       this.renderer.resetState();
-      if (!done) gl.deleteBuffer(notes);
+      if (!seen) gl.deleteBuffer(notes);
     }
 
-    await this.finished(done!);
-    // Asked for any sooner, the page has to stop until the card gets round to it.
-    // It could be about some other picture, but what matters is seen below.
-    const wrong = gl.getError();
-    if (wrong !== gl.NO_ERROR) throw new Error(`the card says 0x${wrong.toString(16)}`);
-    const seen = new Uint8Array(each * made.length);
+    if (!await caughtUp(gl)) this.shut('the card never finished');
+    // Not whether the card reported an error. Asking stops the page until it gets
+    // round to answering, about everything it has been told so far, and an error
+    // that matters has left a hole in the picture.
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, notes);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, seen);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     gl.deleteBuffer(notes);
-    const levels = Math.min(SPOT_LEVELS, sizes(from.width, from.height).length);
+    const levels = sizes(from.width, from.height).length;
     return made.map((_, i) => howFarOff(seen.subarray(i * each, (i + 1) * each), {
       weigh: kinds[i] === 'colour' ? FORMS.colour.weigh : undefined, layers: from.layers, levels,
     }));
@@ -424,7 +453,7 @@ class Press {
     const program = this.program(COMPARE, kind, !!from.layers);
     gl.useProgram(program);
     gl.uniform1i(gl.getUniformLocation(program, 'copy'), 1);
-    gl.uniform1i(gl.getUniformLocation(program, 'levels'), Math.min(SPOT_LEVELS, sizes(from.width, from.height).length));
+    gl.uniform1i(gl.getUniformLocation(program, 'levels'), sizes(from.width, from.height).length);
     gl.uniform1i(gl.getUniformLocation(program, 'layers'), from.layers ?? 1);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(target, copy);
@@ -439,18 +468,6 @@ class Press {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
     return texture;
-  }
-
-  private async finished(work: WebGLSync): Promise<void> {
-    const { gl } = this;
-    const until = performance.now() + PATIENCE;
-    for (;;) {
-      const state = gl.clientWaitSync(work, 0, 0);
-      if (state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED) break;
-      if (state === gl.WAIT_FAILED || performance.now() > until) this.shut('the card never finished');
-      await nap(2);
-    }
-    gl.deleteSync(work);
   }
 
   /**
@@ -497,7 +514,7 @@ export function installPacking(renderer: THREE.WebGLRenderer): void {
 }
 
 /** Opened off to one side, where the page does not have to wait for it. */
-const decode = (file: Blob, flip: boolean): Promise<ImageBitmap> => createImageBitmap(file, {
+const decode = (from: Blob | HTMLCanvasElement, flip: boolean): Promise<ImageBitmap> => createImageBitmap(from, {
   imageOrientation: flip ? 'flipY' : 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none',
 });
 
@@ -586,14 +603,20 @@ export function keepPictures(loader: GLTFLoader): GLTFLoader {
   });
 }
 
-/** Pack a picture that came in a model. Gives back what to use instead of it, which may be the same one. */
+/**
+ * Pack a picture that came in a model, or was drawn here. Gives back what to use
+ * instead of it, which may be the same one.
+ */
 export async function packPicture(texture: THREE.Texture, kind: Kind): Promise<THREE.Texture> {
-  const file = files.get(texture.image as object);
-  if (!press?.open || !file) return texture;
-  let inHand: ImageBitmap | null = texture.image as ImageBitmap;
+  const image = texture.image as ImageBitmap | HTMLCanvasElement;
+  const from = image instanceof HTMLCanvasElement ? image : files.get(image);
+  if (!press?.open || !from) return texture;
+  const flip = texture.flipY;
+  let inHand = image instanceof HTMLCanvasElement ? null : image;
+  const usedUp = inHand;
   const { wrapS, wrapT, minFilter, magFilter, anisotropy, name } = texture;
   const packed = await press.pack([kind], { wrapS, wrapT, minFilter, magFilter, anisotropy, name }, async () => {
-    const bitmap = inHand ?? await decode(file, false);
+    const bitmap = inHand ?? await decode(from, flip);
     inHand = null;
     return fromBitmap(bitmap, [kind]);
   });
@@ -602,7 +625,7 @@ export async function packPicture(texture: THREE.Texture, kind: Kind): Promise<T
     return packed[0]!;
   }
   // It may have been used up in the attempt.
-  if (!inHand) texture.source.data = await decode(file, false);
+  if (usedUp && !inHand) texture.source.data = await decode(from, flip);
   return texture;
 }
 

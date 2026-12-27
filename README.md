@@ -123,6 +123,18 @@ one group for each feature or each 260 m of expressway, hidden past the fog, and
 on the graphics card by `prepare()` before the race starts. Lamps are places for the
 few real lights there are to be moved between, never lights of their own.
 
+**Pictures.** A megabyte of leaves is thirty-eight on the graphics card, so the
+card is asked to pack every picture down to a quarter while the loading screen is
+up (`packing.ts`), and each one is checked against the original afterwards: one
+that comes out badly, or a card that cannot do it, is simply held in full. Load
+pictures with `loadPicture`, saying what they are of. Read a normal map by hand
+only through `directionAt`, as a packed one has two numbers in it and not three.
+
+**Nothing waits for ever.** The race does not start until every file has come or
+been given up on, so everything the renderer fetches goes through `download.ts`,
+which stops waiting once the line has been silent for a few seconds, and everything
+that can be missing has something to stand in for it.
+
 **One pace.** `track.pace` is worked out once from the same sums the handling
 uses. Rivals and patrols ride to it, traffic drives to a share of it, and the
 racing line is coloured by it.
@@ -139,6 +151,7 @@ adding an event type forces every consumer to acknowledge it.
 ## Performance
 
 - Road, shoulders and terrain are three ribbon meshes generated once per track.
+- Pictures are held packed on the card, at a quarter of the size.
 - Trees, rocks, guardrails and lamps are `InstancedMesh` — the whole roadside is
   a handful of draw calls regardless of track length.
 - Traffic uses a fixed pool of bodies recycled through a window around the

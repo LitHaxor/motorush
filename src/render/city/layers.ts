@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { download, HASTY } from '../download';
-import { packStack, sizes, type Kind, type Settings } from '../packing';
+import { caughtUp, packStack, sizes, type Kind, type Settings } from '../packing';
 
 /** One picture file, and the squares cut out of it. Each square is a layer. */
 export interface Sheet {
@@ -61,16 +61,24 @@ async function cut(file: Blob | null, sheet: Sheet, { width, height, blank }: La
   return out;
 }
 
-/** Fill the stack that is bound, and make the smaller copies of it, and let the pictures go. */
-function fill(gl: WebGL2RenderingContext, pictures: readonly ImageBitmap[]): void {
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-  pictures.forEach((picture, layer) => {
+/**
+ * Fill a stack, and make the smaller copies of it, and let the pictures go. One at
+ * a time, and only as fast as the card can take them: given all twenty at once it
+ * makes the page wait, for the best part of a second.
+ */
+async function fill(renderer: THREE.WebGLRenderer, stack: WebGLTexture, pictures: readonly ImageBitmap[]): Promise<void> {
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  for (const [layer, picture] of pictures.entries()) {
+    renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, stack);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
     gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, picture.width, picture.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     picture.close();
-  });
+    await caughtUp(gl);
+  }
+  renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, stack);
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
 }
 
@@ -96,21 +104,15 @@ export async function loadLayers(
   const settings: Settings = {
     wrapS: wrap, wrapT: wrap, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()), name: sheets[0]!.url,
   };
+  const gl = renderer.getContext() as WebGL2RenderingContext;
   const packed = await packStack(kinds, settings, async () => {
     const pictures = await open();
-    return {
-      width,
-      height,
-      layers: pictures.length,
-      open(gl) {
-        const stack = gl.createTexture()!;
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, stack);
-        const format = kinds.includes('colour') ? gl.SRGB8_ALPHA8 : gl.RGBA8;
-        gl.texStorage3D(gl.TEXTURE_2D_ARRAY, sizes(width, height).length, format, width, height, pictures.length);
-        fill(gl, pictures);
-        return stack;
-      },
-    };
+    const stack = gl.createTexture()!;
+    renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, stack);
+    const format = kinds.includes('colour') ? gl.SRGB8_ALPHA8 : gl.RGBA8;
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, sizes(width, height).length, format, width, height, pictures.length);
+    await fill(renderer, stack, pictures);
+    return { width, height, layers: pictures.length, open: () => stack };
   });
   if (packed) return packed;
 
@@ -127,10 +129,8 @@ export async function loadLayers(
   tex.needsUpdate = true;
   renderer.initTexture(tex);
 
-  const gl = renderer.getContext() as WebGL2RenderingContext;
   const held = (renderer.properties.get(tex) as { __webglTexture?: WebGLTexture }).__webglTexture;
   if (!held) throw new Error('no texture to fill');
-  renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, held);
-  fill(gl, pictures);
+  await fill(renderer, held, pictures);
   return kinds.map(() => tex);
 }

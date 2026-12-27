@@ -383,6 +383,8 @@ export class GameView {
     this.lightParticles();
 
     this.lightFromSky();
+    // A card that was lost and found has forgotten it, and everything would be lit by nothing.
+    this.canvas.addEventListener('webglcontextrestored', () => this.lightFromSky());
     this.post = new Post(this.renderer, p);
   }
 
