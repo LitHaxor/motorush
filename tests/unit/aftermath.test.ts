@@ -15,7 +15,7 @@ function film({ dt = 1 / 60, still = 2.4, long = 11 }: { dt?: number; still?: nu
   for (let t = dt; t < long; t += dt) {
     const gone = Math.min(1, t / still);
     const body = new THREE.Vector3(0, 0.25 + Math.sin(gone * Math.PI) * 1.8, -10 * gone);
-    const { at, look } = shot.film(body, BIKE, anywhere, dt);
+    const { at, look } = shot.film({ body, bike: BIKE, isOpen: anywhere }, dt);
     frames.push({ t, at: at.clone(), look: look.clone(), body, stage: shot.stage });
   }
   return frames;
@@ -76,7 +76,7 @@ describe('the shot of somebody who has been beaten', () => {
     const shot = new Aftermath(EYE);
     let t = 0;
     for (; shot.stage !== 'over' && t < 30; t += 1 / 60) {
-      shot.film(new THREE.Vector3(Math.sin(t * 9) * 3, 0.3, -t * 8), BIKE, anywhere, 1 / 60);
+      shot.film({ body: new THREE.Vector3(Math.sin(t * 9) * 3, 0.3, -t * 8), bike: BIKE, isOpen: anywhere }, 1 / 60);
     }
     expect(t).toBeLessThan(AFTERMATH.latest + AFTERMATH.seconds + 0.1);
   });
@@ -86,7 +86,7 @@ describe('the shot of somebody who has been beaten', () => {
     const body = new THREE.Vector3(0, 0.2, -10);
     const at: number[] = [];
     for (let t = 0; t < 40; t += 1 / 30) {
-      const f = shot.film(body, BIKE, anywhere, 1 / 30);
+      const f = shot.film({ body, bike: BIKE, isOpen: anywhere }, 1 / 30);
       expect(Number.isFinite(f.at.x + f.at.y + f.at.z)).toBe(true);
       expect(f.at.y).toBeLessThan(20);
       at.push(Math.atan2(f.at.x - body.x, f.at.z - body.z));
@@ -100,7 +100,7 @@ describe('the shot of somebody who has been beaten', () => {
     const shot = new Aftermath(new THREE.Vector3(-1, 2.4, 6));
     const body = new THREE.Vector3(0.3, 0.25, -3);
     for (let t = 0; t < 4; t += 1 / 60) {
-      const { at } = shot.film(body, new THREE.Vector3(-4, 0.4, -6), open, 1 / 60);
+      const { at } = shot.film({ body, bike: new THREE.Vector3(-4, 0.4, -6), isOpen: open }, 1 / 60);
       if (t > 1.6) expect(open(at.x), `${at.x}`).toBe(true);
     }
   });

@@ -40,6 +40,32 @@ test.describe('end screens', () => {
     await expect(page.locator('#finish-blurb')).toContainText(/took the win/i);
   });
 
+  test('the line is crossed in slow motion, with the place over it, and then the board', async ({ page }) => {
+    await gotoGame(page);
+    await startRace(page, { seed: 556 });
+    await page.evaluate(() => {
+      const w = window.motorush!.world()!;
+      Object.assign(w.player, { s: w.raceDistance - 12, speed: 60 });
+      for (const r of w.rivals) r.s = 100;
+    });
+    await expect(page.locator('body')).toHaveClass(/is-finished/);
+    const elapsed = () => page.evaluate(() => window.motorush!.world()!.elapsed);
+    await page.waitForTimeout(600);
+    const from = await elapsed();
+    await page.waitForTimeout(1000);
+    // A second of it, and a good deal less than a second of the race.
+    expect((await elapsed()) - from).toBeLessThan(0.55);
+    expect(await page.locator('#screen-finish').isHidden()).toBe(true);
+    await expect(page.locator('#epitaph-word')).toHaveText('1ST');
+    await expect(page.locator('#epitaph')).toBeVisible();
+    await expect(page.locator('#screen-finish')).toBeVisible();
+    await expect(page.locator('#epitaph')).toBeHidden();
+    // And the world is back up to speed, for whoever is still out there.
+    await page.getByRole('button', { name: /race again/i }).click();
+    await page.waitForFunction(() => window.motorush?.mode() === 'racing', null, { timeout: 20_000 });
+    await expect(page.locator('body')).not.toHaveClass(/is-finished/);
+  });
+
   test('running out of health shows WASTED', async ({ page }) => {
     await gotoGame(page);
     await startRace(page, { seed: 557 });
@@ -130,8 +156,18 @@ test.describe('end screens', () => {
       }
     });
 
+    // The patrol next to you, on film, before any of that is put in writing.
+    await expect(page.locator('body')).toHaveClass(/is-busted/);
+    expect(await page.locator('#screen-busted').isHidden()).toBe(true);
+    const gap = await page.evaluate(() => {
+      const w = window.motorush!.world()!;
+      return Math.hypot(w.cop!.s - w.player.s, w.cop!.lateral - w.player.lateral);
+    });
+    expect(gap).toBeLessThan(30);
+    await expect(page.locator('#epitaph-word')).toHaveText('BUSTED');
     await expect(page.locator('#screen-busted')).toBeVisible();
     await expect(page.locator('#screen-busted .verdict__stamp')).toHaveText('BUSTED');
+    await expect(page.locator('#screen-busted .verdict__stamp')).toBeVisible();
     await expect(page.locator('#busted-stats > div')).toHaveCount(5);
     expect((await worldState(page)).state).toBe('busted');
   });

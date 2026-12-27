@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { clamp, damp } from '../sim/mathx';
+import type { Cast, Ending } from './endings';
 
 /**
  * When things happen, in seconds by the clock and not by the film. The first two are
@@ -54,7 +55,7 @@ const STILL = 1.8;
 
 export type Stage = 'falling' | 'lying' | 'said' | 'over';
 
-export class Aftermath {
+export class Aftermath implements Ending {
   private t = 0;
   /** When they stopped, and how long they had looked like it. */
   private landed: number | null = null;
@@ -71,6 +72,10 @@ export class Aftermath {
     return this.t;
   }
 
+  get pace(): number {
+    return slowness(this.t);
+  }
+
   /** How far it has got. */
   get stage(): Stage {
     if (this.landed === null) return 'falling';
@@ -83,7 +88,7 @@ export class Aftermath {
    * point on the map: the far side of a rail is no place to put a camera down.
    */
   film(
-    body: THREE.Vector3, bike: THREE.Vector3, isOpen: (x: number, z: number) => boolean, dt: number,
+    { body, bike, isOpen }: Pick<Cast, 'body' | 'bike' | 'isOpen'>, dt: number,
   ): { at: THREE.Vector3; look: THREE.Vector3 } {
     const { centre } = this;
     this.t += dt;

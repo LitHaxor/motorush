@@ -1,7 +1,7 @@
 // Full-screen overlays: loading, splash/menu, pause, and the three end screens
 // (BUSTED, WASTED and the finish board).
 
-import type { DifficultyKey, RaceResult, StandingEntry } from '../sim/types';
+import type { DifficultyKey, EndReason, RaceResult, StandingEntry } from '../sim/types';
 import { formatTime, formatGap, ordinal, mps2kmh, formatKm } from '../sim/mathx';
 import {
   generateRiderName,
@@ -423,6 +423,7 @@ export class Screens {
   // ------------------------------------------------------------------ show
   show(name: ScreenName): void {
     this.current = name;
+    $('epitaph').hidden = true;
     for (const [key, id] of Object.entries(SCREEN_IDS)) {
       $(id).hidden = key !== name;
     }
@@ -439,15 +440,19 @@ export class Screens {
   }
 
   /**
-   * Somebody lying in the road, on film: the colour going out of it, and then the word.
-   * It stays grey behind the board afterwards, until this is turned off.
+   * How a race ended, on film: each has a look of its own, which it keeps behind the
+   * board afterwards until this is told there is none.
    */
-  setMourning(on: boolean): void {
-    document.body.classList.toggle('is-wasted', on);
+  setEnding(how: EndReason | null): void {
+    for (const each of ['wasted', 'busted', 'finished'] as const) document.body.classList.toggle(`is-${each}`, how === each);
     $('epitaph').hidden = true;
   }
 
-  sayWasted(): void {
+  /** The word for it, over the picture. */
+  sayEnding({ reason, place }: RaceResult): void {
+    const word = $('epitaph-word');
+    word.textContent = reason === 'finished' ? ordinal(place) : reason.toUpperCase();
+    word.className = `epitaph__word epitaph__word--${reason === 'finished' ? (place === 1 ? 'win' : 'placed') : reason}`;
     $('epitaph').hidden = false;
   }
 
@@ -502,7 +507,6 @@ export class Screens {
         raceDistance: result.raceDistance,
         complete: result.standings.every((e) => e.time != null),
       }, 'wasted');
-      $('epitaph').hidden = true;
       this.show('wasted');
       return;
     }
