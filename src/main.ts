@@ -21,7 +21,8 @@ import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
 import { GRID_SLOTS, VersionMismatch } from './net/lobby';
 import { DIFFICULTY, RIVALS } from './sim/config';
-import { Intro } from './intro';
+import { type Clip, Intro, newReel, ROADS } from './intro';
+import { pickSky } from './render/palette';
 import { Forecast } from './forecast';
 import { GuestNews } from './net/guestnews';
 import {
@@ -66,6 +67,11 @@ const GUEST_GIVE_UP_MS = 12000;
  * somebody, and it is not allowed to depend on having diagnosed the cause.
  */
 const WATCHDOG_MS = 4000;
+
+/** How long nobody has to have touched the menu for before the film behind it may hold it up. */
+const QUIET_MS = 2500;
+/** And how long it takes to fade. */
+const DIP_MS = 320;
 
 /** The least time between two announcements about the link. */
 const LINK_TOAST_GAP_MS = 6000;
@@ -166,6 +172,8 @@ export interface MotorushApi {
   link(): LinkTrouble | null;
   /** Dev builds only: the renderer, for profiling draw load from the console. */
   view?(): GameView | null;
+  /** And what the film behind the menu is of. */
+  film?(): (Clip & { seed: number; shot?: string }) | null;
 }
 
 declare global {
@@ -248,7 +256,12 @@ class Game {
    * rushing past, there is the painting there always was.
    */
   private readonly films = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  private intro: Intro | null = this.films ? new Intro() : null;
+  /** What the film has shown, so that one road does not repeat the last. */
+  private readonly reel = newReel();
+  private intro: Intro | null = this.films ? new Intro(ROADS[Math.floor(Math.random() * ROADS.length)]!, this.reel) : null;
+  private fading = false;
+  /** When anybody last did anything with the menu. */
+  private touchedAt = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.world = this.intro?.world ?? new World({ seed: (Math.random() * 0xffff) | 0, difficulty: 'normal' });
@@ -292,6 +305,9 @@ class Game {
     document.getElementById('btn-mute')?.addEventListener('click', () => this.toggleMute());
     // The only way out of a race on a phone: there is no Escape key to press.
     document.getElementById('btn-pause')?.addEventListener('click', () => this.togglePause());
+    for (const what of ['pointermove', 'pointerdown', 'keydown'] as const) {
+      window.addEventListener(what, () => { this.touchedAt = performance.now(); }, { passive: true });
+    }
     window.addEventListener('resize', () => {
       this.view?.resize();
       // A new size clears the canvas, and nothing else is drawn while paused.
@@ -807,7 +823,7 @@ class Game {
     // The owner of a room is still running the race for whoever is out there, and
     // that one is filmed as it is. See `playBehind` for when they are home.
     if (this.servesOthers()) return;
-    this.intro ??= new Intro(this.world);
+    this.intro ??= new Intro(this.world, this.reel);
     // It is nobody's race now. An owner who took it for the room's would go back to
     // sending it to everybody.
     this.worldRound = null;
@@ -820,16 +836,44 @@ class Game {
     this.screens.setFilm(false);
   }
 
-  /** Keep something going on behind the menus. */
-  private playBehind(dt: number): void {
+  /** Keep something going on behind the menus: `dt` of it, which is `real` by the clock. */
+  private playBehind(dt: number, real: number): void {
     if (!this.films) {
       if (this.mode === 'menu') this.idle(dt);
       return;
     }
     if (!this.intro) this.raiseCurtain();
-    const events = this.intro?.step(dt);
+    const { intro, view } = this;
+    if (!intro || !view) return;
+    const events = intro.step(dt, real);
+    const clip = intro.begun();
+    if (clip) view.beginScene(clip.shots, clip.weather);
     // Sparks and falls, but nothing for the HUD to say or the speakers to play.
-    if (events?.length) this.view?.handleEvents(events);
+    if (events.length) view.handleEvents(events);
+    if (intro.blown()) view.explode();
+    // Building a road holds everything up for most of a second, and the menu with it.
+    if (intro.closing(DIP_MS / 1000) && performance.now() - this.touchedAt > QUIET_MS) this.changeRoad(intro);
+  }
+
+  /** Fade out, and in again somewhere else at another time of day. */
+  private changeRoad(from: Intro): void {
+    if (this.fading) return;
+    this.fading = true;
+    this.screens.dip(true);
+    window.setTimeout(() => {
+      // Gone into a race while it was getting dark, or somebody has come back to the menu.
+      if (this.intro === from && performance.now() - this.touchedAt > DIP_MS) {
+        const hour = pickSky(this.world.seed).key;
+        const roads = ROADS.filter((seed) => seed !== this.world.seed && pickSky(seed).key !== hour);
+        const seed = roads[Math.floor(Math.random() * roads.length)]!;
+        this.intro = new Intro(seed, this.reel);
+        this.world = this.intro.world;
+        this.view?.rebuild(this.world);
+        this.lastFrame = performance.now();
+      }
+      this.fading = false;
+      this.screens.dip(false);
+    }, DIP_MS);
   }
 
   /** The race goes on, with nobody at the controls and nobody told about it. */
@@ -851,7 +895,7 @@ class Game {
     const real = clamp((now - this.lastFrame) / 1000, 0, 0.25);
     this.lastFrame = now;
     // Nobody else in the room is watching it slowly.
-    const dt = this.online ? real : real * (this.view?.pace ?? 1);
+    const dt = real * (this.intro ? this.intro.pace : this.online ? 1 : this.view?.pace ?? 1);
 
     const held = this.input.sample();
     // What is held, and what is made of it: see assist.ts.
@@ -878,7 +922,7 @@ class Game {
         // road away with it, and they simply stopped dead where they were.
         this.stepSimulation(dt, NEUTRAL, now);
       } else if (this.mode === 'menu' || this.mode === 'lobby') {
-        this.playBehind(dt);
+        this.playBehind(dt, real);
       } else if (this.mode === 'over') {
         // Keep the scene alive behind the end screens.
         this.idle(dt);
@@ -1394,7 +1438,10 @@ class Game {
       link: () => this.linkTrouble,
       // Dev-only handle on the renderer, for profiling draw load from the
       // console. Stripped from production builds.
-      ...(import.meta.env.DEV ? { view: () => this.view } : {}),
+      ...(import.meta.env.DEV ? {
+        view: () => this.view,
+        film: () => this.intro && { ...this.intro.clip, seed: this.intro.world.seed, shot: this.view?.angle },
+      } : {}),
       fastForward: (seconds, input) => {
         const full: RacerInput = {
           throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false,

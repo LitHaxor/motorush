@@ -19,6 +19,32 @@ test.describe('the ride behind the menu', () => {
     await expect.poll(async () => Math.abs((await picture(page)).s - before.s)).toBeGreaterThan(20);
   });
 
+  test('is somewhere else every few seconds, and on another road before long', async ({ page }) => {
+    test.setTimeout(120_000);
+    await gotoGame(page);
+    const seeds = new Set<number>();
+    const jumps: number[] = [];
+    let was = await picture(page);
+    const from = Date.now();
+    let cut = from;
+    // Long enough for all there is on one road, and nobody touches anything.
+    while (seeds.size < 2 && Date.now() - from < 75_000) {
+      await page.waitForTimeout(200);
+      const now = await picture(page);
+      seeds.add(now.seed);
+      if (now.seed !== was.seed || Math.abs(now.s - was.s) > 60) {
+        jumps.push((Date.now() - cut) / 1000);
+        cut = Date.now();
+      }
+      was = now;
+    }
+    expect(jumps.length).toBeGreaterThan(2);
+    expect(Math.max(...jumps)).toBeLessThan(14);
+    expect(seeds.size).toBe(2);
+    await expect(page.locator('#btn-start')).toBeVisible();
+    await startRace(page);
+  });
+
   test('gets out of the way of a race, and stays out', async ({ page }) => {
     await gotoGame(page);
     await startRace(page);

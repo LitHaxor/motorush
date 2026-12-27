@@ -26,8 +26,25 @@ describe('filming a ride', () => {
 
   it('uses every shot it has, and never the same one twice running', () => {
     const cuts = film(48).filter((f) => f.cut);
-    expect(new Set(cuts.map((f) => f.shot)).size).toBe(SHOTS.length);
+    // All but the one that is for somebody coming off.
+    expect(new Set(cuts.map((f) => f.shot)).size).toBe(SHOTS.length - 1);
+    expect(cuts.map((f) => f.shot)).not.toContain('spill');
     cuts.forEach((f, i) => { if (i) expect(f.shot).not.toBe(cuts[i - 1]!.shot); });
+  });
+
+  it('starts a new scene at once, and keeps to the angles it is given for it', () => {
+    const { track } = new World({ seed: 4 });
+    const director = new Director(() => 0.4);
+    const who = { s: 500, lateral: 4, speed: 50, height: 0 };
+    for (let i = 0; i < 30; i++) director.film(who, track, 1 / 60);
+    director.begin(['lead', 'drone']);
+    expect(director.film(who, track, 1 / 60).cut).toBe(true);
+    const seen = new Set<string>();
+    for (let t = 0; t < 30; t += 1 / 60) {
+      director.film(who, track, 1 / 60);
+      seen.add(director.shot);
+    }
+    expect([...seen].sort()).toEqual(['drone', 'lead']);
   });
 
   it.each([48, 20])('always has the rider in the picture, at %i m/s', (speed) => {
