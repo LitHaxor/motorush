@@ -1,0 +1,503 @@
+{
+ "skins": [
+  {
+   "name": "brick",
+   "source": "red_brick",
+   "tile": 2,
+   "mean": [
+    0.2748,
+    0.1365,
+    0.0832
+   ]
+  },
+  {
+   "name": "oldbrick",
+   "source": "red_bricks_04",
+   "tile": 3,
+   "mean": [
+    0.1212,
+    0.0444,
+    0.0133
+   ]
+  },
+  {
+   "name": "palebrick",
+   "source": "whitewashed_brick",
+   "tile": 1.7,
+   "mean": [
+    0.3814,
+    0.3216,
+    0.2655
+   ]
+  },
+  {
+   "name": "ashlar",
+   "source": "sandstone_blocks_08",
+   "tile": 3,
+   "mean": [
+    0.3784,
+    0.289,
+    0.1772
+   ]
+  },
+  {
+   "name": "plaster",
+   "source": "white_plaster_02",
+   "tile": 3,
+   "mean": [
+    0.2716,
+    0.2445,
+    0.1982
+   ]
+  },
+  {
+   "name": "concrete",
+   "source": "concrete_wall_008",
+   "tile": 3.5,
+   "mean": [
+    0.2664,
+    0.2364,
+    0.162
+   ]
+  },
+  {
+   "name": "sheet",
+   "source": "box_profile_metal_sheet",
+   "tile": 2,
+   "mean": [
+    0.1446,
+    0.0192,
+    0.0086
+   ]
+  },
+  {
+   "name": "planks",
+   "source": "weathered_planks",
+   "tile": 2.2,
+   "mean": [
+    0.0806,
+    0.0573,
+    0.0434
+   ]
+  },
+  {
+   "name": "siding",
+   "source": "dark_wooden_planks",
+   "tile": 2,
+   "mean": [
+    0.0873,
+    0.0686,
+    0.0496
+   ]
+  },
+  {
+   "name": "rubble",
+   "source": "stone_wall_04",
+   "tile": 2.4,
+   "mean": [
+    0.1697,
+    0.146,
+    0.126
+   ]
+  },
+  {
+   "name": "slate",
+   "source": "roof_slates_03",
+   "tile": 2.6,
+   "mean": [
+    0.1665,
+    0.1598,
+    0.1404
+   ]
+  },
+  {
+   "name": "clay",
+   "source": "clay_roof_tiles_02",
+   "tile": 2.6,
+   "mean": [
+    0.3005,
+    0.0832,
+    0.0254
+   ]
+  },
+  {
+   "name": "thatch",
+   "source": "reed_roof_04",
+   "tile": 2.4,
+   "mean": [
+    0.34,
+    0.245,
+    0.1403
+   ]
+  },
+  {
+   "name": "slabs",
+   "source": "concrete_pavement_02",
+   "tile": 2.4,
+   "mean": [
+    0.2397,
+    0.1987,
+    0.159
+   ]
+  },
+  {
+   "name": "setts",
+   "source": "cobblestone_square",
+   "tile": 1.8,
+   "mean": [
+    0.2297,
+    0.1989,
+    0.143
+   ]
+  },
+  {
+   "name": "tarmac",
+   "source": "asphalt_02",
+   "tile": 3,
+   "mean": [
+    0.1044,
+    0.102,
+    0.0913
+   ]
+  },
+  {
+   "name": "gravel",
+   "source": "pebble_ground_01",
+   "tile": 2.4,
+   "mean": [
+    0.2826,
+    0.2273,
+    0.1746
+   ]
+  },
+  {
+   "name": "metal",
+   "source": "concrete_floor_worn_001",
+   "tile": 2,
+   "mean": [
+    0.0932,
+    0.0943,
+    0.0889
+   ]
+  },
+  {
+   "name": "shutter",
+   "source": "painted_metal_shutter",
+   "tile": 1.6,
+   "mean": [
+    0.2145,
+    0.2283,
+    0.2389
+   ]
+  },
+  {
+   "name": "granite",
+   "source": "granite_tile",
+   "tile": 2,
+   "mean": [
+    0.076,
+    0.0769,
+    0.0774
+   ]
+  }
+ ],
+ "rooms": [
+  "lythwood_lounge",
+  "lythwood_room",
+  "hotel_room",
+  "anniversary_lounge",
+  "wooden_lounge",
+  "relax_inn_seaview_suite",
+  "poly_haven_studio",
+  "small_empty_room_3",
+  "reading_room",
+  "comfy_cafe",
+  "decor_shop",
+  "gear_store",
+  "warm_bar",
+  "warm_restaurant",
+  "witsand_woolshop",
+  "phone_shop"
+ ],
+ "props": {
+  "items": [
+   {
+    "name": "cafechair",
+    "source": "outdoor_table_chair_set_01",
+    "start": 0,
+    "count": 2643,
+    "size": [
+     0.57,
+     0.86,
+     0.66
+    ]
+   },
+   {
+    "name": "cafetable",
+    "source": "outdoor_table_chair_set_01",
+    "start": 2643,
+    "count": 1866,
+    "size": [
+     0.69,
+     0.73,
+     0.69
+    ]
+   },
+   {
+    "name": "plasticchair",
+    "source": "plastic_monobloc_chair_01",
+    "start": 4509,
+    "count": 2100,
+    "size": [
+     0.64,
+     0.88,
+     0.63
+    ]
+   },
+   {
+    "name": "picnic",
+    "source": "wooden_picnic_table",
+    "start": 6609,
+    "count": 2634,
+    "size": [
+     2.24,
+     0.75,
+     3.02
+    ]
+   },
+   {
+    "name": "can",
+    "source": "metal_trash_can",
+    "start": 9243,
+    "count": 2820,
+    "size": [
+     0.78,
+     0.91,
+     0.56
+    ]
+   },
+   {
+    "name": "trashbag",
+    "source": "trashbag",
+    "start": 12063,
+    "count": 1500,
+    "size": [
+     0.53,
+     0.57,
+     0.46
+    ]
+   },
+   {
+    "name": "hydrant",
+    "source": "fire_hydrant",
+    "start": 13563,
+    "count": 7131,
+    "size": [
+     0.27,
+     0.8,
+     0.32
+    ]
+   },
+   {
+    "name": "lantern",
+    "source": "street_lamp_02",
+    "start": 20694,
+    "count": 8061,
+    "size": [
+     0.39,
+     1.68,
+     0.81
+    ]
+   },
+   {
+    "name": "cabinet",
+    "source": "utility_box_01",
+    "start": 28755,
+    "count": 2697,
+    "size": [
+     0.52,
+     1.12,
+     0.43
+    ]
+   },
+   {
+    "name": "cabinet2",
+    "source": "utility_box_02",
+    "start": 31452,
+    "count": 2691,
+    "size": [
+     0.92,
+     1.12,
+     0.43
+    ]
+   },
+   {
+    "name": "manhole",
+    "source": "water_manhole_cover",
+    "start": 34143,
+    "count": 984,
+    "size": [
+     0.69,
+     0.07,
+     0.69
+    ]
+   },
+   {
+    "name": "planter",
+    "source": "planter_box_01",
+    "start": 35127,
+    "count": 2100,
+    "size": [
+     0.91,
+     0.42,
+     0.41
+    ]
+   },
+   {
+    "name": "chalkboard",
+    "source": "standing_chalkboard_01",
+    "start": 37227,
+    "count": 2322,
+    "size": [
+     0.92,
+     1.51,
+     0.76
+    ]
+   },
+   {
+    "name": "crate",
+    "source": "plastic_crate_02",
+    "start": 39549,
+    "count": 3900,
+    "size": [
+     0.51,
+     0.25,
+     0.41
+    ]
+   },
+   {
+    "name": "drum",
+    "source": "Barrel_01",
+    "start": 43449,
+    "count": 2100,
+    "size": [
+     0.56,
+     0.88,
+     0.56
+    ]
+   },
+   {
+    "name": "cask",
+    "source": "wine_barrel_01",
+    "start": 45549,
+    "count": 4581,
+    "size": [
+     0.74,
+     0.87,
+     0.76
+    ]
+   },
+   {
+    "name": "barrier",
+    "source": "concrete_road_barrier_02",
+    "start": 50130,
+    "count": 1488,
+    "size": [
+     1.57,
+     1.11,
+     0.44
+    ]
+   },
+   {
+    "name": "basket",
+    "source": "wicker_basket_01",
+    "start": 51618,
+    "count": 3066,
+    "size": [
+     0.38,
+     0.12,
+     0.3
+    ]
+   },
+   {
+    "name": "box",
+    "source": "cardboard_box_01",
+    "start": 54684,
+    "count": 2100,
+    "size": [
+     0.39,
+     0.34,
+     0.52
+    ]
+   },
+   {
+    "name": "roundtable",
+    "source": "round_wooden_table_02",
+    "start": 56784,
+    "count": 2697,
+    "size": [
+     0.8,
+     0.75,
+     0.8
+    ]
+   },
+   {
+    "name": "potplant",
+    "source": "potted_plant_02",
+    "start": 59481,
+    "count": 8502,
+    "size": [
+     0.7,
+     0.84,
+     0.66
+    ]
+   },
+   {
+    "name": "potplant2",
+    "source": "potted_plant_01",
+    "start": 67983,
+    "count": 10830,
+    "size": [
+     0.59,
+     1.35,
+     0.63
+    ]
+   },
+   {
+    "name": "walllamp",
+    "source": "industrial_wall_lamp",
+    "start": 78813,
+    "count": 2094,
+    "size": [
+     0.27,
+     0.43,
+     0.14
+    ]
+   }
+  ],
+  "layers": 30,
+  "cols": 2,
+  "table": {
+   "position": [
+    0,
+    80367
+   ],
+   "normal": [
+    321472,
+    80367
+   ],
+   "uv": [
+    642944,
+    53578
+   ],
+   "layer": [
+    857256,
+    26789
+   ],
+   "index": [
+    884048,
+    80907
+   ]
+  }
+ }
+}

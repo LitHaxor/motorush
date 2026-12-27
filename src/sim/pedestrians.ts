@@ -48,6 +48,9 @@ export const PED = {
   gravity: -17,
 };
 
+/** Two crossings nearer than this are one crossing too many. */
+const CROSSINGS_APART = 45;
+
 /** Crossers walk over the road; spectators line the verge and cheer. */
 export type PedestrianKind = 'crosser' | 'spectator' | 'marshal' | 'walker';
 
@@ -111,56 +114,73 @@ export interface CitySpan {
 /** Just enough of the track to know where the tarmac stops. */
 export interface RoadEdge {
   edgeAt(s: number): number;
+  /** Whether there is a plain kerb to walk along here, and to cross from. */
+  walkable?(s: number): boolean;
 }
 
 export function generatePedestrians(
   citySpans: readonly CitySpan[],
   rng: Rng,
   road: RoadEdge,
+  /** Where the road itself calls for a crossing: either side of a junction. */
+  called: readonly number[] = [],
 ): { crossings: Crossing[]; pedestrians: Pedestrian[] } {
   const crossings: Crossing[] = [];
   const pedestrians: Pedestrian[] = [];
+  const walkable = (s: number): boolean => road.walkable?.(s) ?? true;
   let id = 0;
+
+  // The ones the road calls for, then more along each street, spaced off those.
+  const places = [...called];
   for (const seg of citySpans) {
     let s = seg.from + rng.range(40, 90);
     while (s < seg.to - 30) {
-      crossings.push({ s, walkPhase: rng() * Math.PI * 2 });
-      const count = rng.int(PED.perCrossing[0], PED.perCrossing[1]);
-      // Crossers wait on the kerb and step off it, so they start where the
-      // pavement actually is - measured from this stretch's own edge, which on
-      // a divided street is twice as far out as the number in the config.
-      const span = road.edgeAt(s) + CITY.walkway[0];
-      for (let i = 0; i < count; i++) {
-        const dir: 1 | -1 = rng.chance(0.5) ? 1 : -1;
-        pedestrians.push({
-          id: id++,
-          kind: 'crosser',
-          // On the stripes, not beside them. The paint runs from the crossing
-          // point forward, so the walkers are placed about its middle and kept
-          // a half metre inside either end - a pedestrian whose shoulder is
-          // over the edge of the crossing still reads as being in the road.
-          s: s + CITY.crossingLength / 2
-            + rng.range(-1, 1) * Math.max(0, CITY.crossingLength / 2 - 0.5),
-          lateral: -dir * span,
-          height: 0,
-          dir,
-          speed: rng.range(PED.walkSpeed[0], PED.walkSpeed[1]),
-          state: rng.chance(0.5) ? 'walking' : 'waiting',
-          timer: rng.range(PED.waitTime[0], PED.waitTime[1]),
-          velLateral: 0,
-          velUp: 0,
-          velAlong: 0,
-          spin: 0,
-          spinRate: 0,
-          colour: rng.pick(PED_COLOURS),
-          span,
-          kerbOffset: CITY.walkway[0],
-          along: 1,
-          minS: 0,
-          maxS: 0,
-        });
+      if (!walkable(s) || places.some((at) => Math.abs(at - s) < CROSSINGS_APART)) {
+        s += 25;
+        continue;
       }
+      places.push(s);
       s += rng.range(PED.crossingSpacing[0], PED.crossingSpacing[1]);
+    }
+  }
+  places.sort((a, b) => a - b);
+
+  for (const s of places) {
+    crossings.push({ s, walkPhase: rng() * Math.PI * 2 });
+    const count = rng.int(PED.perCrossing[0], PED.perCrossing[1]);
+    // Crossers wait on the kerb and step off it, so they start where the
+    // pavement actually is - measured from this stretch's own edge, which on
+    // a divided street is twice as far out as the number in the config.
+    const span = road.edgeAt(s) + CITY.walkway[0];
+    for (let i = 0; i < count; i++) {
+      const dir: 1 | -1 = rng.chance(0.5) ? 1 : -1;
+      pedestrians.push({
+        id: id++,
+        kind: 'crosser',
+        // On the stripes, not beside them. The paint runs from the crossing
+        // point forward, so the walkers are placed about its middle and kept
+        // a half metre inside either end - a pedestrian whose shoulder is
+        // over the edge of the crossing still reads as being in the road.
+        s: s + CITY.crossingLength / 2
+          + rng.range(-1, 1) * Math.max(0, CITY.crossingLength / 2 - 0.5),
+        lateral: -dir * span,
+        height: 0,
+        dir,
+        speed: rng.range(PED.walkSpeed[0], PED.walkSpeed[1]),
+        state: rng.chance(0.5) ? 'walking' : 'waiting',
+        timer: rng.range(PED.waitTime[0], PED.waitTime[1]),
+        velLateral: 0,
+        velUp: 0,
+        velAlong: 0,
+        spin: 0,
+        spinRate: 0,
+        colour: rng.pick(PED_COLOURS),
+        span,
+        kerbOffset: CITY.walkway[0],
+        along: 1,
+        minS: 0,
+        maxS: 0,
+      });
     }
   }
 
@@ -209,6 +229,7 @@ export function generatePedestrians(
       for (const side of [-1, 1] as const) {
         const along: 1 | -1 = rng.chance(0.5) ? 1 : -1;
         const at = rng.range(seg.from, seg.to);
+        if (!walkable(at)) continue;
         // From this stretch's own kerb. Measured from the constant instead, a
         // stroller on a divided street walked up the middle of a lane.
         const offset = CITY.walkway[0] + rng.range(0, pavementSpread);
@@ -300,7 +321,9 @@ export function stepPedestrians(
         break;
 
       case 'strolling': {
-        // Up and down the pavement, turning round at the end of the block.
+        // Up and down the pavement, turning round at the end of the block, or
+        // where a roundabout takes it somewhere this one is not going.
+        if (road?.walkable && !road.walkable(p.s + p.along * 2)) p.along = -p.along as 1 | -1;
         p.s += p.along * p.speed * dt;
         // Follow the kerb rather than a fixed line: where the road opens into
         // two carriageways the pavement moves out with it, and a walker who

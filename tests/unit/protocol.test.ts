@@ -9,8 +9,8 @@ const STATE: StateMessage = {
   countdown: 0,
   racers: [{
     id: 3, s: 100, lateral: -1.5, speed: 40, lean: 0.2, health: 80, hop: 0,
-    state: 'ride', riderPhase: 'standing', attackDir: 1, attackTimer: 0.24, place: 2,
-    finishTime: null,
+    state: 'ride', riderPhase: 'standing', attackDir: 1, attackTimer: 0.24,
+    nitrous: 0.45, firing: true, place: 2, finishTime: null,
   }],
   cars: [{
     id: 5, s: 300, lateral: 1.2, speed: 22, dir: 1, brake: 0, swerve: 0.2,
@@ -20,8 +20,8 @@ const STATE: StateMessage = {
   taken: [2, 5],
   cops: [{
     id: 900, s: 80, lateral: 2, speed: 45, lean: 0, health: 100, hop: 0,
-    state: 'ride', riderPhase: 'standing', attackDir: 0, attackTimer: 0, place: 8,
-    finishTime: null,
+    state: 'ride', riderPhase: 'standing', attackDir: 0, attackTimer: 0,
+    nitrous: 1, firing: false, place: 8, finishTime: null,
   }],
 };
 
@@ -34,7 +34,9 @@ describe('round trip', () => {
     const msg = {
       t: 'input' as const,
       seq: 1,
-      input: { throttle: 1, brake: 0, steer: -0.5, attackLeft: true, attackRight: false },
+      input: {
+        throttle: 1, brake: 0, steer: -0.5, attackLeft: true, attackRight: false, nitrous: true,
+      },
     };
     expect(decode(encode(msg))).toEqual(msg);
   });
@@ -116,6 +118,14 @@ describe('refusing rubbish off the wire', () => {
     expect(Number.isFinite(out.racers[0].lean)).toBe(true);
   });
 
+  it('never draws more than a tankful of nitrous, or a flame nobody lit', () => {
+    const out = decode(JSON.stringify({
+      t: 'state', seq: 1,
+      racers: [{ id: 1, nitrous: 40, firing: 'yes' }, { id: 2 }, { id: 3, nitrous: -1, firing: true }],
+    })) as StateMessage;
+    expect(out.racers.map((r) => [r.nitrous, r.firing])).toEqual([[1, false], [0, false], [0, true]]);
+  });
+
   it('falls back to a known value for an unrecognised state', () => {
     const out = decode(JSON.stringify({
       t: 'state', seq: 1, racers: [{ id: 1, state: 'exploded', riderPhase: 'moonwalk' }],
@@ -147,11 +157,13 @@ describe('inputs are clamped, not merely parsed', () => {
     });
   });
 
-  it('only accepts a real boolean for an attack', () => {
+  it('only accepts a real boolean for a button', () => {
     const out = decode(JSON.stringify({
-      t: 'input', seq: 1, input: { attackLeft: 'yes', attackRight: 1 },
+      t: 'input', seq: 1, input: { attackLeft: 'yes', attackRight: 1, nitrous: 'lots' },
     }));
-    expect(out).toMatchObject({ input: { attackLeft: false, attackRight: false } });
+    expect(out).toMatchObject({
+      input: { attackLeft: false, attackRight: false, nitrous: false },
+    });
   });
 });
 

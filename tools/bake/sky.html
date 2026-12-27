@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>sky</title>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+const BELOW = 10; // degrees of the picture kept under the horizon
+window.bake = async (file) => {
+  const t = await new RGBELoader().setDataType(THREE.FloatType).loadAsync(`/scans/${file}`);
+  const { width: W, height: H, data } = t.image;
+  const luma = (i) => 0.2126 * data[i * 4] + 0.7152 * data[i * 4 + 1] + 0.0722 * data[i * 4 + 2];
+  // The sun: the middle of everything nearly as bright as the brightest thing.
+  let peak = 0; for (let i = 0; i < W * H; i++) peak = Math.max(peak, luma(i));
+  let sx = 0, sy = 0, sw = 0; for (let i = 0; i < W * H; i++) { const l = luma(i); if (l > peak * 0.35) { sx += (i % W) * l; sy += Math.floor(i / W) * l; sw += l; } }
+  const azimuth = (sx / sw / W) * 360, elevation = 90 - (sy / sw / H) * 180;
+  const band = (lo, hi) => { const c = [0, 0, 0]; let n = 0; for (let y = Math.floor(((90 - hi) / 180) * H); y < ((90 - lo) / 180) * H; y++) for (let x = 0; x < W; x += 3) { const i = y * W + x; if (luma(i) > 6) continue; for (let k = 0; k < 3; k++) c[k] += data[i * 4 + k]; n++; } return c.map((v) => v / n); };
+  const rows = Math.round(((90 + BELOW) / 180) * H);
+  const canvas = new OffscreenCanvas(W, rows), ctx = canvas.getContext('2d'), img = ctx.createImageData(W, rows);
+  // Square root over a range of eight: finer in the dark, room for the bright.
+  for (let i = 0; i < W * rows; i++) { for (let k = 0; k < 3; k++) img.data[i * 4 + k] = Math.round(255 * Math.sqrt(Math.min(8, Math.max(0, data[i * 4 + k])) / 8)); img.data[i * 4 + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/webp', quality: 0.97 })).arrayBuffer());
+  let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  const hex = (c, gain = 1) => '#' + new THREE.Color(...c.map((v) => v * gain)).getHexString();
+  return { image: btoa(s), info: { size: `${W}x${rows}`, azimuth: +azimuth.toFixed(2), elevation: +elevation.toFixed(2), peak: Math.round(peak), zenith: hex(band(55, 90)), horizon: hex(band(10, 24)), haze: hex(band(1, 6)), hazeLinear: band(1, 6).map((v) => +v.toFixed(3)) } };
+};
+</script>

@@ -42,7 +42,6 @@
         </div>
         <div class="pills">
           <span class="pill pill--weapon" id="hud-weapon" hidden>CLUB</span>
-          <span class="pill pill--boost" id="hud-boost" hidden>NITRO</span>
         </div>
       </div>
 
@@ -50,6 +49,10 @@
         <div class="speedo">
           <span class="speedo__value" id="hud-speed">0</span>
           <span class="speedo__unit">KM/H</span>
+        </div>
+        <div class="nos" id="hud-nos" role="meter" aria-label="Nitrous" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+          <div class="nos__label"><span>NOS</span><span class="nos__state" id="hud-nos-state"></span></div>
+          <div class="nos__track"><div class="nos__fill"></div></div>
         </div>
       </div>
 
@@ -79,6 +82,7 @@
           <button class="touch__btn touch__btn--punch" data-touch="attack-left" aria-label="Punch left">✊</button>
           <button class="touch__btn touch__btn--punch" data-touch="attack-right" aria-label="Punch right">✊</button>
           <button class="touch__btn touch__btn--brake" data-touch="brake" aria-label="Brake">BRAKE</button>
+          <button class="touch__btn touch__btn--nos" data-touch="nitrous" aria-label="Nitrous">NOS</button>
           <button class="touch__btn touch__btn--gas" data-touch="throttle" aria-label="Throttle">GAS</button>
         </div>
       </div>
@@ -146,6 +150,7 @@
               <input id="rider-name" class="field__input" maxlength="12" placeholder="PICK A NAME" autocomplete="off" spellcheck="false" />
             </label>
 
+            <div class="menu__row">
             <div class="field">
               <span class="field__label">DIFFICULTY</span>
               <div class="choices" id="difficulty-choices" role="radiogroup" aria-label="Difficulty">
@@ -153,6 +158,15 @@
                 <button class="choice is-active" data-difficulty="normal" role="radio" aria-checked="true">RASHER</button>
                 <button class="choice" data-difficulty="hard" role="radio" aria-checked="false">OUTLAW</button>
               </div>
+            </div>
+
+            <div class="field">
+              <span class="field__label">RACING LINE</span>
+              <div class="choices choices--pair" role="radiogroup" aria-label="Racing line">
+                <button class="choice is-active" data-line="on" role="radio" aria-checked="true">ON</button>
+                <button class="choice" data-line="off" role="radio" aria-checked="false">OFF</button>
+              </div>
+            </div>
             </div>
 
             <button class="btn btn--primary" id="btn-start">TWIST THE THROTTLE</button>
@@ -166,6 +180,7 @@
                 <button class="btn btn--ghost" id="btn-join">JOIN</button>
               </div>
               <p class="menu__note" id="online-note" role="status"></p>
+              <button class="btn btn--primary" id="btn-reload" hidden>RELOAD</button>
             </div>
             <button class="btn btn--ghost" id="btn-controls">CONTROLS</button>
           </div>
@@ -175,13 +190,15 @@
             <dl class="keys">
               <div><dt>W / ↑</dt><dd>Throttle</dd></div>
               <div><dt>S / ↓</dt><dd>Brake</dd></div>
+              <div><dt>Shift / N</dt><dd>Nitrous (hold)</dd></div>
               <div><dt>A D / ← →</dt><dd>Steer</dd></div>
               <div><dt>Q / E</dt><dd>Punch left / right</dd></div>
               <div><dt>F</dt><dd>Punch nearest rider</dd></div>
+              <div><dt>L</dt><dd>Racing line on / off</dd></div>
               <div><dt>P / Esc</dt><dd>Pause</dd></div>
               <div><dt>M</dt><dd>Mute</dd></div>
             </dl>
-            <p class="hint">Gamepad and touch are supported. Hold the throttle as the lights go out for a launch boost.</p>
+            <p class="hint">Gamepad and touch are supported. Hold the throttle as the lights go out for a launch boost. The nitrous tank refills itself, faster at speed, and for near misses and punches that land.</p>
           </div>
         </div>
       </section>
@@ -207,6 +224,11 @@
       <section class="screen screen--pause" id="screen-pause" hidden>
         <div class="panel">
           <h2 class="panel__title">PAUSED</h2>
+          <p class="hint" id="blind-note" hidden>
+            Your browser lost the graphics card. It usually comes back by itself in a few
+            seconds. If it does not, reload the page.
+          </p>
+          <button class="btn btn--primary" id="btn-blind-reload" hidden>RELOAD</button>
           <button class="btn btn--primary" id="btn-resume">RESUME</button>
           <button class="btn btn--ghost" id="btn-restart-pause">RESTART RACE</button>
           <button class="btn btn--ghost" id="btn-pause-lobby" hidden>BACK TO LOBBY</button>

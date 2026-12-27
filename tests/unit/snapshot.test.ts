@@ -6,6 +6,7 @@ import {
 } from '../../src/net/snapshot';
 import { decode } from '../../src/net/protocol';
 import type { CarSnapshot, RacerSnapshot, StateMessage } from '../../src/net/protocol';
+import type { Racer } from '../../src/sim/types';
 
 const car = (id: number, over: Partial<CarSnapshot> = {}): CarSnapshot => ({
   id, s: 0, lateral: 0, speed: 20, dir: 1, brake: 0, swerve: 0.2,
@@ -14,8 +15,8 @@ const car = (id: number, over: Partial<CarSnapshot> = {}): CarSnapshot => ({
 
 const racer = (id: number, over: Partial<RacerSnapshot> = {}): RacerSnapshot => ({
   id, s: 0, lateral: 0, speed: 0, lean: 0, health: 100, hop: 0,
-  state: 'ride', riderPhase: 'standing', attackDir: 0, attackTimer: 0, place: 1,
-  finishTime: null, ...over,
+  state: 'ride', riderPhase: 'standing', attackDir: 0, attackTimer: 0,
+  nitrous: 1, firing: false, place: 1, finishTime: null, ...over,
 });
 
 const frame = (seq: number, time: number, racers: RacerSnapshot[], cars: CarSnapshot[] = []): StateMessage =>
@@ -433,12 +434,26 @@ describe('a buffer between two races', () => {
     buffer.push(frame(1, 106, [racer(0)]), 1000);
     expect(buffer.size).toBe(1);
 
-    buffer.clear();
+    buffer.clear(1000);
 
     // Nothing held, and nothing to draw until the new race starts talking.
     expect(buffer.size).toBe(0);
     expect(buffer.sample(1000)).toBeNull();
-    expect(buffer.ageMs(1000)).toBe(Infinity);
+  });
+
+  it('counts the wait for the first frame from the start of the race', () => {
+    // It counted from the beginning of time, so the first thing every guest saw
+    // of every race was a panel telling them the connection had been lost.
+    const buffer = new SnapshotBuffer(0.1);
+    buffer.push(frame(1, 106, [racer(0)]), 1000);
+    buffer.clear(60_000);
+    expect(buffer.ageMs(60_000)).toBe(0);
+    // Real silence still adds up, so a link that never opened is still found out.
+    expect(buffer.ageMs(72_001)).toBe(12_001);
+    // The frame clock can read a little earlier than the one the race was built by.
+    expect(buffer.ageMs(59_990)).toBe(0);
+    buffer.push(frame(2, 0.1, [racer(0)]), 60_300);
+    expect(buffer.ageMs(60_350)).toBe(50);
   });
 
   it('still refuses a frame it has already seen', () => {
@@ -446,7 +461,7 @@ describe('a buffer between two races', () => {
     // let a frame that really is stale walk back in as if it were new.
     const buffer = new SnapshotBuffer(0.1);
     buffer.push(frame(7, 106, [racer(0, { s: 4628 })]), 1000);
-    buffer.clear();
+    buffer.clear(1005);
     buffer.push(frame(7, 106, [racer(0, { s: 4628 })]), 1010);
     expect(buffer.size).toBe(0);
 
@@ -604,5 +619,110 @@ describe('a guest on a slow link is still smooth', () => {
     them.s = 1000;
     reconcileLocalRacer(them, racer(them.id, { s: 1010, speed: SPEED, state: 'ride' }), 1 / 60);
     expect(them.s).toBe(1010);
+  });
+
+  it('holds our own crossing until the host has heard about it', () => {
+    // We cross the line a round trip before the host can possibly say so, and
+    // every frame in that gap still has us riding. Taking them un-finished us
+    // and threw the bike back behind the flag, again and again, at the one
+    // moment of a race nobody wants to see stutter.
+    const w = new World({ seed: 71 });
+    const me = w.localRacer;
+    me.state = 'finished';
+    me.finishTime = 90;
+    me.speed = SPEED;
+    me.s = 1000;
+
+    for (let i = 0; i < 12; i++) {
+      reconcileLocalRacer(me, racer(me.id, {
+        s: me.s - SPEED * RTT, speed: SPEED, state: 'ride', finishTime: null,
+      }), 1 / 60, { owned: true });
+    }
+    expect(me.state).toBe('finished');
+    expect(me.finishTime).toBe(90);
+    expect(me.s).toBe(1000);
+  });
+
+  it('takes the host\'s word once it arrives', () => {
+    const w = new World({ seed: 71 });
+    const me = w.localRacer;
+    me.state = 'finished';
+    me.finishTime = 90;
+    me.speed = SPEED;
+    me.s = 1000;
+    // The host's clock is the one the board is printed from, not our guess.
+    reconcileLocalRacer(me, racer(me.id, {
+      s: 998, speed: 0, state: 'finished', finishTime: 90.4,
+    }), 1 / 60, { owned: true });
+    expect(me.finishTime).toBe(90.4);
+    expect(me.s).toBe(998);
+  });
+
+  it('gives a predicted crossing up on a real disagreement', () => {
+    // We think we are home; the host has us three hundred metres short. That
+    // is not latency, and holding onto it would be holding onto a race that
+    // never ends.
+    const w = new World({ seed: 71 });
+    const me = w.localRacer;
+    me.state = 'finished';
+    me.finishTime = 90;
+    me.speed = SPEED;
+    me.s = 1000;
+    reconcileLocalRacer(me, racer(me.id, {
+      s: 700, speed: SPEED, state: 'ride', finishTime: null,
+    }), 1 / 60, { owned: true });
+    expect(me.state).toBe('ride');
+    expect(me.finishTime).toBeNull();
+    expect(me.s).toBe(700);
+  });
+});
+
+describe('nitrous over the wire', () => {
+  it('shows everybody the flame and the tank behind it', () => {
+    const host = new World({ seed: 4 });
+    const guest = new World({ seed: 4 });
+    Object.assign(host.rivals[0], { firing: true, nitrous: 0.427 });
+    applyRacers(guest.racers, captureRacers(host.racers));
+    expect(guest.rivals[0].firing).toBe(true);
+    expect(guest.rivals[0].nitrous).toBe(0.43);
+    expect(guest.rivals[1].firing).toBe(false);
+  });
+
+  it('shows a launch boost as the same flame', () => {
+    const w = new World({ seed: 4 });
+    w.rivals[2].boostTimer = 1;
+    expect(captureRacers(w.racers).map((r) => r.firing).indexOf(true)).toBe(w.rivals[2].id);
+  });
+
+  it('runs the tank down smoothly between frames, and cuts the flame when it was cut', () => {
+    const from = [racer(1, { nitrous: 0.6, firing: true })];
+    const to = [racer(1, { nitrous: 0.4, firing: false })];
+    const [mid] = lerpRacers(from, to, 0.5);
+    expect(mid.nitrous).toBeCloseTo(0.5);
+    expect(mid.firing).toBe(true);
+  });
+
+  /** Hold the host's word for our own tank over us for this many seconds. */
+  const settle = (me: Racer, shot: Partial<RacerSnapshot>, seconds: number): void => {
+    for (let i = 0; i < seconds * 60; i++) {
+      reconcileLocalRacer(me, racer(me.id, { s: me.s, ...shot }), 1 / 60, { owned: true });
+    }
+  };
+
+  it('settles our tank to the host\'s count, which is the one that is believed', () => {
+    const me = Object.assign(new World({ seed: 4 }).localRacer, { nitrous: 0.8, nitrousRest: 5 });
+    settle(me, { nitrous: 0.5 }, 3);
+    expect(me.nitrous).toBeCloseTo(0.5, 2);
+  });
+
+  it('does not hand back what we are burning because the host has not heard yet', () => {
+    const me = new World({ seed: 4 }).localRacer;
+    Object.assign(me, { nitrous: 0.5, firing: true, nitrousRest: 0 });
+    settle(me, { nitrous: 1 }, 1);
+    expect(me.nitrous).toBe(0.5);
+    // Nor just after, while its frames still have us lit.
+    Object.assign(me, { firing: false, nitrousRest: 5 });
+    settle(me, { nitrous: 0.7, firing: true }, 1);
+    expect(me.nitrous).toBe(0.5);
   });
 });

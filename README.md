@@ -15,14 +15,27 @@ mentioning. Punch your rivals off their bikes, dodge oncoming traffic at
 | ----------------------- | ---------------- | ------------------ | -------------- |
 | Throttle                | `W` / `↑`        | RT or A            | GAS            |
 | Brake                   | `S` / `↓`        | LT                 | BRAKE          |
+| Nitrous (hold)          | `Shift` / `N`    | Y                  | NOS            |
 | Steer                   | `A` `D` / `←` `→`| Left stick         | ◀ ▶            |
 | Punch left / right      | `Q` / `E`        | LB / RB            | ✊ ✊           |
 | Punch nearest rider     | `F`              | —                  | —              |
+| Racing line on / off    | `L`              | —                  | —              |
 | Pause                   | `P` / `Esc`      | —                  | —              |
 | Mute                    | `M`              | —                  | —              |
 
 **Holeshot:** hold the throttle as the lights go out for a launch boost. Jump
 the start and you lose it.
+
+**Corners:** most of the road is flat out. The quarter turns are not. The
+chevrons painted ahead show the line, coloured by your speed now against the
+speed to be doing there: green is fine, amber is close, red means brake. Take one
+too fast and the tyres let go, and you run wide into the barrier.
+
+**Nitrous:** every bike carries a tank, and it fills itself back up. Hold the
+button to burn it - about three seconds from full - and let go to stop. It
+refills faster the faster you ride, and in lumps for passing a car with less
+than a metre to spare and for a punch that lands. Run it dry and it stays shut
+until it is a quarter full.
 
 **Going down:** crash and you tumble — how far depends on how fast you were
 going. Your rider gets up and runs back to the bike on their own; hold the
@@ -57,13 +70,20 @@ The game is split in two, and the split is the important design decision:
 ```
 src/
 ├── sim/        Headless simulation. No DOM, no Three.js, no rendering.
+│   ├── noise.ts      Seeded noise behind the road, hills, ground and camera
+│   ├── centreline.ts Bends turned into points on the ground, and whose ground is whose
+│   ├── features.ts   Corners, roundabouts, streets, bridges: where they go, and keeping the road off itself
+│   ├── roundabout.ts The shape of the way through a roundabout
 │   ├── track.ts      Procedural centreline baked into flat arrays
+│   ├── pace.ts       How fast each metre can be ridden, and by what line
 │   ├── physics.ts    Arcade handling: speed, steering, cornering drift
 │   ├── combat.ts     Wind-up → strike → recovery melee
+│   ├── nitrous.ts    The tank: burning it, refilling it, near misses
 │   ├── traffic.ts    Recycled car pool + collision resolution
 │   ├── ai.ts         Rival and police brains
 │   └── world.ts      Orchestrator; step(dt, input) → SimEvent[]
 ├── render/     Three.js layer. Reads sim state, never writes it.
+│   └── physics/      What a crash looks like, in Jolt: bodies, bikes, cars, clutter
 ├── audio/      Web Audio synthesis (no sound files)
 ├── input/      Keyboard, gamepad and touch merged into one input
 └── ui/         HUD and screen overlays (plain DOM)
@@ -79,6 +99,56 @@ and `lateral` (signed offset from it), converted to world coordinates only at
 render time. Collisions, AI lane planning and overtaking logic are all trivial
 1-D problems in this space instead of awkward 3-D ones.
 
+**Corners.** A quarter turn sends the road off in a new direction, so nothing
+about the noise stops it coming back round into itself. `siteFeatures` lays each
+layout out on the ground, looks for the first place the road comes too near an
+earlier part, turns the last corner before it the other way (or takes it out), and
+tries again. Beside the road, `track.ownGround(s, side)` says how far out is still
+this bit of road's land rather than the next bit's, and the terrain, trees and
+buildings all stop there.
+
+**Roundabouts.** Everybody keeps right, so a roundabout is one-way. The race goes
+round part of a real ring; on the way in it loses the left half of the road and
+gets it back on the way out (`lanesThrough` in `roundabout.ts`), and `edgeAt` and
+`limitAt` take a side because the two are no longer the same. Oncoming traffic
+goes round the far side: it still has an `s` and a lane, and `track.oncoming` says
+where on the ground that is.
+
+**Bridges.** The valley is cut after everything else about the land has been
+decided (`valley.ts`), runs off either side and bends out of sight, and is only
+there if the finished road leaves room for it; otherwise that stretch is simply
+straight. The verge narrows to a parapet, and nobody goes over it.
+
+**What it costs.** Everything the road features build is static: merged by material,
+one group for each feature or each 260 m of expressway, hidden past the fog, and put
+on the graphics card by `prepare()` before the race starts. Lamps are places for the
+few real lights there are to be moved between, never lights of their own.
+
+**Pictures.** A megabyte of leaves is thirty-eight on the graphics card, so the
+card is asked to pack every picture down to a quarter while the loading screen is
+up (`packing.ts`), and each one is checked against the original afterwards: one
+that comes out badly, or a card that cannot do it, is simply held in full. Load
+pictures with `loadPicture`, saying what they are of. Read a normal map by hand
+only through `directionAt`, as a packed one has two numbers in it and not three.
+
+**Nothing waits for ever.** The race does not start until every file has come or
+been given up on, so everything the renderer fetches goes through `download.ts`,
+which stops waiting once the line has been silent for a few seconds, and everything
+that can be missing has something to stand in for it.
+
+**One pace.** `track.pace` is worked out once from the same sums the handling
+uses. Rivals and patrols ride to it, traffic drives to a share of it, and the
+racing line is coloured by it.
+
+**Crashes.** Who goes down, when they are back up and where is the simulation's
+business, because every browser in a race has to agree about it. What happens in
+between is `render/physics`: a rider comes off as eleven jointed pieces, tumbles
+over the very triangles the road and land are drawn with, gets up from wherever
+that was and runs to wherever the bike really is. While they tumble they are leaned
+on, no harder than friction could, toward where the race will want them; what is
+left over is made up on foot, and then on the road. Nothing is ever moved to where
+it ought to have been. Without WebAssembly the older, simpler tumble does the job.
+
 **Determinism.** The simulation is seeded (mulberry32) and runs on a fixed
 timestep, so a given seed always produces exactly the same race — which is what
 lets the tests assert on outcomes rather than on approximations.
@@ -91,6 +161,7 @@ adding an event type forces every consumer to acknowledge it.
 ## Performance
 
 - Road, shoulders and terrain are three ribbon meshes generated once per track.
+- Pictures are held packed on the card, at a quarter of the size.
 - Trees, rocks, guardrails and lamps are `InstancedMesh` — the whole roadside is
   a handful of draw calls regardless of track length.
 - Traffic uses a fixed pool of bodies recycled through a window around the
@@ -109,8 +180,10 @@ npx vercel --prod
 
 ## Assets
 
-Every asset is CC0. See [CREDITS.md](CREDITS.md). The bikes, riders, sky, road
-markings and all audio are generated at runtime rather than loaded.
+Assets are CC0, CC-BY or MIT, and every one is credited in
+[CREDITS.md](CREDITS.md). The bikes, riders and traffic are built from downloaded
+models by [`tools/models`](tools/models/README.md). Road markings and all audio
+are generated at runtime rather than loaded.
 
 ### Screen art (optional)
 

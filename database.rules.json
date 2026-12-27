@@ -18,6 +18,11 @@
 
         "host":      { ".validate": "newData.isString() && newData.val() === auth.uid" },
         "seed":      { ".validate": "newData.isNumber()" },
+        // Which version of the game opened the room; see src/net/version.ts.
+        // Not among the required children above: copies from before there was
+        // one are still open in people's tabs, and may go on racing each other.
+        // It never changes, or it could be moved out from under those seated.
+        "version":   { ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val())" },
         "createdAt": { ".validate": "newData.val() === now || newData.val() === data.val()" },
         // Listed in Quick Match. A custom room is created with this false and
         // is only ever reachable by its code.
@@ -47,13 +52,19 @@
             // for the same seat are resolved by the server: writes serialise,
             // so the second one sees it taken and is refused.
             ".write": "auth != null && (!data.exists() || data.child('uid').val() === auth.uid)",
-            ".validate": "$slot.matches(/^[0-7]$/) && (!newData.exists() || newData.hasChildren(['uid', 'name']))",
+            //
+            // The versions have to match, counting "none" as one of them. Every
+            // browser builds the road for itself, so two versions in a room are
+            // two different roads - and an old copy does not know to check, so
+            // this is the only thing that can stop it.
+            ".validate": "$slot.matches(/^[0-7]$/) && (!newData.exists() || (newData.hasChildren(['uid', 'name']) && newData.child('version').val() === newData.parent().parent().child('version').val()))",
 
             // Note this holds even for the host, whose write permission on the
             // lobby root cascades down here: .write cascades, .validate does
             // not, so the host still cannot seat somebody else's uid.
             "uid":    { ".validate": "newData.val() === auth.uid" },
             "name":   { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 16" },
+            "version": { ".validate": "newData.isNumber()" },
             "$other": { ".validate": false }
           }
         },

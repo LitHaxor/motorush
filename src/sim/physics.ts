@@ -2,9 +2,10 @@
 // target exponentially, steering is a direct lateral rate scaled by speed, and
 // corners push you toward the outside quadratically.
 
-import { HOP, BIKE, CRASH, HEALTH, TRACK } from './config';
+import { HOP, BIKE, CRASH, HEALTH, NITROUS, TRACK } from './config';
 import type { Car } from './types';
 import { clamp, damp } from './mathx';
+import { tickNitrous } from './nitrous';
 import { isRiding, knockDown, remount, damageRacer, speedCap } from './racer';
 import type { Track } from './track';
 import type { Racer, RacerInput, SimEvent } from './types';
@@ -37,16 +38,27 @@ export const NEUTRAL_INPUT: Readonly<RacerInput> = Object.freeze({
   steer: 0,
   attackLeft: false,
   attackRight: false,
+  nitrous: false,
 });
 
 export interface StepContext {
   raceDistance?: number;
   elapsed?: number;
+  /** The traffic, so that nobody is stood back up in front of it. */
+  cars?: readonly Car[];
 }
 
-/** Lateral push from cornering forces, m/s. Quadratic in speed. */
+/**
+ * Lateral push from cornering forces, m/s. Quadratic in speed.
+ *
+ * Up to a point. A corner flat out is over in half a second, which is not long
+ * enough for a push of this size to move anybody very far; what stops you
+ * taking one that way is that the tyres let go.
+ */
 export function corneringDrift(curvature: number, speed: number): number {
-  return curvature * speed * speed * 0.23 * BIKE.driftFactor;
+  const force = curvature * speed * speed;
+  const slide = Math.max(0, Math.abs(force) - BIKE.grip) * BIKE.washOut;
+  return force * 0.23 * BIKE.driftFactor + Math.sign(force) * slide;
 }
 
 /** Steering authority 0..1 - you cannot flick the bike around at walking pace. */
@@ -74,6 +86,53 @@ function regenerate(r: Racer, dt: number): void {
   }
 }
 
+/** Straight up, then gravity takes it back. Whoever is, or is not, on it. */
+function stepHop(r: Racer, dt: number): void {
+  if (r.hop <= 0 && r.hopVel <= 0) return;
+  r.hopVel -= HOP.gravity * dt;
+  r.hop += r.hopVel * dt;
+  if (r.hop <= 0) {
+    r.hop = 0;
+    r.hopVel = 0;
+  }
+}
+
+/**
+ * A bike on its side goes straight on, whatever the road does. Out of a bend by
+ * the outside, that is, until it meets what is along the edge there; and it is
+ * kept off the islands in the middle, which are where nobody can get back on.
+ */
+function slide(r: Racer, track: Track, dt: number): void {
+  const round = track.stretch(r.s, r.lateral);
+  const on = r.s + (r.speed * dt) / round;
+  r.lateral += track.carry(r.s, on, r.lateral);
+  r.lateral += (track.curvatureAt(r.s) / round) * r.speed * r.speed * CRASH.slideWide * dt;
+  r.s = on;
+  if (track.isBlocked(r.lateral, r.s)) {
+    r.lateral = Math.sign(r.lateral || 1) * track.clearOfMiddle(r.s);
+  } else if (track.isOutOfBounds(r.lateral, r.s)) {
+    r.lateral = track.clampLateral(r.lateral, r.s);
+  } else {
+    return;
+  }
+  r.speed = damp(r.speed, 0, CRASH.slideGrind, dt);
+}
+
+/**
+ * Everything about a rider that runs on the clock rather than on the road.
+ *
+ * Apart from the motion because a rider on another machine moves their own bike
+ * and says where it is, and is not integrated here at all - but their punch
+ * still has to land, their club wear out and their tank fill, and those are
+ * counted here.
+ */
+export function tickRider(r: Racer, input: Readonly<RacerInput>, dt: number): void {
+  tickTimers(r, dt);
+  regenerate(r, dt);
+  // The brake shuts the valve: nobody means both.
+  tickNitrous(r, input.nitrous && !(input.brake > 0.2), dt);
+}
+
 /**
  * Advance one racer by `dt`. Returns events (crashes etc.) so the caller can
  * drive audio/FX without the sim knowing anything about them.
@@ -86,16 +145,22 @@ export function stepRacer(
   ctx: StepContext = {},
 ): SimEvent[] {
   const events: SimEvent[] = [];
-  tickTimers(r, dt);
-  regenerate(r, dt);
+  tickRider(r, input, dt);
 
   if (r.state === 'down') {
     // The bike carries its speed down the road and bleeds it off slowly, so a
     // fast get-off scatters bike and rider a long way.
+    stepHop(r, dt);
     r.speed = damp(r.speed, 0, CRASH.slideDrag, dt);
     // Even sliding on your back, a hill still has an opinion.
     r.speed = Math.max(0, r.speed - GRAVITY * track.slopeAt(r.s) * BIKE.slopeFactor * dt);
-    r.s += r.speed * dt;
+    slide(r, track, dt);
+    // Over the rail is one thing. Over the parapet of a bridge is another.
+    if (track.bridgeAt(r.s) > 0.5) {
+      r.riderLateralThrow = clamp(
+        r.riderLateralThrow, 0.4 - track.limitAt(r.s, -1) - r.lateral, track.limitAt(r.s, 1) - 0.4 - r.lateral,
+      );
+    }
 
     // Holding the throttle hurries every stage of getting going again.
     const hustle = 1 + clamp(input.throttle ?? 0, 0, 1) * CRASH.hustleBonus;
@@ -142,7 +207,7 @@ export function stepRacer(
         // Leg over, and away.
         r.downTimer -= dt * hustle;
         if (r.downTimer <= 0) {
-          remount(r, track);
+          remount(r, track, ctx.cars);
           events.push({ type: 'remount', racer: r });
         }
         break;
@@ -152,14 +217,14 @@ export function stepRacer(
 
   if (r.state === 'busted') {
     r.speed = damp(r.speed, 0, 3, dt);
-    r.s += r.speed * dt;
+    r.s += (r.speed * dt) / track.stretch(r.s, r.lateral);
     return events;
   }
 
   if (r.state === 'finished') {
     // Roll out past the line rather than stopping dead on it.
     r.speed = damp(r.speed, 0, 0.9, dt);
-    r.s += r.speed * dt;
+    r.s += (r.speed * dt) / track.stretch(r.s, r.lateral);
     r.lean = damp(r.lean, 0, 6, dt);
     r.wheelAngle += (r.speed / 0.33) * dt;
     return events;
@@ -168,7 +233,9 @@ export function stepRacer(
   if (!isRiding(r)) return events;
 
   const cap = speedCap(r, track);
-  const throttle = clamp(input.throttle ?? 0, 0, 1);
+  // Lighting it is opening it: a thumb that slides off GAS onto NOS is asking
+  // for more, not for none.
+  const throttle = r.firing ? 1 : clamp(input.throttle ?? 0, 0, 1);
   const brake = clamp(input.brake ?? 0, 0, 1);
   const steer = clamp(input.steer ?? 0, -1, 1);
 
@@ -176,7 +243,8 @@ export function stepRacer(
   if (throttle > 0) {
     const target = cap * throttle;
     if (r.speed < target) {
-      r.speed = damp(r.speed, target, BIKE.accelRate * (0.65 + 0.35 * throttle), dt);
+      const pull = BIKE.accelRate * (r.firing ? NITROUS.accelGain : 1);
+      r.speed = damp(r.speed, target, pull * (0.65 + 0.35 * throttle), dt);
     } else {
       r.speed -= BIKE.coastDecel * 0.6 * dt;
     }
@@ -192,30 +260,32 @@ export function stepRacer(
 
   // A descent can carry you past the normal cap, but only so far.
   const ceiling = slope < 0 ? cap * BIKE.downhillOverspeed : cap * 1.02;
-  r.speed = clamp(r.speed, 0, ceiling);
+  // Coming down off a burn takes a second or two, even with a fist in the ribs on
+  // the way.
+  const burnt = r.nitrousRest < NITROUS.overrun && !track.isOffRoad(r.lateral, r.s);
+  const shed = (burnt ? NITROUS.bleed : BIKE.scrub) * dt;
+  r.speed = Math.max(0, r.speed > ceiling ? Math.max(ceiling, r.speed - shed) : r.speed);
   if (r.speed > r.bestSpeed) r.bestSpeed = r.speed;
 
   // --- lateral ---------------------------------------------------------
-  // A median opening ahead pushes the carriageways apart. Carry the rider out
-  // with their lane, or the island simply appears underneath someone who never
-  // moved - they lose grip and start throwing up dust in the middle of what,
-  // a moment ago, was their lane.
-  const spread = track.medianAt(r.s + r.speed * dt) - track.medianAt(r.s);
-  if (spread !== 0) r.lateral += Math.sign(r.lateral || 1) * spread;
+  // A median opening ahead pushes the carriageways apart, and a roundabout
+  // squeezes ours to one side. Carry the rider with their lane, or the island
+  // simply appears underneath someone who never moved - they lose grip and start
+  // throwing up dust in the middle of what, a moment ago, was their lane.
+  r.lateral += track.carry(
+    r.s, r.s + (r.speed * dt) / track.stretch(r.s, r.lateral), r.lateral,
+  );
 
-  // The hop from clipping somebody: straight up, then gravity takes it back.
-  // Purely vertical - it does not steer the bike, it just makes the moment
-  // read as running a person over rather than driving through a ghost.
-  if (r.hop > 0 || r.hopVel > 0) {
-    r.hopVel -= HOP.gravity * dt;
-    r.hop += r.hopVel * dt;
-    if (r.hop <= 0) {
-      r.hop = 0;
-      r.hopVel = 0;
-    }
-  }
+  // The hop from clipping somebody. Purely vertical - it does not steer the
+  // bike, it just makes the moment read as running a person over rather than
+  // driving through a ghost.
+  stepHop(r, dt);
 
-  const curvature = track.curvatureAt(r.s);
+  // The bend as it is out here rather than in the middle of the road: gentler
+  // round the outside, tighter round the inside, and that much further or
+  // nearer to the other end of it.
+  const round = track.stretch(r.s, r.lateral);
+  const curvature = track.curvatureAt(r.s) / round;
   let dx = steer * BIKE.steerSpeed * steerAuthority(r.speed) * dt;
   dx += corneringDrift(curvature, r.speed) * dt;
   dx += r.staggerPush * dt;
@@ -226,36 +296,20 @@ export function stepRacer(
   r.lateral += dx;
   r.staggerPush = damp(r.staggerPush, 0, 5, dt);
 
-  // Straight into whatever is planted down the middle of a split.
-  //
-  // Handled before the barrier below, and harder: a guardrail is a glance off
-  // something designed to deflect you, while this is a building. Severity is
-  // full, so the rider is thrown rather than dropped.
-  if (track.isBlocked(r.lateral, r.s)) {
-    const into = Math.sign(r.lateral || 1);
-    // Put them back on the carriageway they came from, outside the kerb.
-    r.lateral = into * (track.medianAt(r.s) + 1.5);
-    if (r.speed > CRASH.barrierCrashSpeed) {
-      const fatal = damageRacer(r, HEALTH.barrierDamage * 1.6);
-      if (knockDown(r, 1)) {
-        events.push({ type: 'crash', racer: r, cause: 'barrier', fatal });
-      }
-      return events;
-    }
-    // Crawling into it is a shove and a scrape, same as a rail.
-    r.staggerPush = -into * 2.6;
-    r.speed *= 0.7;
-    return events;
-  }
-
-  // Barrier / scenery strike at the very edge of the corridor.
-  if (track.isOutOfBounds(r.lateral, r.s)) {
-    const into = Math.sign(r.lateral || 1);
-    r.lateral = track.clampLateral(r.lateral, r.s);
+  // Into something solid: whatever is built down the middle of a split, or the
+  // barrier at the very edge of the corridor.
+  const middle = track.isBlocked(r.lateral, r.s);
+  if (middle || track.isOutOfBounds(r.lateral, r.s)) {
+    // Back the way they came, which is always to the side that is clear.
+    const away = middle ? Math.sign(r.lateral || 1) : -track.sideOf(r.lateral, r.s);
+    r.lateral = middle ? away * track.clearOfMiddle(r.s) : track.clampLateral(r.lateral, r.s);
+    // A barrier is a glance off something designed to deflect you. An island in
+    // town is a building, and throws you rather than dropping you.
+    const building = middle && !track.barrierAt(r.s);
 
     if (r.speed > CRASH.barrierCrashSpeed) {
-      const fatal = damageRacer(r, HEALTH.barrierDamage);
-      if (knockDown(r, 0.85)) {
+      const fatal = damageRacer(r, HEALTH.barrierDamage * (building ? 1.6 : 1));
+      if (knockDown(r, building ? 1 : 0.85)) {
         events.push({ type: 'crash', racer: r, cause: 'barrier', fatal });
       }
       return events;
@@ -268,7 +322,7 @@ export function stepRacer(
     // Deliberately does NOT return: falling through to the odometry below is
     // what lets a rider pinned against the barrier pull away again. Returning
     // here left them accelerating on the spot, unable to get going at all.
-    r.staggerPush = -into * 2.2;
+    r.staggerPush = away * 2.2;
     if (r.scrapeCooldown <= 0) {
       r.scrapeCooldown = CRASH.scrapeInterval;
       r.speed *= 0.72;
@@ -282,10 +336,12 @@ export function stepRacer(
   }
 
   // --- pose + odometry --------------------------------------------------
-  const leanTarget = clamp(steer * 0.85 + curvature * r.speed * 0.09, -1, 1) * BIKE.leanMax;
+  // Into the bend, by how hard it is being taken, and further for the bars.
+  const cornering = curvature * r.speed * r.speed * BIKE.leanPerG;
+  const leanTarget = clamp(steer * 0.6 - cornering, -1, 1) * BIKE.leanMax;
   r.lean = damp(r.lean, leanTarget, 8, dt);
   r.wheelAngle += (r.speed / 0.33) * dt;
-  r.s += r.speed * dt;
+  r.s += (r.speed * dt) / round;
 
   // --- finish line -------------------------------------------------------
   const finishAt = ctx.raceDistance ?? TRACK.raceDistance;

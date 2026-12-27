@@ -1,12 +1,7 @@
-// Where a building is allowed to stand.
+// How a straight building fits a road that is not.
 //
-// One rule, in one place, that every placement goes through: nothing may
-// overhang the tarmac. It lives here rather than inside the scenery builder
-// because it is arithmetic, not rendering - so it can be tested directly,
-// and because the same rule has to hold for the rows beside the road and for
-// the blocks on an island between two carriageways.
-//
-// The whole problem is that buildings are straight and roads are not.
+// Arithmetic rather than rendering, so that it can be tested directly. Whether
+// the ground is free is another question, and city/plots.ts answers that.
 
 /**
  * How far the ends of a straight block bow away from the centreline.
@@ -41,17 +36,6 @@ export function maxChordLength(curvature: number, allowedBow: number): number {
 }
 
 /**
- * How far out a row beside the road has to sit.
- *
- * `edge` is where the tarmac stops and `base` is the setback the street wants.
- * The bow is added rather than hoped about: on the inside of a bend it is the
- * building's ends, not its middle, that reach the kerb first.
- */
-export function outerSetback(edge: number, base: number, bow: number): number {
-  return edge + base + bow;
-}
-
-/**
  * The deepest a block on an island can be without touching either carriageway.
  *
  * Measured across the island, so it is halved from the space available: the
@@ -61,21 +45,4 @@ export function outerSetback(edge: number, base: number, bow: number): number {
  */
 export function islandDepth(median: number, pavement: number, bow: number): number {
   return Math.max(0, median - pavement - bow) * 2;
-}
-
-/**
- * Does this footprint clear the road?
- *
- * The check the other three exist to satisfy, kept separate so a placement can
- * be asserted rather than assumed. `lateral` is the centre of the footprint,
- * `halfDepth` its half-extent across the road, and `bow` what the curve adds
- * to that at the ends.
- */
-export function clearsRoad(
-  lateral: number,
-  halfDepth: number,
-  bow: number,
-  edge: number,
-): boolean {
-  return Math.abs(lateral) - halfDepth - bow >= edge;
 }

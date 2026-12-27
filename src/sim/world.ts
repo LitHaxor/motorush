@@ -4,12 +4,15 @@
 // list of events. Nothing in here touches the DOM or Three.js, which is what
 // makes the whole thing unit-testable under plain Node.
 
-import { BIKE, DIFFICULTY, RIVALS, POLICE, TRACK, CRASH, type DifficultyPreset } from './config';
+import {
+  BIKE, DIFFICULTY, RIVALS, POLICE, TRACK, CRASH, NITROUS, type DifficultyPreset,
+} from './config';
 import type { RiderClaim } from '../net/protocol';
 import { clamp, makeRng } from './mathx';
 import { Track } from './track';
-import { createRacer, isRiding, RIDER_COLORS, knockDown } from './racer';
-import { stepRacer, NEUTRAL_INPUT } from './physics';
+import { createRacer, isBoosting, isRiding, RIDER_COLORS, knockDown } from './racer';
+import { stepRacer, tickRider, NEUTRAL_INPUT } from './physics';
+import { fillNitrous, NearMisses } from './nitrous';
 import { resolveSwings, startAttack, canAttack } from './combat';
 import { TrafficSystem, collideWithTraffic, collideRacers } from './traffic';
 import { generatePickups, collectPickups } from './pickups';
@@ -18,6 +21,7 @@ import {
   buildBiomes, buildRoadLayout, citySegments,
   type BiomeSegment, type CitySegment, type DividedSection,
 } from './biomes';
+import { crossingsFor, siteFeatures, type RoadFeature } from './features';
 import { generatePedestrians, stepPedestrians, type Crossing, type Pedestrian } from './pedestrians';
 import { collideObstacles, generateObstacles, type Obstacle } from './obstacles';
 import type {
@@ -40,9 +44,11 @@ export const COUNTDOWN_TIME = 3.6;
  * How much faster than a motorcycle a claimed position may imply.
  *
  * Room for the ordinary overshoot of prediction and for a downhill run, and
- * no room at all for teleporting up the road.
+ * no room at all for teleporting up the road - or for riding as though the
+ * nitrous were lit when it is not, which is why this is less than what nitrous
+ * is worth. See `claimLimit`.
  */
-const CLAIM_SPEED_SLACK = 1.35;
+const CLAIM_SPEED_SLACK = 1.2;
 /** The longest silence a single claim may be asked to cover, in seconds. */
 const CLAIM_MAX_GAP = 0.5;
 /** Slack in metres, so a claim is not refused over rounding. */
@@ -90,6 +96,8 @@ export class World implements AiWorldView {
   readonly pickups: Pickup[];
   readonly biomes: BiomeSegment[];
   readonly divided: DividedSection[];
+  /** Corners and everything else the road does on purpose, in order. */
+  readonly features: RoadFeature[];
   readonly citySegments: CitySegment[];
   readonly crossings: Crossing[];
   readonly pedestrians: Pedestrian[];
@@ -188,20 +196,9 @@ export class World implements AiWorldView {
   standings: Racer[] = [];
 
   private lastLight = 4;
-  /**
-   * Whether the rest of the grid keeps racing once your own race has ended.
-   *
-   * Set when you finish - the standings behind the results screen are a live
-   * race, not a freeze frame, and the riders you beat are still out there
-   * earning their places - and set whenever anybody else is riding one of
-   * these bikes from another browser, because their race is not over just
-   * because yours is.
-   */
-  private followField = false;
+  private readonly nearMisses = new NearMisses();
   /** Seconds simulated since your own race ended, against POST_RACE_GRACE. */
   private postRaceTime = 0;
-  /** Set once an input has arrived from another browser for any seat. */
-  private sawRemotes = false;
   /**
    * Racer ids holding the throttle at the right moment.
    *
@@ -236,17 +233,21 @@ export class World implements AiWorldView {
       gap: TRACK.medianGap,
       cityMargin: TRACK.splitBiomeMargin,
     });
+    this.features = siteFeatures(seed, trackLength, this.raceDistance, this.biomes, this.divided);
     this.track = new Track({
       seed,
       length: trackLength,
       biomes: this.biomes,
       divided: this.divided,
+      features: this.features,
     });
     this.traffic = new TrafficSystem(this.track, this.rng, { density: preset.traffic });
     this.pickups = generatePickups(this.track, this.rng, this.raceDistance);
     this.obstacles = generateObstacles(this.track, this.biomes, seed);
     this.citySegments = citySegments(this.biomes);
-    const crowd = generatePedestrians(this.citySegments, this.rng, this.track);
+    const crowd = generatePedestrians(
+      this.citySegments, this.rng, this.track, crossingsFor(this.track),
+    );
     this.crossings = crowd.crossings;
     this.pedestrians = crowd.pedestrians;
 
@@ -565,8 +566,11 @@ export class World implements AiWorldView {
     // Go down with a patrol on you and it is over. They break off the chase,
     // pull in beside where you fell and wait; you get nicked the moment you
     // are back on the bike, or eventually anyway if you just lie there.
+    //
+    // Only the authority may say so. A guest's patrol is a picture of the host's,
+    // and may well be after somebody else.
     const gap = Math.abs(cop.s - player.s);
-    if (player.state === 'down' && isRiding(cop) && gap < POLICE.arrestRange) {
+    if (this.authority && player.state === 'down' && isRiding(cop) && gap < POLICE.arrestRange) {
       this.arrestPending = true;
     }
     if (this.arrestPending) {
@@ -603,14 +607,6 @@ export class World implements AiWorldView {
     if (this.isOver) return;
     this.state = reason;
     this.postRaceTime = 0;
-    // Finishing is the one ending that leaves something worth watching: the
-    // riders you beat are still coming. Being arrested or beaten unconscious
-    // is not, unless somebody else is riding one of these bikes for real.
-    // Keep the grid running whenever somebody else's race is still going: you
-    // finished and they have not, or there are people in this room at all. A
-    // guest counts even though no remote input ever reaches it - it is not the
-    // authority, which means by definition it is racing somebody.
-    this.followField = reason === 'finished' || this.sawRemotes || !this.authority;
     this.updateStandings();
     this.result = {
       reason,
@@ -648,6 +644,17 @@ export class World implements AiWorldView {
   }
 
   /**
+   * The fastest this rider could honestly be going, in m/s.
+   *
+   * The tank is counted here from the button they say they are holding, not
+   * taken on trust, so holding it for ever buys a tankful and no more.
+   */
+  private claimLimit(r: Racer): number {
+    const lately = isBoosting(r) || r.nitrousRest < NITROUS.overrun;
+    return BIKE.maxSpeed * (lately ? BIKE.boostMultiplier : 1) * CLAIM_SPEED_SLACK;
+  }
+
+  /**
    * Take a rider's word for where their own bike is - within reason.
    *
    * The rider holding the handlebars has the only version of their bike that
@@ -664,16 +671,25 @@ export class World implements AiWorldView {
     const r = this.racers.find((x) => x.id === racerId);
     if (!r) return false;
 
+    // A rider owns their bike while they are riding it. Once this race has
+    // been called - they crossed the line, or the law took them off it - the
+    // verdict is the host's and no claim may undo it. Their own browser has
+    // not heard yet, so the frames still in flight all say `ride`, and taking
+    // them wiped the finish out again the tick after it was stamped.
+    if (r.finishTime != null || r.state === 'busted') return false;
+
     // Nothing about a claim may be a number that is not one.
     if (![claim.s, claim.lateral, claim.speed, claim.lean].every(Number.isFinite)) return false;
 
     // Far enough to be impossible, rather than merely surprising: a frame can
     // be late, so this allows for a gap in the stream rather than one tick.
-    const reach = BIKE.maxSpeed * CLAIM_SPEED_SLACK * Math.max(dt, CLAIM_MAX_GAP);
+    const limit = this.claimLimit(r);
+    const reach = limit * Math.max(dt, CLAIM_MAX_GAP);
     if (Math.abs(claim.s - r.s) > reach + CLAIM_SLACK) return false;
-    if (claim.speed > BIKE.maxSpeed * CLAIM_SPEED_SLACK || claim.speed < -1) return false;
+    if (claim.speed > limit || claim.speed < -1) return false;
     // Off the road entirely is a claim to be somewhere there is no road.
-    if (Math.abs(claim.lateral) > this.track.edgeAt(claim.s) + TRACK.shoulder + CLAIM_SLACK) {
+    if (claim.lateral > this.track.limitAt(claim.s, 1) + CLAIM_SLACK
+      || -claim.lateral > this.track.limitAt(claim.s, -1) + CLAIM_SLACK) {
       return false;
     }
 
@@ -681,9 +697,72 @@ export class World implements AiWorldView {
     r.lateral = claim.lateral;
     r.speed = claim.speed;
     r.lean = claim.lean;
-    r.state = claim.state;
-    r.riderPhase = claim.riderPhase;
+    // How they are riding is theirs to say; how their race ended is not. A
+    // finish and an arrest are verdicts, and verdicts are the host's - a rider
+    // predicting their own crossing sends `finished` a round trip before we
+    // have called it, and taking that would both hand out the flag on request
+    // and leave the rider stamped with no time against their name.
+    //
+    // Nor may a claim stand them up from a fall they have not heard about. We
+    // called it, the word is still on its way, and everything they say until it
+    // lands was said by somebody still riding. Their fall is not over until they
+    // have had it, which they show by saying so.
+    const unheard = r.state === 'down' && r.riderPhase === 'tumble' && claim.state === 'ride';
+    if (!unheard) {
+      if (claim.state === 'ride' || claim.state === 'down') r.state = claim.state;
+      r.riderPhase = claim.riderPhase;
+    }
     return true;
+  }
+
+  /**
+   * Call the line for a bike this machine is not integrating.
+   *
+   * The finish check lives in `stepRacer`, and a rider whose claim we believe
+   * is skipped by the integrator - so a guest could ride over the flag and
+   * nobody, on any machine, would ever say so. Their race simply never ended:
+   * no time, no place, the grid held open waiting for them, and a rider left
+   * riding an empty road with no results screen coming.
+   *
+   * Stamped here instead, on the host's clock, because that is the clock the
+   * board is printed from and the one everybody in the room agrees on.
+   */
+  private stampFinish(r: Racer, events: SimEvent[]): void {
+    if (!isRiding(r) || r.finishTime != null || r.s < this.raceDistance) return;
+    r.state = 'finished';
+    r.finishTime = this.elapsed;
+    events.push({ type: 'finish', racer: r });
+  }
+
+  /** Lights out. */
+  private go(events: SimEvent[]): void {
+    this.state = 'racing';
+    for (const r of this.field) {
+      if (!this.holeshotArmed.has(r.id)) continue;
+      r.boostTimer = 1.8;
+      // The event is the local player's cue; other riders just get the boost.
+      if (r === this.localRacer) events.push({ type: 'holeshot' });
+    }
+    events.push({ type: 'go' });
+  }
+
+  /**
+   * Guest only: set our lights by the host's.
+   *
+   * Returns what there is to show for it, as `step` does, which is the flag. Its
+   * last word before that can leave our own count a few hundredths short, and we
+   * would then set off without ever being told to, or having the holeshot.
+   */
+  followLights(countdown: number, phase: RacePhase): SimEvent[] {
+    const events: SimEvent[] = [];
+    this.countdown = countdown;
+    if (this.state !== 'countdown' || phase === 'countdown') return events;
+    if (this.lastLight > 0) {
+      this.lastLight = 0;
+      events.push({ type: 'countdown', value: 0 });
+    }
+    this.go(events);
+    return events;
   }
 
   /** Queue a player attack. Returns true if the swing started. */
@@ -728,16 +807,16 @@ export class World implements AiWorldView {
     remoteClaims?: ReadonlyMap<number, RiderClaim>,
   ): SimEvent[] {
     const events: SimEvent[] = [];
-    if (remoteInputs?.size) this.sawRemotes = true;
 
     if (this.isOver) {
       this.postRaceTime += dt;
       // Your race is over; theirs is not. The grid keeps being simulated in
       // full so the standings behind the results screen keep moving and, on a
       // host, so the riders still out on the road keep being sent a world to
-      // ride in. Once everybody is home there is nothing left to work out and
-      // the scene simply ticks over.
-      if (!this.followField || !this.fieldStillRacing) {
+      // ride in. However yours ended: being arrested or beaten unconscious puts
+      // up the same live board that finishing does. Once everybody is home there
+      // is nothing left to work out and the scene simply ticks over.
+      if (!this.fieldStillRacing) {
         this.stepVisualsOnly(dt);
         return events;
       }
@@ -765,16 +844,7 @@ export class World implements AiWorldView {
         else if (this.countdown >= 0.55 && onGas) this.holeshotArmed.delete(r.id); // jumped the start
       }
 
-      if (this.countdown <= 0) {
-        this.state = 'racing';
-        for (const r of this.field) {
-          if (!this.holeshotArmed.has(r.id)) continue;
-          r.boostTimer = 1.8;
-          // The event is the local player's cue; other riders just get the boost.
-          if (r === this.localRacer) events.push({ type: 'holeshot' });
-        }
-        events.push({ type: 'go' });
-      }
+      if (this.countdown <= 0) this.go(events);
       return events;
     }
 
@@ -810,18 +880,30 @@ export class World implements AiWorldView {
     const believed = new Set<number>();
     if (remoteClaims) {
       for (const [id, claim] of remoteClaims) {
-        if (id === this.localRacer.id) continue;
-        if (this.acceptClaim(id, claim, dt)) believed.add(id);
+        const r = this.racers.find((x) => x.id === id);
+        if (!r || r === this.localRacer) continue;
+        if (!this.acceptClaim(id, claim, dt)) continue;
+        believed.add(id);
+        // Before the next claim is judged, so that lighting it and going faster
+        // for it can arrive in the same frame, as they do.
+        tickRider(r, remoteInputs?.get(id) ?? NEUTRAL_INPUT, dt);
+        // A rider may own their bike, but nobody owns the finish line.
+        this.stampFinish(r, events);
       }
     }
 
     // --- integrate ----------------------------------------------------------
-    const ctx = { raceDistance: this.raceDistance, elapsed: this.elapsed };
+    const ctx = { raceDistance: this.raceDistance, elapsed: this.elapsed, cars: this.traffic.cars };
+    // Wasted a few metres short, you slide over the line on your back. The board
+    // has you down as out of the race, and that is not to win you a time on it.
+    const mine = this.isOver ? { ...ctx, raceDistance: Infinity } : ctx;
     for (const r of field) {
       if (this.fieldFrozen && r !== this.localRacer) continue;
       // Their machine has already moved this one.
       if (believed.has(r.id)) continue;
-      const evs = stepRacer(r, this.track, inputs.get(r) ?? NEUTRAL_INPUT, dt, ctx);
+      const evs = stepRacer(
+        r, this.track, inputs.get(r) ?? NEUTRAL_INPUT, dt, r === this.localRacer ? mine : ctx,
+      );
       for (const e of evs) {
         events.push(e);
         if (e.type === 'crash' && e.racer === this.localRacer) this.addHeat(POLICE.crashHeat);
@@ -831,6 +913,7 @@ export class World implements AiWorldView {
     // --- interactions --------------------------------------------------------
     for (const e of resolveSwings(field)) {
       events.push(e);
+      if (e.type === 'hit') fillNitrous(e.attacker, NITROUS.punch);
       if (e.type === 'hit' && e.attacker === this.localRacer) {
         this.addHeat(e.victim.kind === 'cop' ? POLICE.copHitHeat : POLICE.hitHeat);
       }
@@ -845,6 +928,7 @@ export class World implements AiWorldView {
       dt, this.localRacer.s, this.elapsed, field, this.localRacer.speed, ridden,
     );
     events.push(...collideWithTraffic(field, this.traffic));
+    events.push(...this.nearMisses.check(field, this.traffic.cars));
     events.push(...collideRacers(field));
     // Only the authority decides who hit a tree.
     //
@@ -854,7 +938,7 @@ export class World implements AiWorldView {
     // arrive. Crashes are the host's to call, like every other outcome; a
     // guest learns about them the same way it learns it was punched.
     if (this.authority) {
-      events.push(...collideObstacles(field, this.obstacles, this.localRacer.s));
+      events.push(...collideObstacles(field, this.obstacles));
     }
     // Taken by whoever the host says took it. A guest that decided for itself
     // could pocket a box the host had already given to somebody else.
@@ -904,12 +988,12 @@ export class World implements AiWorldView {
 
   /** Cheap update used once the race is over so the scene keeps moving. */
   private stepVisualsOnly(dt: number): void {
-    const ctx = { raceDistance: Infinity, elapsed: this.elapsed };
+    const ctx = { raceDistance: Infinity, elapsed: this.elapsed, cars: this.traffic.cars };
     for (const r of this.field) {
       const input: RacerInput =
         r.kind === 'player'
           ? { ...NEUTRAL_INPUT }
-          : { throttle: 0.5, brake: 0, steer: 0, attackLeft: false, attackRight: false };
+          : { ...NEUTRAL_INPUT, throttle: 0.5 };
       stepRacer(r, this.track, input, dt, ctx);
     }
     this.traffic.step(dt, this.localRacer.s, this.elapsed);

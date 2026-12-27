@@ -3,12 +3,19 @@
 // race runs.
 
 import { TRACK, TRAFFIC, CRASH, HEALTH, BIKE_HALF } from './config';
-import { clamp } from './mathx';
+import { clamp, damp } from './mathx';
 import { isRiding, knockDown, damageRacer } from './racer';
 import type { Track } from './track';
 import type { Car, CarType, Racer, Rng, SimEvent } from './types';
 
 const BUMP_COOLDOWN = 0.45;
+/** Anything past the edge of an ordinary road means the third lane to the track. */
+const THIRD_LANE = 11.25;
+/** How far ahead, in metres, a driver sees that a lane is about to close. */
+const MERGE_AHEAD = 60;
+
+/** Steering round a crash: from how far off, how fast, and with how much room. */
+const DODGE = { from: 55, rate: 2.6, pace: 11, room: 0.55 };
 
 export const CAR_TYPES: readonly CarType[] = [
   { key: 'sedan', length: 4.5, width: 1.9, height: 1.45, weight: 4 },
@@ -69,10 +76,33 @@ export class TrafficSystem {
     for (const car of this.cars) this.respawn(car, playerS, true);
   }
 
+  /** Going round the far side of a roundabout, where nobody racing can be. */
+  isElsewhere(car: Car): boolean {
+    return car.dir === -1 && this.track.partedAt(car.s);
+  }
+
+  /** Metres of its own lane for each metre of `s`. */
+  private stretch(car: Car): number {
+    return car.dir === 1
+      ? this.track.stretch(car.s, car.lateral) : this.track.stretchAgainst(car.s, car.lateral);
+  }
+
   laneFor(dir: 1 | -1): number {
     // Lanes 0/1 carry oncoming traffic, 2/3 run with the player.
     const pool = dir === 1 ? [2, 3] : [0, 1];
     return pool[this.rng.int(0, 1)];
+  }
+
+  /** Where across the road this car will be when it gets a little further on. */
+  private shortly(car: Car): number {
+    if (this.track.expresswayAt(car.s) === 0) return car.lateral;
+    return this.middleOf(car.laneIndex, car.s + car.dir * MERGE_AHEAD);
+  }
+
+  /** Middle of a lane at `s`. 4 and 5 are the third lane each way on an expressway. */
+  private middleOf(laneIndex: number, s: number): number {
+    const lane = laneIndex < 4 ? TRACK.laneCentres[laneIndex] : laneIndex === 4 ? -THIRD_LANE : THIRD_LANE;
+    return this.track.laneAt(lane, s);
   }
 
   /**
@@ -180,7 +210,7 @@ export class TrafficSystem {
     const rng = this.rng;
     // Slightly more oncoming traffic than same-direction: it is the real hazard.
     const dir: 1 | -1 = rng.chance(0.55) ? -1 : 1;
-    const laneIndex = this.laneFor(dir);
+    let laneIndex = this.laneFor(dir);
     const type = pickCarType(rng);
 
     // Speed first, because whether this car may be put behind the rider
@@ -272,10 +302,15 @@ export class TrafficSystem {
       }
     }
 
+    // Heavy vehicles keep to the outside where there is a third lane, and some
+    // of everybody else does.
+    if (this.track.expresswayAt(s) > 0.95 && rng.chance(heavy ? 0.85 : 0.3)) laneIndex = dir === 1 ? 5 : 4;
+
     car.s = s;
+    this.dodge[car.id] = 0;
     car.dir = dir;
     car.laneIndex = laneIndex;
-    car.lateral = this.track.laneAt(TRACK.laneCentres[laneIndex], s) + rng.range(-0.55, 0.55);
+    car.lateral = this.middleOf(laneIndex, s) + rng.range(-0.55, 0.55);
     car.speed = speed;
     car.cruise = car.speed;
     car.brake = 0;
@@ -324,40 +359,71 @@ export class TrafficSystem {
       // lifts off rather than driving straight through the back of it.
       car.brake = 0;
       if (car.dir === 1) {
+        const stretch = this.stretch(car);
         for (const r of racers) {
           if (!isRiding(r) && r.state !== 'down') continue;
-          if (Math.abs(r.lateral - car.lateral) > TRAFFIC.avoidWidth) continue;
-          const gap = r.s - car.s;
-          if (gap < 0 || gap > TRAFFIC.lookAhead) continue;
+          const ahead = (r.s - car.s) * stretch;
+          if (ahead < 0) continue;
+          // From the front bumper, as it is behind another car. From the middle, a
+          // truck pulled up with its bonnet in the back of them.
+          const gap = ahead - car.type.length / 2 - BIKE_HALF.length;
+          if (gap > TRAFFIC.lookAhead) continue;
+          // Where the lane will have taken it by then, not where it is: into a split
+          // it moves over, and somebody stopped there looked to be in the clear.
+          const over = this.middleOf(car.laneIndex, r.s) - this.middleOf(car.laneIndex, car.s);
+          if (Math.abs(r.lateral - car.lateral - over) > TRAFFIC.avoidWidth) continue;
           car.brake = Math.max(car.brake, brakeDemand(gap, car.speed - r.speed));
         }
       }
+      const roundIt = car.dir === -1 ? this.wayRound(car, racers) : 0;
+      this.dodge[car.id] = damp(this.dodge[car.id] ?? 0, roundIt, DODGE.rate, dt);
 
       // And they are not suicidal about each other either. Without this a
       // faster car simply drives through the slow one in front: nothing in
       // the sim ever compared one car against another.
+      const heading = this.shortly(car);
       for (const other of this.cars) {
         if (other === car || !other.active || other.dir !== car.dir) continue;
-        if (Math.abs(other.lateral - car.lateral) > sideClearance(car, other)) continue;
-        // Bumper to bumper, along the direction this car is travelling.
-        const gap = (other.s - car.s) * car.dir - (car.type.length + other.type.length) / 2;
+        // In the same lane, or both about to be: a third lane closes into the
+        // second, and whichever of the two is behind lets the other in.
+        const apart = Math.min(
+          Math.abs(other.lateral - car.lateral), Math.abs(this.shortly(other) - heading),
+        );
+        if (apart > sideClearance(car, other)) continue;
+        // Along the direction this car is travelling, and as the road runs in
+        // this lane: round the inside of a bend it is shorter.
+        const ahead = (other.s - car.s) * car.dir * this.stretch(car);
+        // Whoever is behind is watching out for us, not the other way round. A
+        // driver who stopped for them would stop them too, and so on back.
+        if (ahead < 0 || (ahead === 0 && other.id > car.id)) continue;
+        // Bumper to bumper.
+        const gap = ahead - (car.type.length + other.type.length) / 2;
         if (gap > TRAFFIC.lookAhead) continue;
         if (gap <= 0) { car.brake = 1; continue; }
         car.brake = Math.max(car.brake, brakeDemand(gap, car.speed - other.speed));
       }
+      // What the driver would like to be doing here: their own cruise, or
+      // whatever the corner they are coming to allows a car.
+      const cruise = Math.min(
+        car.cruise * (1 + (TRAFFIC.express - 1) * this.track.expresswayAt(car.s)),
+        this.track.pace.speedAt(car.s, car.dir) * TRAFFIC.corner,
+      );
       if (car.brake > 0) {
-        const target = car.cruise * (1 - car.brake);
+        // All the way down to nothing if need be. There was a floor under this that
+        // rose again as the braking eased, so a car nearly stopped behind somebody
+        // leapt forward and shoved them.
         car.speed = Math.max(0, car.speed - TRAFFIC.brakeDecel * car.brake * dt);
-        if (car.speed < target) car.speed = target;
-      } else if (car.speed < car.cruise) {
-        car.speed = Math.min(car.cruise, car.speed + TRAFFIC.accel * dt);
+      } else if (car.speed < cruise) {
+        car.speed = Math.min(cruise, car.speed + TRAFFIC.accel * dt);
       }
+      if (car.speed > cruise) car.speed = Math.max(cruise, car.speed - TRAFFIC.brakeDecel * dt);
 
-      car.s += car.speed * car.dir * dt;
+      car.s += (car.speed * car.dir * dt) / this.stretch(car);
       // Lazy lane drift so traffic does not look like it is on rails. The
       // lane itself moves outward where a median splits the carriageways.
-      const lane = this.track.laneAt(TRACK.laneCentres[car.laneIndex], car.s);
-      car.lateral = lane + Math.sin(elapsed * 0.6 + car.swervePhase) * car.swerve;
+      const lane = this.middleOf(car.laneIndex, car.s);
+      car.lateral = lane + Math.sin(elapsed * 0.6 + car.swervePhase) * car.swerve
+        + this.dodge[car.id];
 
       // Out of everybody's window, not just out of one rider's.
       const stranded = interest.every(
@@ -426,12 +492,49 @@ export class TrafficSystem {
         // Resolve each pair once, from the trailing car's point of view.
         if (ahead <= 0) continue;
         if (Math.abs(other.lateral - car.lateral) > sideClearance(car, other)) continue;
-        const minGap = (car.type.length + other.type.length) / 2 + 0.6;
+        const minGap = ((car.type.length + other.type.length) / 2 + 0.6) / this.stretch(car);
         if (ahead >= minGap) continue;
         car.s = other.s - car.dir * minGap;
         if (car.speed > other.speed) car.speed = other.speed;
       }
     }
+  }
+
+  /** How far out of its lane each car has steered, by id. */
+  private readonly dodge: number[] = [];
+
+  /**
+   * How far over an oncoming driver has to go to miss whoever is lying in
+   * their lane. They slow for it too.
+   *
+   * Round it, and never stopping for it. A car waiting in front of a crash is a
+   * car the rider gets up, sets off and hits - and it waits for that one too.
+   */
+  private wayRound(car: Car, racers: readonly Racer[]): number {
+    if (this.isElsewhere(car)) return 0;
+    const lane = this.middleOf(car.laneIndex, car.s);
+    const clear = car.type.width / 2 + BIKE_HALF.width + DODGE.room;
+    // Not through the barrier down the middle of an expressway, though.
+    const middle = this.track.barrierAt(car.s)
+      ? -this.track.clearOfMiddle(car.s) - car.type.width / 2 : Infinity;
+    let over = 0;
+    for (const r of racers) {
+      if (r.state !== 'down') continue;
+      for (const [s, lateral] of [
+        [r.s, r.lateral], [r.s + r.riderThrow, r.lateral + r.riderLateralThrow],
+      ]) {
+        const gap = car.s - s;
+        if (gap > DODGE.from || gap < -(car.type.length / 2 + BIKE_HALF.length)) continue;
+        const beside = lane - lateral;
+        if (Math.abs(beside) >= clear) continue;
+        // Whichever side they are already more on, or the verge if neither.
+        const side = Math.abs(beside) > 0.2 ? Math.sign(beside) : Math.sign(lane || 1);
+        const need = (lateral + side * clear > middle ? -1 : side) * clear - beside;
+        if (Math.abs(need) > Math.abs(over)) over = need;
+        car.brake = Math.max(car.brake, brakeDemand(Math.max(0, gap), car.speed - DODGE.pace));
+      }
+    }
+    return over;
   }
 
   /** Signed longitudinal velocity in track space. */
@@ -456,6 +559,31 @@ function sideClearance(a: Car, b: Car): number {
   return (a.type.width + b.type.width) / 2 + 0.3;
 }
 
+/** What an oncoming car has left of its speed after a head-on. */
+const HEAD_ON_RETAIN = 0.35;
+
+/**
+ * A wreck and a car cannot be in the same place.
+ *
+ * Without this a bike slid straight through whatever it had just hit and out in
+ * front of it - and the driver, finding a motorcycle in the road, braked, and
+ * parked on top of it until the rider came back. So the bike stops at the
+ * bumper it met, and goes no faster than the car is.
+ */
+function keepApart(r: Racer, car: Car): void {
+  const reach = car.type.length / 2 + BIKE_HALF.length;
+  if (Math.abs(car.lateral - r.lateral) > car.type.width / 2 + BIKE_HALF.width) return;
+  if (Math.abs(car.s - r.s) >= reach) return;
+  const going = TrafficSystem.velocity(car);
+  if (r.s <= car.s) {
+    r.s = Math.max(0, car.s - reach);
+    r.speed = Math.min(r.speed, Math.max(0, going));
+  } else {
+    r.s = car.s + reach;
+    r.speed = Math.max(r.speed, going);
+  }
+}
+
 /**
  * Racer vs. traffic. Hard impacts put you down; glancing blows just scrub speed
  * and chip health.
@@ -463,10 +591,16 @@ function sideClearance(a: Car, b: Car): number {
 export function collideWithTraffic(racers: readonly Racer[], traffic: TrafficSystem): SimEvent[] {
   const events: SimEvent[] = [];
   for (const r of racers) {
+    if (r.state === 'down') {
+      for (const car of traffic.cars) {
+        if (car.active && !traffic.isElsewhere(car)) keepApart(r, car);
+      }
+      continue;
+    }
     if (!isRiding(r)) continue;
     for (const car of traffic.cars) {
-      if (!car.active) continue;
-      const ds = car.s - r.s;
+      if (!car.active || traffic.isElsewhere(car)) continue;
+      const ds = (car.s - r.s) * traffic.track.stretch(car.s, car.lateral);
       const halfLen = car.type.length / 2 + BIKE_HALF.length;
       if (Math.abs(ds) > halfLen) continue;
       const dx = car.lateral - r.lateral;
@@ -487,6 +621,9 @@ export function collideWithTraffic(racers: readonly Racer[], traffic: TrafficSys
         if (knockDown(r, clamp(closing / 60, 0.4, 1))) {
           events.push({ type: 'crash', racer: r, cause: 'traffic', car, closing, fatal });
         }
+        // Head on, the car has felt it too, and there is a foot on the brake.
+        if (car.dir === -1) car.speed *= HEAD_ON_RETAIN;
+        keepApart(r, car);
       } else {
         // Scrape: shove clear, lose a little speed and health.
         const push = dx > 0 ? -1 : 1;

@@ -169,7 +169,8 @@ export function makeSignTexture(
   ctx.font = `bold ${Math.floor(c.height * 0.3)}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, c.width / 2, c.height / 2);
+  // Squeezed to fit, or the longer ones run off both ends of the board.
+  ctx.fillText(text, c.width / 2, c.height / 2, c.width - 64);
   return finish(c);
 }
 
@@ -186,150 +187,6 @@ export function makeGlowTexture({ size = 128, color = '255,180,90' } = {}): THRE
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-/**
- * Building facade: a grid of windows over a base wall, with shopfronts along
- * the ground floor. `floors` and `bays` control the window grid so the texture
- * can be sized to the building's proportions.
- */
-export function makeFacadeTexture({
-  size = 256,
-  floors = 8,
-  bays = 5,
-  wall = '#6d6257',
-  trim = '#4a423a',
-  litChance = 0.35,
-}: {
-  size?: number;
-  floors?: number;
-  bays?: number;
-  wall?: string;
-  trim?: string;
-  litChance?: number;
-} = {}): THREE.CanvasTexture {
-  const h = size * 2;
-  const c = canvas(size, h);
-  const ctx = ctx2d(c);
-
-  ctx.fillStyle = wall;
-  ctx.fillRect(0, 0, size, h);
-
-  // Subtle vertical banding so flat walls are not dead flat.
-  for (let i = 0; i < 40; i++) {
-    ctx.globalAlpha = 0.03 + Math.random() * 0.05;
-    ctx.fillStyle = Math.random() > 0.5 ? '#ffffff' : '#000000';
-    ctx.fillRect(Math.random() * size, 0, 4 + Math.random() * 22, h);
-  }
-  ctx.globalAlpha = 1;
-
-  const groundH = h / (floors + 1.6);
-  const upper = h - groundH;
-  const floorH = upper / floors;
-  const bayW = size / bays;
-
-  // Upper floors: window grid.
-  for (let f = 0; f < floors; f++) {
-    for (let b = 0; b < bays; b++) {
-      const x = b * bayW + bayW * 0.22;
-      const y = f * floorH + floorH * 0.22;
-      const w = bayW * 0.56;
-      const wh = floorH * 0.56;
-      const lit = Math.random() < litChance;
-      ctx.fillStyle = lit ? '#ffd98a' : '#1b2027';
-      ctx.fillRect(x, y, w, wh);
-      ctx.strokeStyle = trim;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x, y, w, wh);
-      if (lit) {
-        ctx.globalAlpha = 0.25;
-        ctx.fillStyle = '#ffeec2';
-        ctx.fillRect(x - 2, y - 2, w + 4, wh + 4);
-        ctx.globalAlpha = 1;
-      }
-    }
-  }
-
-  // Ground floor: shopfronts and a cornice line.
-  ctx.fillStyle = trim;
-  ctx.fillRect(0, upper - 4, size, 6);
-  for (let b = 0; b < bays; b++) {
-    const x = b * bayW + bayW * 0.1;
-    const w = bayW * 0.8;
-    ctx.fillStyle = Math.random() < 0.5 ? '#26303c' : '#2f2a33';
-    ctx.fillRect(x, upper + groundH * 0.18, w, groundH * 0.6);
-    ctx.fillStyle = ['#c8503c', '#3c7cc8', '#c8a33c', '#4aa06a'][Math.floor(Math.random() * 4)];
-    ctx.fillRect(x, upper + groundH * 0.08, w, groundH * 0.12);
-  }
-
-  grain(ctx, size, h, 16);
-  return finish(c, { aniso: 8 });
-}
-
-/**
- * Lights on in some of the windows, as an emissive map.
- *
- * Black everywhere except the lit ones, because an emissive map is multiplied
- * by the emissive colour - so the dark cells cost nothing and the lit ones
- * glow on their own at dusk, without a light source anywhere near them.
- *
- * The grid is handed in rather than invented: it has to match the window grid
- * of the photograph this is laid over, or the lights come on in the
- * brickwork. Glows are drawn soft and slightly larger than the opening for
- * the same reason - a rectangle that is a few pixels out reads as a mistake,
- * where a soft pool of light reads as a lit room behind glass.
- */
-export function makeWindowLightsTexture({
-  cols = 6,
-  rows = 6,
-  litChance = 0.3,
-  warm = '255, 214, 140',
-}: {
-  cols?: number;
-  rows?: number;
-  litChance?: number;
-  warm?: string;
-} = {}): THREE.CanvasTexture {
-  // Enough pixels for the glow to be smooth, without paying for a grid nobody
-  // can count at racing speed.
-  const cell = 32;
-  const w = Math.min(1024, Math.max(64, cols * cell));
-  const h = Math.min(1024, Math.max(64, rows * cell));
-  const c = canvas(w, h);
-  const ctx = ctx2d(c);
-
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, w, h);
-
-  const cw = w / cols;
-  const ch = h / rows;
-  for (let r = 0; r < rows; r++) {
-    for (let b = 0; b < cols; b++) {
-      if (Math.random() >= litChance) continue;
-      const cx = (b + 0.5) * cw;
-      const cy = (r + 0.5) * ch;
-      // Rooms are not all lit to the same brightness, and a row of identical
-      // windows is the quickest way to make a building look printed.
-      const strength = 0.55 + Math.random() * 0.45;
-
-      // A window, not a headlight. The halo has to stay inside its own cell -
-      // a glow as wide as the cell merges with its neighbours and the whole
-      // wall turns into a row of orbs rather than a building with lights on.
-      const ww = cw * 0.52;
-      const wh = ch * 0.58;
-      const halo = ctx.createRadialGradient(cx, cy, Math.min(ww, wh) * 0.4, cx, cy, Math.max(ww, wh) * 0.85);
-      halo.addColorStop(0, `rgba(${warm}, ${strength * 0.45})`);
-      halo.addColorStop(1, `rgba(${warm}, 0)`);
-      ctx.fillStyle = halo;
-      ctx.fillRect(cx - cw * 0.5, cy - ch * 0.5, cw, ch);
-
-      // The lit pane itself, which is what gives the light an edge and a shape.
-      ctx.fillStyle = `rgba(${warm}, ${strength})`;
-      ctx.fillRect(cx - ww / 2, cy - wh / 2, ww, wh);
-    }
-  }
-
-  return finish(c, { aniso: 4 });
 }
 
 /**
@@ -558,110 +415,6 @@ export function makeContactShadowTexture({ size = 128 } = {}): THREE.CanvasTextu
   return tex;
 }
 
-/**
- * Conifer foliage for crossed billboard planes.
- *
- * Each tier is laid down as a solid wedge first and only then detailed with
- * needle sprays. Drawing the sprays alone leaves a spindly skeleton once the
- * alpha test bites, because thin antialiased strokes are mostly partial alpha.
- */
-export function makeConiferTexture({ width = 512, height = 768 } = {}): THREE.CanvasTexture {
-  const c = canvas(width, height);
-  const ctx = ctx2d(c);
-
-  const DARK = '#1e3a22';
-  const MID = '#2f5a33';
-  const LIGHT = '#477a41';
-  const TIP = '#67a052';
-
-  const tiers = 13;
-  const cx = width / 2;
-
-  /** Solid wedge for one tier, giving the tree its mass. */
-  const wedge = (y: number, half: number, drop: number, colour: string) => {
-    ctx.fillStyle = colour;
-    ctx.beginPath();
-    ctx.moveTo(cx, y - drop * 0.75);
-    ctx.lineTo(cx - half, y + drop);
-    // Ragged underside so the silhouette is not a clean triangle.
-    const steps = 9;
-    for (let i = 0; i <= steps; i++) {
-      const f = i / steps;
-      const x = cx - half + half * 2 * f;
-      const sag = Math.sin(f * Math.PI) * drop * 0.32;
-      const jag = (i % 2 === 0 ? 1 : -1) * drop * 0.16;
-      ctx.lineTo(x, y + drop - sag + jag);
-    }
-    ctx.closePath();
-    ctx.fill();
-  };
-
-  /** Needle detail along a branch. */
-  const spray = (x: number, y: number, len: number, dir: number, colour: string, thick: number) => {
-    ctx.strokeStyle = colour;
-    ctx.lineCap = 'round';
-    const steps = Math.max(3, Math.floor(len / 9));
-    for (let i = 1; i <= steps; i++) {
-      const f = i / steps;
-      const px = x + dir * len * f;
-      const py = y + len * 0.36 * f;
-      const nl = 5 + (1 - f) * 9;
-      ctx.lineWidth = thick;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px + dir * nl * 0.4, py + nl);
-      ctx.stroke();
-    }
-  };
-
-  for (let i = 0; i < tiers; i++) {
-    const t = i / (tiers - 1); // 0 at the bottom
-    const y = height * (0.95 - t * 0.88);
-    const half = width * 0.46 * Math.pow(1 - t, 1.15) + width * 0.02;
-    const drop = height * 0.055 * (1 - t * 0.45);
-
-    // Back of the tier in shadow, front catching the light.
-    wedge(y + drop * 0.35, half, drop, DARK);
-    wedge(y, half * 0.9, drop * 0.92, MID);
-    wedge(y - drop * 0.22, half * 0.66, drop * 0.78, LIGHT);
-
-    // Needle detail out along the branches.
-    const sprays = Math.max(3, Math.floor(half / 20));
-    for (let s = 0; s < sprays; s++) {
-      const f = (s + 0.5) / sprays;
-      const len = half * (0.5 + f * 0.55);
-      const yy = y + (Math.random() - 0.4) * drop * 0.5;
-      spray(cx, yy, len, -1, DARK, 3);
-      spray(cx, yy, len, 1, DARK, 3);
-      spray(cx, yy - drop * 0.25, len * 0.8, -1, TIP, 2);
-      spray(cx, yy - drop * 0.25, len * 0.8, 1, TIP, 2);
-    }
-  }
-
-  // Leader at the very top.
-  ctx.strokeStyle = MID;
-  ctx.lineWidth = 9;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx, height * 0.1);
-  ctx.lineTo(cx, height * 0.025);
-  ctx.stroke();
-
-  // Bare trunk below the lowest branches.
-  ctx.strokeStyle = '#3a2c1f';
-  ctx.lineWidth = width * 0.04;
-  ctx.beginPath();
-  ctx.moveTo(cx, height);
-  ctx.lineTo(cx, height * 0.88);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  tex.premultiplyAlpha = false;
-  return tex;
-}
-
 /** Bark for the trunk: vertical fissures in brown-grey. */
 export function makeBarkTexture({ size = 256 } = {}): THREE.CanvasTexture {
   const c = canvas(size, size);
@@ -687,7 +440,7 @@ export function makeBarkTexture({ size = 256 } = {}): THREE.CanvasTexture {
 }
 
 /** City pavement: concrete slabs with joints, and a kerb along one edge. */
-export function makePavementTexture({ size = 512, slabs = 6 } = {}): THREE.CanvasTexture {
+export function makePavementTexture({ size = 512, slabs = 6, kerb = true } = {}): THREE.CanvasTexture {
   const c = canvas(size, size);
   const ctx = ctx2d(c);
   ctx.fillStyle = '#9a9791';
@@ -727,10 +480,12 @@ export function makePavementTexture({ size = 512, slabs = 6 } = {}): THREE.Canva
   ctx.globalAlpha = 1;
 
   // Kerb along the road edge (u = 0), lighter with a shadow line.
-  ctx.fillStyle = '#c8c5be';
-  ctx.fillRect(0, 0, size * 0.09, size);
-  ctx.fillStyle = '#5f5c57';
-  ctx.fillRect(size * 0.09, 0, size * 0.018, size);
+  if (kerb) {
+    ctx.fillStyle = '#c8c5be';
+    ctx.fillRect(0, 0, size * 0.09, size);
+    ctx.fillStyle = '#5f5c57';
+    ctx.fillRect(size * 0.09, 0, size * 0.018, size);
+  }
 
   grain(ctx, size, size, 18);
   return finish(c, { repeatX: 1, repeatY: 1, aniso: 8 });

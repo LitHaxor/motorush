@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { Track } from '../../src/sim/track';
 import { buildBiomes, buildRoadLayout } from '../../src/sim/biomes';
 import { makeRng } from '../../src/sim/mathx';
-import { createRacer, speedCap, knockDown } from '../../src/sim/racer';
+import { createRacer, speedCap, knockDown, remount } from '../../src/sim/racer';
+import { World } from '../../src/sim/world';
+import { CAR_TYPES } from '../../src/sim/traffic';
 import { stepRacer, corneringDrift, steerAuthority, NEUTRAL_INPUT } from '../../src/sim/physics';
 import { BIKE, CRASH, HEALTH, TRACK } from '../../src/sim/config';
-import type { RacerInput } from '../../src/sim/types';
+import type { Car, RacerInput } from '../../src/sim/types';
 
 const track = new Track({ seed: 4, length: 3000 });
 const input = (over: Partial<RacerInput> = {}): RacerInput => ({ ...NEUTRAL_INPUT, ...over });
@@ -365,13 +367,17 @@ describe('physics: a split opening underneath you', () => {
     throw new Error('no fork generated');
   };
 
+  /** Just enough steering to hold a line, so any sideways move is the split's. */
+  const holdLine = (r: Parameters<typeof stepRacer>[0], tk: Track) =>
+    -corneringDrift(tk.curvatureAt(r.s), r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
+
   it('carries a rider out with their lane as the median opens', () => {
     const { track: tk, fork } = forkTrack();
     const r = createRacer({ id: 1, speed: 55, lateral: 4.5 });
     // Start well before the split and ride straight through the ramp.
     r.s = fork.from - TRACK.medianRamp - 60;
     for (let i = 0; i < 60 * 12; i++) {
-      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1 }, 1 / 60);
+      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: holdLine(r, tk) }, 1 / 60);
       if (r.s > fork.from + 60) break;
     }
     // Still on tarmac, on the same side, rather than stranded on the island.
@@ -397,7 +403,7 @@ describe('physics: a split opening underneath you', () => {
     const r = createRacer({ id: 1, speed: 55, lateral: -4.5 });
     r.s = fork.from - TRACK.medianRamp - 60;
     for (let i = 0; i < 60 * 12; i++) {
-      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1 }, 1 / 60);
+      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: holdLine(r, tk) }, 1 / 60);
       if (r.s > fork.from + 60) break;
     }
     expect(r.lateral).toBeLessThan(-tk.medianAt(r.s));
@@ -412,12 +418,27 @@ describe('physics: getting going again', () => {
     // Stopped, hard against the rail, throttle pinned. This used to leave the
     // bike revving on the spot: the out-of-bounds branch returned before the
     // odometry ran, so speed climbed but distance never did.
-    const r = createRacer({ id: 1, speed: 0, lateral: edge + 0.5, s: 400 });
+    //
+    // On the inside of the bend, so the corner carries them off the rail rather
+    // than back into it: nobody is steering here.
+    const inside = -Math.sign(track.curvatureAt(400));
+    const r = createRacer({ id: 1, speed: 0, lateral: inside * (edge + 0.5), s: 400 });
     const startS = r.s;
     run(r, input({ throttle: 1 }), 3);
     expect(r.state).toBe('ride');
     expect(r.s).toBeGreaterThan(startS + 10);
     expect(r.speed).toBeGreaterThan(5);
+  });
+
+  it('lets a rider steer off either rail, wherever the road bends', () => {
+    for (let s = 300; s < 2600; s += 100) {
+      for (const side of [-1, 1]) {
+        const r = createRacer({ id: 1, speed: 0, lateral: side * (edge + 0.5), s });
+        run(r, input({ throttle: 1, steer: -side * 0.6 }), 3);
+        expect(r.state, `${side > 0 ? 'right' : 'left'} rail at ${s} m`).toBe('ride');
+        expect(r.s).toBeGreaterThan(s + 10);
+      }
+    }
   });
 
   it('pulls away from a standstill out on the verge', () => {
@@ -431,5 +452,120 @@ describe('physics: getting going again', () => {
     const r = createRacer({ id: 1, speed: 4, lateral: edge + 0.4, s: 400 });
     run(r, input({ throttle: 1 }), 2);
     expect(Math.abs(r.lateral)).toBeLessThan(edge + 0.1);
+  });
+});
+
+describe('getting back on', () => {
+  const car = (over: Partial<Car>): Car => ({
+    id: 0, s: 0, lateral: 0, speed: 0, dir: 1, type: CAR_TYPES[0], color: 0, laneIndex: 2,
+    active: true, swerve: 0, swervePhase: 0, cruise: 0, brake: 0, ...over,
+  });
+
+  it('is on their own half of the road, on the tarmac, wherever they came off', () => {
+    const kinds = new Set<string>();
+    for (const seed of [1, 9, 13, 20, 31]) {
+      const { track: road, divided, features, raceDistance } = new World({ seed });
+      for (const d of divided) kinds.add(d.expressway ? 'expressway' : d.fork ? 'fork' : 'split');
+      for (const f of features) kinds.add(f.kind);
+      for (let s = 20; s < raceDistance; s += 11) {
+        for (const lateral of [-road.limitAt(s, -1), -4, 0, 3, road.limitAt(s, 1)]) {
+          const r = createRacer({ id: 1, s, lateral });
+          knockDown(r, 1);
+          remount(r, road);
+          const where = `seed ${seed}, ${lateral.toFixed(1)} at ${s}, put at ${r.lateral.toFixed(1)}`;
+          // But for the two ways round a fork, which is a choice they made.
+          const taken = lateral < 0 && road.isForkAt(r.s) ? -r.lateral : r.lateral;
+          expect(taken, where).toBeGreaterThan(road.innerAt(r.s) + 1);
+          expect(road.isOffRoad(r.lateral, r.s) || road.isBlocked(r.lateral, r.s), where).toBe(false);
+          expect(road.isOutOfBounds(r.lateral, r.s), where).toBe(false);
+        }
+      }
+    }
+    // Otherwise it proves less than it says.
+    for (const kind of ['expressway', 'fork', 'turn', 'junction', 'roundabout', 'bridge']) expect(kinds).toContain(kind);
+  });
+
+  it('leaves whoever took the left at a fork on the left of it', () => {
+    let tried = 0;
+    for (const seed of [1, 9, 13, 20, 31]) {
+      const { track: road, divided } = new World({ seed });
+      for (const d of divided.filter((x) => x.fork)) {
+        const s = (d.from + d.to) / 2;
+        const lane = road.laneAt(-4.5, s);
+        const r = createRacer({ id: 1, s, lateral: lane });
+        knockDown(r, 1);
+        // Somebody is coming, just where they fell.
+        remount(r, road, [car({ s: s - CRASH.setback + 12, lateral: lane, dir: -1 })]);
+        expect(r.lateral).toBeLessThan(0);
+        expect(Math.abs(r.lateral - lane), 'out of their way').toBeGreaterThan(1.5);
+        expect(road.isOffRoad(r.lateral, r.s) || road.isBlocked(r.lateral, r.s)).toBe(false);
+        tried++;
+      }
+    }
+    expect(tried).toBeGreaterThan(1);
+  });
+
+  it('is not in front of whoever is coming the other way', () => {
+    // Off the left-hand barrier used to mean back into the oncoming lane, and
+    // down again before anybody could have steered.
+    const w = new World({ seed: 4 });
+    w.countdown = 0;
+    w.step(1 / 60, input());
+    const r = w.localRacer;
+    for (const other of w.rivals) other.s = 3000;
+    Object.assign(r, { s: 600, lateral: -w.track.limitAt(600, -1), speed: 30 });
+    knockDown(r, 0.85);
+    let crashes = 0;
+    let up = 0;
+    for (let i = 0; i < 60 * 20 && up < 4 * 60; i++) {
+      if (r.state === 'down') {
+        // Nose to tail in both of the lanes going the other way.
+        w.traffic.cars.forEach((c, k) => Object.assign(c, {
+          active: true, dir: -1, laneIndex: k % 2, s: r.s + 30 + k * 12, speed: 25, cruise: 25, type: CAR_TYPES[0],
+        }));
+      } else up++;
+      crashes += w.step(1 / 60, input()).filter((e) => e.type === 'crash' && e.racer === r).length;
+    }
+    expect(up).toBe(4 * 60);
+    expect(crashes).toBe(0);
+  });
+
+  it('is in the lane that has room, when a car has stopped in the other', () => {
+    const [, , near, far] = TRACK.laneCentres;
+    for (const [at, other] of [[near, far], [far, near]] as const) {
+      // Pulled up a little behind where they lie, which is where they set off from.
+      const r = createRacer({ id: 1, s: 500, lateral: at });
+      knockDown(r, 0.6);
+      remount(r, track, [car({ s: 492, lateral: at }), car({ s: 800, lateral: other })]);
+      expect(Math.abs(r.lateral - other)).toBeLessThan(1);
+    }
+  });
+
+  it('looks for that room among the cars of the race they are in', () => {
+    const w = new World({ seed: 4 });
+    w.countdown = 0;
+    w.step(1 / 60, input());
+    const r = w.localRacer;
+    const [near, far] = [2, 3].map((lane) => w.track.laneAt(TRACK.laneCentres[lane], 600));
+    for (const other of w.rivals) other.s = 3000;
+    // Pulled up behind them, as a driver does.
+    w.traffic.cars.forEach((c, i) => Object.assign(c, {
+      active: true, dir: 1, laneIndex: 2, s: i ? 1500 + i * 90 : 592, lateral: near, speed: 0, swerve: 0,
+    }));
+    Object.assign(r, { s: 600, lateral: near, speed: 0 });
+    knockDown(r, 0.6);
+    Object.assign(r, { riderPhase: 'mounting', downTimer: 0.01 });
+    w.step(1 / 60, input());
+    expect(r.state).toBe('ride');
+    expect(Math.abs(r.lateral - far)).toBeLessThan(1);
+  });
+
+  it('still happens when there is a car in every lane, with the most room there is', () => {
+    const [, , near, far] = TRACK.laneCentres;
+    const r = createRacer({ id: 1, s: 500, lateral: near });
+    knockDown(r, 0.6);
+    remount(r, track, [car({ s: 503, lateral: near }), car({ s: 515, lateral: far })]);
+    expect(r.state).toBe('ride');
+    expect(r.lateral).toBeGreaterThan(near + 2.5);
   });
 });

@@ -129,6 +129,24 @@ export class Ragdoll {
     }
   }
 
+  /** Speed of the whole body, given how long a step is. */
+  velocity(out: THREE.Vector3, dt: number): THREE.Vector3 {
+    out.set(0, 0, 0);
+    for (let i = 0; i < JOINTS.length; i++) out.add(this.positions[i]).sub(this.previous[i]);
+    return out.divideScalar(JOINTS.length * dt);
+  }
+
+  /** Change how far everything will move next step by the same amount. */
+  push(by: THREE.Vector3): void {
+    for (const p of this.previous) p.sub(by);
+  }
+
+  /** Pick the whole body up, without setting it moving. */
+  lift(by: number): void {
+    for (const p of this.positions) p.y += by;
+    for (const p of this.previous) p.y += by;
+  }
+
   /** True once the body has essentially stopped moving. */
   get settled(): boolean {
     return this.active && this.energy < 0.35;

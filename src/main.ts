@@ -3,17 +3,22 @@
 
 import './style.css';
 
+import { clamp } from './sim/mathx';
 import { World } from './sim/world';
+import type { Bang } from './render/exhaust';
 import { GameView } from './render/view';
 import { GameAudio } from './audio/audio';
 import { InputManager, type AttackSide } from './input/input';
 import { Hud } from './ui/hud';
 import { Screens, type LinkTrouble, type StartOptions } from './ui/screens';
-import { isRiding } from './sim/racer';
+import { LineSetting } from './ui/linesetting';
+import { isBoosting, isRiding } from './sim/racer';
 import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
-import { GRID_SLOTS } from './net/lobby';
-import { RIVALS } from './sim/config';
+import { GRID_SLOTS, VersionMismatch } from './net/lobby';
+import { DIFFICULTY, RIVALS } from './sim/config';
+import { Intro } from './intro';
+import { GuestNews } from './net/guestnews';
 import {
   applyCars, applyPeds, applyPickups, applyRacers, reconcileLocalRacer,
 } from './net/snapshot';
@@ -25,7 +30,7 @@ const FIXED_DT = 1 / 60;
 const MAX_SUBSTEPS = 5;
 
 const NEUTRAL: RacerInput = {
-  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, nitrous: false,
 };
 
 /**
@@ -107,6 +112,16 @@ function emulatorRequested(): boolean {
   return urlFlag('emulator');
 }
 
+/** `?quality=low` or `high`, for a machine that knows better than we do. */
+function pictureAsked(): 'low' | 'high' | 'auto' {
+  try {
+    const asked = new URLSearchParams(window.location.search).get('quality');
+    return asked === 'low' || asked === 'high' ? asked : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
 function urlFlag(name: string): boolean {
   try {
     return new URLSearchParams(window.location.search).get(name) === '1';
@@ -162,9 +177,11 @@ class Game {
   private world: World;
   private view: GameView | null = null;
   private readonly audio = new GameAudio();
+  private readonly onBang = (bang: Bang): void => this.audio.bang(bang);
   private readonly input = new InputManager();
   private readonly hud = new Hud();
   private readonly screens: Screens;
+  private readonly line = new LineSetting((on) => this.view?.setRacingLine(on));
 
   private mode: Mode = 'boot';
   private accumulator = 0;
@@ -184,6 +201,7 @@ class Game {
    * until a frame actually leaves.
    */
   private pendingSwings: AttackSide[] = [];
+  private guestNews = new GuestNews();
   /** Set while a guest is riding its own simulation because the host is quiet. */
   private localControl = false;
   /** When the link last got a word in edgeways, so it cannot nag. */
@@ -205,6 +223,8 @@ class Game {
    * ridden, because the room still said it had started.
    */
   private racedAt: number | null = null;
+  /** Whether the room has been back in the lobby since then. */
+  private flagDown = true;
   /**
    * Which race the world we are holding was built for.
    *
@@ -218,8 +238,15 @@ class Game {
    */
   private worldRound: number | null = null;
 
+  /**
+   * The ride behind the menu. For anybody who has asked not to be shown things
+   * rushing past, there is the painting there always was.
+   */
+  private readonly films = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  private intro: Intro | null = this.films ? new Intro() : null;
+
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.world = new World({ seed: Game.newSeed(), difficulty: 'normal' });
+    this.world = this.intro?.world ?? new World({ seed: Game.newSeed(), difficulty: 'normal' });
     this.lastInput = this.input.sample();
     this.screens = new Screens({
       onStart: (opts) => void this.startRace(opts),
@@ -253,11 +280,18 @@ class Game {
 
     this.input.onPause = () => this.togglePause();
     this.input.onMute = () => this.toggleMute();
+    this.input.onLine = () => {
+      this.hud.toast(this.line.toggle() ? 'RACING LINE ON' : 'RACING LINE OFF', 'cool');
+    };
 
     document.getElementById('btn-mute')?.addEventListener('click', () => this.toggleMute());
     // The only way out of a race on a phone: there is no Escape key to press.
     document.getElementById('btn-pause')?.addEventListener('click', () => this.togglePause());
-    window.addEventListener('resize', () => this.view?.resize());
+    window.addEventListener('resize', () => {
+      this.view?.resize();
+      // A new size clears the canvas, and nothing else is drawn while paused.
+      if (this.mode === 'paused') this.view?.render(0);
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'racing') this.pause();
     });
@@ -271,15 +305,21 @@ class Game {
   async boot(): Promise<void> {
     this.screens.show('loading');
     try {
-      this.view = await GameView.create(this.canvas, this.world);
+      this.view = await GameView.create(this.canvas, this.world, { quality: pictureAsked() });
+      this.view.onThunder = (delay) => this.audio.thunder(delay);
+      this.view.onBlind = (blind) => this.setBlind(blind);
+      this.screens.setBlind(this.view.blind);
+      this.audio.setRain(this.view.rainfall);
     } catch (err) {
       console.error('[motorush] failed to start the renderer', err);
       this.screens.setLoadingText('WEBGL UNAVAILABLE — TRY ANOTHER BROWSER');
       return;
     }
+    this.view.setRacingLine(this.line.on);
     this.hud.enableTouch(this.input);
     this.mode = 'menu';
     this.screens.show('splash');
+    this.raiseCurtain();
     this.lastFrame = performance.now();
     this.rafId = requestAnimationFrame(this.frame);
 
@@ -373,7 +413,23 @@ class Game {
       : { kind: 'quick' };
 
     const askedAt = performance.now();
-    const online = await withTimeout(goOnline(session, opts.riderName, { mode }));
+    const online = await withTimeout(
+      goOnline(session, opts.riderName, { mode, difficulty: opts.difficulty }).catch((err: unknown) => {
+        if (err instanceof VersionMismatch) return err;
+        throw err;
+      }),
+    );
+    if (online instanceof VersionMismatch) {
+      // Only one end can put this right, and only one of them has a button.
+      this.screens.show('splash');
+      this.screens.setOnlineNote(
+        online.weAreBehind
+          ? 'That room is on a newer version of the game. Reload to join it.'
+          : 'That room is on an older version. Ask its owner to reload and open a new one.',
+        { reload: online.weAreBehind },
+      );
+      return;
+    }
     if (!online) {
       // "Nobody is there" and "we never heard back" are different problems
       // and want different things from the player, so they are not told the
@@ -392,6 +448,7 @@ class Game {
 
     this.online = online;
     this.mode = 'lobby';
+    this.flagDown = true;
     online.onRoom((room) => {
       if (!room) {
         // The owner closed the tab and took the room with them. Mid-race that
@@ -414,9 +471,20 @@ class Game {
           if (this.mode !== 'lobby' && this.mode !== 'menu') this.applySeatNames();
           return;
         }
+        // The owner hears of its own flag twice: once from this browser, with a
+        // guess at the time, and once from the server with the right one. Taken
+        // for another race, it built the whole of it again and put its own riders
+        // back on the grid a second or two after they had left it.
+        if (online.isHost && !this.flagDown) {
+          if (this.worldRound === this.racedAt) this.worldRound = room.startedAt;
+          this.racedAt = room.startedAt;
+          return;
+        }
+        this.flagDown = false;
         void this.beginOnlineRace(room.startedAt);
         return;
       }
+      this.flagDown = true;
       // Flag down: the room is a waiting room again, and the owner can drop it
       // a second time. Anyone already back in the lobby wants to see who is
       // still here for the next one.
@@ -474,6 +542,8 @@ class Game {
     this.screens.showLobby({
       code: online.code,
       youAreHost: online.isHost,
+      missedNewer: online.missedNewer,
+      difficulty: DIFFICULTY[online.difficulty].label,
       gridSize: GRID_SLOTS,
       riders: online.seats().map((s) => ({
         slot: s.slot,
@@ -521,6 +591,7 @@ class Game {
     this.hud.clearTransient();
     this.hud.setLink(null);
     this.drawRoom();
+    this.raiseCurtain();
   }
 
   private async leaveRoom(note = ''): Promise<void> {
@@ -531,6 +602,7 @@ class Game {
     this.mode = 'menu';
     this.screens.show('splash');
     this.screens.setOnlineNote(note);
+    this.raiseCurtain();
   }
 
   /** The flag dropped. Build the world on the room's seed and go. */
@@ -568,11 +640,15 @@ class Game {
       this.online = null;
     }
 
+    // Not before the wait: until this moment it is still the menu, and the menu
+    // would only put it straight back up.
+    this.dropCurtain();
     this.world = new World({
       // Every rider in a room must rebuild the identical track, so the seed
       // comes from the room rather than from this browser.
       seed: this.online?.seed ?? opts.seed ?? Game.newSeed(),
-      difficulty: this.options.difficulty,
+      // As does the difficulty, or there are cars only some of them can see.
+      difficulty: this.online?.difficulty ?? this.options.difficulty,
       riderName: this.options.riderName,
     });
     // A guest took a seat other than 0, and that is the bike their camera and
@@ -583,9 +659,11 @@ class Game {
     // A guest does not get to decide how its own race ends - the host does,
     // and tells us on the next frame. Offline and on the host, we decide.
     this.world.authority = !(this.online !== null && !this.online.isHost);
+    this.guestNews = new GuestNews();
     this.applySeatNames();
 
     this.view?.rebuild(this.world);
+    this.audio.setRain(this.view?.rainfall ?? 0);
 
     this.worldRound = this.online ? this.racedAt : null;
     // Whatever was on its way for the last race is about this world's
@@ -605,6 +683,17 @@ class Game {
     this.mode = 'racing';
     this.screens.hideAll();
     this.hud.setVisible(true);
+    if (this.view?.blind) this.pause();
+  }
+
+  /**
+   * The browser has taken the graphics away - a driver starting over, a machine out
+   * of memory - or given them back. The race knows nothing of it, and would ride on
+   * at full speed behind a black screen.
+   */
+  private setBlind(blind: boolean): void {
+    this.screens.setBlind(blind);
+    if (blind) this.pause();
   }
 
   private onlineStatus(): OnlineStatus | null {
@@ -684,7 +773,7 @@ class Game {
   }
 
   resume(): void {
-    if (this.mode !== 'paused') return;
+    if (this.mode !== 'paused' || this.view?.blind) return;
     this.mode = 'racing';
     this.lastFrame = performance.now();
     this.accumulator = 0;
@@ -703,6 +792,39 @@ class Game {
     this.hud.setVisible(false);
     this.hud.clearTransient();
     this.screens.show('splash');
+    this.raiseCurtain();
+  }
+
+  /** Film a ride behind the menu, starting with whatever race was left there. */
+  private raiseCurtain(): void {
+    if (!this.films || !this.view) return;
+    this.view.setFilming(true);
+    this.screens.setFilm(true);
+    // The owner of a room is still running the race for whoever is out there, and
+    // that one is filmed as it is. See `playBehind` for when they are home.
+    if (this.servesOthers()) return;
+    this.intro ??= new Intro(this.world);
+    // It is nobody's race now. An owner who took it for the room's would go back to
+    // sending it to everybody.
+    this.worldRound = null;
+  }
+
+  private dropCurtain(): void {
+    this.intro = null;
+    this.view?.setFilming(false);
+    this.screens.setFilm(false);
+  }
+
+  /** Keep something going on behind the menus. */
+  private playBehind(dt: number): void {
+    if (!this.films) {
+      if (this.mode === 'menu') this.world.step(dt, NEUTRAL);
+      return;
+    }
+    if (!this.intro) this.raiseCurtain();
+    const events = this.intro?.step(dt);
+    // Sparks and falls, but nothing for the HUD to say or the speakers to play.
+    if (events?.length) this.view?.handleEvents(events);
   }
 
   private toggleMute(): void {
@@ -714,7 +836,9 @@ class Game {
   // ------------------------------------------------------------------- loop
   private readonly frame = (now: number): void => {
     this.rafId = requestAnimationFrame(this.frame);
-    const dt = Math.min((now - this.lastFrame) / 1000, 0.25);
+    // `now` is when the frame was asked for. After a long load that is before the
+    // clock was last read, by as long as the load took.
+    const dt = clamp((now - this.lastFrame) / 1000, 0, 0.25);
     this.lastFrame = now;
 
     const input = this.input.sample();
@@ -737,11 +861,14 @@ class Game {
         // simulating the moment it crossed the line took every other rider's
         // road away with it, and they simply stopped dead where they were.
         this.stepSimulation(dt, NEUTRAL, now);
-      } else if (this.mode === 'menu' || this.mode === 'over') {
-        // Keep the scene alive behind the menus and end screens.
+      } else if (this.mode === 'menu' || this.mode === 'lobby') {
+        this.playBehind(dt);
+      } else if (this.mode === 'over') {
+        // Keep the scene alive behind the end screens.
         this.world.step(dt, NEUTRAL);
       }
 
+      if (this.view) this.view.riding = this.mode === 'racing';
       if (this.mode !== 'paused') {
         this.view?.render(dt, input);
       }
@@ -762,12 +889,16 @@ class Game {
 
     const cop = this.world.cop;
     const me = this.world.localRacer;
+    // Nobody asked to hear the one behind the menu.
+    const heard = this.intro === null;
     this.audio.update(
-      me.speed,
-      input.throttle,
+      heard ? me.speed : 0,
+      heard ? input.throttle : 0,
       isRiding(me),
-      cop ? Math.abs(me.s - cop.s) : null,
+      heard && cop ? Math.abs(me.s - cop.s) : null,
+      heard && isBoosting(me) && this.mode !== 'paused',
     );
+    if (heard) this.view?.exhausts.hear(this.onBang);
   };
 
   /**
@@ -925,21 +1056,24 @@ class Game {
       if (sent) this.pendingSwings.length = 0;
     }
 
-    // How long since the host last said anything. Infinity before the first
-    // frame, which is the case that matters most: a link that never opened.
+    // How long since the host last said anything, counted from the start of the
+    // race until it has: a link that never opened is noticed like any other.
     const silentMs = online.snapshotAgeMs(nowMs);
     const live = silentMs < GUEST_HOLD_MS;
-    this.setLocalControl(!live);
+    // It is still building the race, or its first word is on the way.
+    const waiting = online.buffered() === 0;
+    this.setLocalControl(!live && !waiting);
     // While frames are arriving, the other bikes are drawn rather than ridden.
     // The moment they stop, the AI picks them up again - see `fieldFrozen`.
     this.world.fieldFrozen = live;
 
     // A decision is on screen. Hold the world exactly where it is rather than
     // riding on unsteered behind the panel - the controls are underneath it -
-    // while still listening, because the host may yet come back.
-    if (this.linkTrouble) {
+    // while still listening, because the host may yet come back. Nor do we start
+    // without it: the lights are the host's, and ours would have to be put back.
+    if (this.linkTrouble || waiting) {
       this.accumulator = 0;
-      if (live) this.clearLinkTrouble();
+      if (live && !waiting) this.clearLinkTrouble();
       else this.judgeLink(silentMs, nowMs);
       return;
     }
@@ -974,20 +1108,27 @@ class Game {
     applyRacers(this.world.racers, frame.racers, this.world.localRacer.id);
     // Ours to ride: the host is echoing back what we sent it, so its copy
     // only steps in when the two have genuinely come apart.
+    const health = this.world.localRacer.health;
     if (mine) reconcileLocalRacer(this.world.localRacer, mine, dt, { owned: true });
     // Police are the host's business entirely; a guest just draws whichever
     // patrols it is told about.
     applyRacers(this.world.adoptCops(frame.cops.map((c) => c.id)), frame.cops);
     applyCars(this.world.traffic.cars, frame.cars);
-    applyPickups(this.world.pickups, frame.taken);
+    const taken = applyPickups(this.world.pickups, frame.taken);
     applyPeds(this.world.pedestrians, frame.peds);
 
     // The host owns the race clock too. Without this a guest that joined
     // mid-countdown runs its own lights, and one that joined late never sees
     // the race end at all - its local rider is never simulated, so it would
     // sit on the start line for ever.
-    this.world.countdown = frame.countdown;
-    if (frame.phase === 'racing' && this.world.state === 'countdown') this.world.state = 'racing';
+    //
+    // Of everything our own step called, the lights are the host's too, but we are
+    // the ones watching them.
+    const lights: SimEvent[] = events.filter((e) => e.type === 'countdown' || e.type === 'holeshot');
+    lights.push(...this.world.followLights(frame.countdown, frame.phase));
+    // And what happens to our own bike, which is ridden here.
+    lights.push(...this.guestNews.read(events, this.world.localRacer, this.world.racers, health, taken, dt));
+    if (lights.length) this.dispatch(lights);
 
     // How OUR race ended is written on our own bike. The host's verdict is the
     // host's: it crosses the line, gets arrested or gets flattened on its own
@@ -1187,7 +1328,8 @@ class Game {
       ...(import.meta.env.DEV ? { view: () => this.view } : {}),
       fastForward: (seconds, input) => {
         const full: RacerInput = {
-          throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...input,
+          throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+          nitrous: false, ...input,
         };
         const steps = Math.floor(seconds / FIXED_DT);
         for (let i = 0; i < steps; i++) {

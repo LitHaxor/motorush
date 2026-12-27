@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { chordBow, clearsRoad, islandDepth, outerSetback } from '../../src/render/siting';
-import { TRACK, CITY } from '../../src/sim/config';
+import { chordBow, islandDepth } from '../../src/render/siting';
+import { CITY } from '../../src/sim/config';
 
 describe('how far a straight block bows off a curving road', () => {
   it('is nothing at all on a straight', () => {
@@ -31,15 +31,6 @@ describe('how far a straight block bows off a curving road', () => {
 });
 
 describe('keeping buildings off the tarmac', () => {
-  const edge = TRACK.halfWidth;
-
-  it('pushes a row beside the road out by the bow', () => {
-    const straight = outerSetback(edge, CITY.buildingSetback, 0);
-    const bend = outerSetback(edge, CITY.buildingSetback, 2.4);
-    expect(bend - straight).toBeCloseTo(2.4, 9);
-    expect(straight).toBe(edge + CITY.buildingSetback);
-  });
-
   it('leaves an island block its pavement and the bow', () => {
     // A 9m half-width island with 2.6m pavements has 12.8m to build on when
     // the road is straight, and less as it bends.
@@ -52,19 +43,8 @@ describe('keeping buildings off the tarmac', () => {
     expect(islandDepth(9, CITY.islandPavement, 40)).toBe(0);
   });
 
-  it('accepts a footprint that clears the road and rejects one that does not', () => {
-    // Beside the road: centre 20m out, 7m deep, on a bend.
-    expect(clearsRoad(20, 3.5, 1.2, edge)).toBe(true);
-    expect(clearsRoad(11, 3.5, 1.2, edge)).toBe(false);
-    // The mirror image has to behave the same, or the far side of the road
-    // quietly stops being checked.
-    expect(clearsRoad(-20, 3.5, 1.2, edge)).toBe(true);
-    expect(clearsRoad(-11, 3.5, 1.2, edge)).toBe(false);
-  });
-
   it('holds for an island block sized by the rule', () => {
-    // The two halves of the rule have to agree: a block cut to islandDepth
-    // must then pass clearsRoad against the carriageway it sits between.
+    // Bow and all, a block cut to islandDepth stops at the back of the pavement.
     for (const median of [5, 7, 9, 12]) {
       for (const bow of [0, 0.8, 2]) {
         const depth = islandDepth(median, CITY.islandPavement, bow);

@@ -1,13 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { World, COUNTDOWN_TIME } from '../../src/sim/world';
 import { knockDown } from '../../src/sim/racer';
-import { POLICE, DIFFICULTY, CRASH } from '../../src/sim/config';
+import { BIKE, POLICE, DIFFICULTY, CRASH, NITROUS } from '../../src/sim/config';
 import { parkSpotBeside } from '../../src/sim/ai';
-import type { DifficultyKey, RacerInput, SimEvent } from '../../src/sim/types';
+import type { DifficultyKey, Racer, RacerInput, SimEvent } from '../../src/sim/types';
 
 const DT = 1 / 60;
 const INPUT = (over: Partial<RacerInput> = {}): RacerInput => ({
-  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...over,
+  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+  nitrous: false, ...over,
 });
 
 /** Run out the countdown. Returns everything the sim emitted along the way. */
@@ -172,7 +173,7 @@ describe('World: outcomes', () => {
     race(w, 0.5);
     const sBefore = w.rivals[0].s;
     const after = w.step(DT * 30, INPUT());
-    expect(after).toHaveLength(0);
+    expect(after.filter((e) => e.type === 'raceEnd')).toHaveLength(0);
     expect(w.rivals[0].s).toBeGreaterThan(sBefore); // rivals ride on
   });
 
@@ -545,7 +546,9 @@ describe('World: externally driven racers', () => {
     // The peer drops: no map at all, exactly as a disconnect looks.
     for (let i = 0; i < 60; i++) w.step(DT, FLAT_OUT);
 
-    expect(rival.ai!.planTimer).toBeLessThan(whileRidden);
+    // It stood still while somebody else had the bars and is counting again. Down
+    // or round: it starts over every fifth of a second.
+    expect(rival.ai!.planTimer).not.toBe(whileRidden);
     expect(rival.state).toBe('ride');
   });
 
@@ -972,6 +975,26 @@ describe('World: a guest does not decide its own ending', () => {
     expect(w.state).toBe('racing');
   });
 
+  it('does not arrest itself when it falls beside somebody else\'s patrol', () => {
+    // Its own copy of the patrol is a picture of the host's, and who that is after
+    // is the host's to say. Arrested here and nowhere else, a guest has no
+    // controls, no results and nobody who knows.
+    const arrested = (authority: boolean) => {
+      const w = new World({ seed: 34 });
+      startRace(w);
+      race(w, 2, INPUT({ throttle: 1 }));
+      w.authority = authority;
+      const cop = w.spawnCop();
+      cop.s = w.localRacer.s;
+      cop.lateral = w.localRacer.lateral + 2;
+      knockDown(w.localRacer, 1);
+      race(w, 8, INPUT({ throttle: 1 }));
+      return w.isOver;
+    };
+    expect(arrested(true)).toBe(true);
+    expect(arrested(false)).toBe(false);
+  });
+
   it('takes the ending the host hands it, times and all', () => {
     const w = new World({ seed: 33 });
     w.authority = false;
@@ -1020,6 +1043,45 @@ describe('World: being out of the race is not being out of the room', () => {
     for (let i = 0; i < 60 * 2; i++) w.step(DT, INPUT());
     // They ride on, and the board that shows them keeps moving.
     expect(w.rivals.every((r, i) => r.s > behind[i])).toBe(true);
+    expect(w.fieldStillRacing).toBe(true);
+  });
+
+  it.each(['wasted', 'busted'] as const)('gives everybody else a finish time after you are %s offline', (how) => {
+    // The board said the race was still on, and nobody was running it: the rest
+    // of the grid idled over the line and were all listed as never finishing.
+    const w = new World({ seed: 9 });
+    startRace(w);
+    race(w, 25, INPUT({ throttle: 0.6 }));
+    expect(w.state).toBe('racing');
+    if (how === 'busted') w.concludeLocal('busted');
+    else {
+      w.localRacer.health = 0;
+      w.localRacer.state = 'ride';
+      w.step(DT, INPUT());
+    }
+    expect(w.state).toBe(how);
+
+    let seconds = 0;
+    for (; !w.raceComplete && seconds < 400; seconds += DT) w.step(DT, INPUT());
+    expect(w.rivals.map((r) => r.finishTime)).not.toContain(null);
+    // Because they came home, not because we gave up on them.
+    expect(seconds).toBeLessThan(w.postRaceGrace - 60);
+    expect(w.localRacer.finishTime).toBeNull();
+  });
+
+  it('gives you no time for sliding over the line after you are wasted', () => {
+    // At speed the slide is fifteen metres and more, and getting back on past the
+    // line used to put a finish time against your name under the word WASTED.
+    const w = new World({ seed: 9 });
+    startRace(w);
+    for (const r of w.rivals) r.s = 3000;
+    for (const c of w.traffic.cars) c.s = 1000;
+    Object.assign(w.localRacer, { s: w.raceDistance - 8, lateral: 4.5, speed: 60, health: 0 });
+    w.step(DT, INPUT());
+    expect(w.state).toBe('wasted');
+    for (let t = 0; t < 12; t += DT) w.step(DT, INPUT());
+    expect(w.localRacer.s).toBeGreaterThan(w.raceDistance);
+    expect(w.localRacer.finishTime).toBeNull();
     expect(w.fieldStillRacing).toBe(true);
   });
 
@@ -1178,6 +1240,72 @@ describe('World: a rider owns their own bike', () => {
     expect(w.acceptClaim(them.id, claimAt(Number.NaN, 0), DT)).toBe(false);
   });
 
+  describe('with the nitrous lit', () => {
+    const FLAT_OUT = BIKE.maxSpeed * BIKE.boostMultiplier * BIKE.downhillOverspeed;
+
+    /** Ride somebody else's bike at `speed` for `seconds`; how much of it was believed. */
+    function ride(w: World, them: Racer, speed: number, seconds: number, nitrous: boolean): number {
+      let believed = 0;
+      const ticks = Math.round(seconds * 60);
+      for (let i = 0; i < ticks; i++) {
+        const to = them.s + speed * DT;
+        const held = new Map([[them.id, INPUT({ throttle: 1, nitrous })]]);
+        w.step(DT, INPUT(), held, new Map([[them.id, claimAt(to, them.lateral, speed)]]));
+        if (them.s === to) believed++;
+      }
+      return believed / ticks;
+    }
+    const race = (): { w: World; them: Racer } => {
+      const w = new World({ seed: 61 });
+      startRace(w);
+      for (const car of w.traffic.cars) car.active = false;
+      return { w, them: w.rivals[0] };
+    };
+
+    it('believes the fastest a boosted bike can honestly go, and the run down after', () => {
+      const { w, them } = race();
+      ride(w, them, 80, 0.2, true);
+      expect(ride(w, them, FLAT_OUT, 2, true)).toBe(1);
+      expect(them.firing).toBe(true);
+      expect(ride(w, them, FLAT_OUT, 1, false)).toBe(1);
+    });
+
+    it('does not believe that speed from a rider who never lit it', () => {
+      const { w, them } = race();
+      expect(ride(w, them, FLAT_OUT, 1, false)).toBe(0);
+    });
+
+    it('stops believing a rider whose tank would have run dry', () => {
+      // The button held for ever. The tank is counted here, not taken on trust,
+      // so it buys a tankful and what it takes to slow down again.
+      const { w, them } = race();
+      expect(ride(w, them, FLAT_OUT, NITROUS.burnTime, true)).toBeGreaterThan(0.95);
+      ride(w, them, FLAT_OUT, NITROUS.overrun + 0.1, true);
+      expect(them.nitrousSpent).toBe(true);
+      expect(ride(w, them, FLAT_OUT, 0.5, true)).toBe(0);
+    });
+  });
+
+  it('still counts a claimed rider\'s punch, club and tank', () => {
+    // Moving their own bike is all they do for themselves. Skipping the rest
+    // with it left a guest's arm wound up for ever and never landing.
+    const w = new World({ seed: 61 });
+    startRace(w);
+    for (const car of w.traffic.cars) car.active = false;
+    const [them, victim] = [w.rivals[0], w.rivals[1]];
+    for (const r of w.rivals) r.s = 900;
+    Object.assign(them, { s: 300, lateral: 2, weapon: 'club', weaponTimer: 5, nitrous: 0.5 });
+    expect(w.requestAttackFor(them.id, 1)).toBe(true);
+    for (let i = 0; i < 30; i++) {
+      Object.assign(victim, { s: them.s + 0.5, lateral: 4, speed: 30, state: 'ride' });
+      w.step(DT, INPUT(), new Map([[them.id, INPUT({ throttle: 1 })]]),
+        new Map([[them.id, claimAt(them.s + 0.5, 2, 30)]]));
+    }
+    expect(them.hitsLanded).toBe(1);
+    expect(them.weaponTimer).toBeCloseTo(4.5, 1);
+    expect(them.nitrous).toBeGreaterThan(0.5);
+  });
+
   it('does not simulate a bike it has just been told about', () => {
     const w = new World({ seed: 61 });
     startRace(w);
@@ -1199,5 +1327,111 @@ describe('World: a rider owns their own bike', () => {
     w.step(DT, INPUT({ throttle: 1 }), undefined, claims);
     // A claim about the rider on this screen is not somebody else's to make.
     expect(w.localRacer.s).toBeLessThan(before + 10);
+  });
+
+  /**
+   * Nobody owns the finish line.
+   *
+   * A believed rider is skipped by the integrator, and that is where the line
+   * is checked - so a guest rode over the flag and no machine anywhere ever
+   * said so. No time, no place, the grid held open waiting for them, and a
+   * rider left riding an empty road with no results screen coming.
+   */
+  describe('the line is still the host\'s', () => {
+    /** Walk a claimed rider up to and over the flag. Returns what was raised. */
+    function claimOverTheLine(w: World, them: Racer): SimEvent[] {
+      const events: SimEvent[] = [];
+      // They go down the middle of the road, islands and all.
+      w.obstacles.length = 0;
+      let guard = 0;
+      while (them.s < w.raceDistance + 2 && guard++ < 20000) {
+        const to = Math.min(them.s + 1, w.raceDistance + 2);
+        // Between the two lanes: down the middle there are islands, with trees on.
+        const claims = new Map([[them.id, claimAt(to, w.track.laneAt(4.5, to))]]);
+        const remote = new Map([[them.id, INPUT({ throttle: 1 })]]);
+        events.push(...w.step(DT, INPUT(), remote, claims));
+      }
+      return events;
+    }
+
+    it('calls a claimed rider home, on the host clock', () => {
+      const w = new World({ seed: 61 });
+      startRace(w);
+      const them = w.rivals[0];
+      const events = claimOverTheLine(w, them);
+
+      expect(them.state).toBe('finished');
+      expect(them.finishTime).toBeCloseTo(w.elapsed, 1);
+      expect(events.some((e) => e.type === 'finish' && e.racer === them)).toBe(true);
+      // Which is what puts a time on the board and lets the grid close.
+      expect(w.standingEntries().find((s) => s.name === them.name)!.time)
+        .toBe(them.finishTime);
+    });
+
+    it('stamps them once and does not un-stamp them', () => {
+      const w = new World({ seed: 61 });
+      startRace(w);
+      const them = w.rivals[0];
+      claimOverTheLine(w, them);
+      const called = them.finishTime;
+
+      // Their browser has not heard yet, so the frames still in flight say
+      // they are riding. Taking one wiped the finish out again.
+      let extra = 0;
+      for (let i = 0; i < 30; i++) {
+        const claims = new Map([[them.id, claimAt(them.s + 0.5, 0)]]);
+        const remote = new Map([[them.id, INPUT({ throttle: 1 })]]);
+        extra += w.step(DT, INPUT(), remote, claims)
+          .filter((e) => e.type === 'finish' && e.racer === them).length;
+      }
+      expect(them.state).toBe('finished');
+      expect(them.finishTime).toBe(called);
+      expect(extra).toBe(0);
+    });
+
+    it('does not hand out the flag to a rider who claims it', () => {
+      const w = new World({ seed: 61 });
+      startRace(w);
+      const them = w.rivals[0];
+      const claims = new Map([[them.id, {
+        ...claimAt(them.s + 0.5, 0), state: 'finished' as const,
+      }]]);
+      w.step(DT, INPUT(), new Map([[them.id, INPUT()]]), claims);
+      // Miles short of the line, so saying so changes nothing.
+      expect(them.state).toBe('ride');
+      expect(them.finishTime).toBeNull();
+    });
+
+    it('still calls a rider it is simulating itself', () => {
+      // The other half of the same job. A claim too far off to believe is
+      // refused, that bike goes back to being simulated here, and the line is
+      // reached by the integrator in the ordinary way - so the two paths a
+      // remote rider can take to the flag both end with a time against them.
+      const w = new World({ seed: 61 });
+      startRace(w);
+      const them = w.rivals[0];
+      them.s = w.raceDistance - 8;
+      them.speed = 60;
+
+      let guard = 0;
+      while (them.finishTime == null && guard++ < 600) {
+        // Their browser still has them back at the start, which is exactly the
+        // disagreement that takes the bike off them.
+        const claims = new Map([[them.id, claimAt(90, 0)]]);
+        w.step(DT, INPUT(), new Map([[them.id, INPUT()]]), claims);
+      }
+      expect(them.state).toBe('finished');
+      expect(them.finishTime).not.toBeNull();
+    });
+
+    it('lets the grid close once a claimed rider is home', () => {
+      const w = new World({ seed: 61 });
+      startRace(w);
+      const them = w.rivals[0];
+      claimOverTheLine(w, them);
+      // A rider with no time against their name reads as still out there, and
+      // held the whole field open behind them until the backstop ran out.
+      expect(w.racers.filter((r) => r.finishTime == null)).not.toContain(them);
+    });
   });
 });

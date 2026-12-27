@@ -1,5 +1,8 @@
 // Turning the host's world into something that fits down a wire, and back.
 
+import { BIKE, NITROUS } from '../sim/config';
+import { fillNitrous } from '../sim/nitrous';
+import { isBoosting, knockDown } from '../sim/racer';
 import { CAR_TYPES } from '../sim/traffic';
 import type { Pedestrian } from '../sim/pedestrians';
 import type { Car, Pickup, Racer } from '../sim/types';
@@ -23,6 +26,9 @@ export function captureRacers(racers: readonly Racer[]): RacerSnapshot[] {
     riderPhase: r.riderPhase,
     attackDir: r.attackDir,
     attackTimer: round(r.attackTimer, 2),
+    nitrous: round(r.nitrous, 2),
+    // However they came by it: a clean launch throws the same flame.
+    firing: isBoosting(r),
     place: r.place,
     finishTime: r.finishTime == null ? null : round(r.finishTime, 2),
   }));
@@ -83,11 +89,15 @@ export function capturePickups(pickups: readonly Pickup[]): number[] {
  * One way only: a pickup does not come back, so a guest never needs telling
  * that one has reappeared, and an id missing from a frame means nothing more
  * than that nobody has touched it yet.
+ *
+ * Returns the ones that have only just gone.
  */
-export function applyPickups(pickups: readonly Pickup[], taken: readonly number[]): void {
-  if (!taken.length) return;
+export function applyPickups(pickups: readonly Pickup[], taken: readonly number[]): Pickup[] {
+  if (!taken.length) return [];
   const gone = new Set(taken);
-  for (const p of pickups) if (gone.has(p.id)) p.taken = true;
+  const now = pickups.filter((p) => !p.taken && gone.has(p.id));
+  for (const p of now) p.taken = true;
+  return now;
 }
 
 /**
@@ -201,11 +211,15 @@ export function applyRacers(
     racer.riderPhase = s.riderPhase;
     racer.attackDir = s.attackDir;
     racer.attackTimer = s.attackTimer;
+    racer.nitrous = s.nitrous;
+    racer.firing = s.firing;
     racer.place = s.place;
     racer.finishTime = s.finishTime;
   }
 }
 
+/** How bad a crash was, when all that is known is that there was one. */
+const HEARD_SEVERITY = 0.9;
 /**
  * Seconds of round trip the position of a self-ridden bike is allowed to lag
  * by. Generous: a link this slow is already being reported as poor on the HUD,
@@ -259,6 +273,54 @@ export function reconcileLocalRacer(
   options: ReconcileOptions = {},
 ): void {
   const { snapMetres = 6, rate = 6, owned = false } = options;
+  // How far behind the host's copy of a bike we ride ourselves can be with
+  // nothing wrong: what is covered flat out in the longest delay we put up with.
+  // Not what is covered at the speed we are doing now, or braking for a corner
+  // turns an ordinary delay into a desync and throws us back up the road.
+  const allowed = owned ? Math.max(snapMetres, BIKE.maxSpeed * OWNED_LAG_SECONDS) : snapMetres;
+
+  // Our own crossing, a round trip ahead of the host's word for it.
+  //
+  // The host stamps the line - it owns the clock the board is printed from -
+  // but it cannot have seen us cross until the claim we sent has got there and
+  // a snapshot has come back. Every frame in that gap still says `ride`, and
+  // taking them un-finished us and yanked the bike back behind the flag, over
+  // and over, at the one moment of the race nobody wants to see stutter.
+  //
+  // Held rather than obeyed, and only while the host is merely lagging: a
+  // disagreement bigger than that is a desync, and then the host wins as it
+  // does everywhere else.
+  if (owned && racer.state === 'finished' && snapshot.state === 'ride') {
+    if (Math.abs(snapshot.s - racer.s) <= allowed) return;
+  }
+
+  // Our own fall, the same way.
+  //
+  // We hit the barrier on our own machine, and the host has not heard. Its next
+  // frame said `ride`, from before the wall, and taking that stood us up and put
+  // us back in front of it at full speed, every frame, for good: held to the
+  // barrier with no crash, no way off it and nothing on the screen to say why.
+  //
+  // So falling and getting up are ours once they have begun, wherever we were
+  // told of them from, and a frame that still has us on the ground after we are
+  // back on the bike is an echo. A fresh fall is not one: that says `tumble`.
+  if (owned && Math.abs(snapshot.s - racer.s) <= allowed) {
+    if (racer.state === 'down' && (snapshot.state === 'ride' || snapshot.state === 'down')) {
+      racer.health = snapshot.health;
+      racer.place = snapshot.place;
+      return;
+    }
+    if (racer.state === 'ride' && snapshot.state === 'down' && snapshot.riderPhase !== 'tumble') return;
+  }
+
+  // The host counts our tank too, and it is the host's count that decides
+  // whether it believes how fast we say we are going - so the two must not
+  // drift. Its copy is a round trip old, though, and pulling ours towards that
+  // while either end thinks it is burning would hand back what we had just
+  // spent. They settle up once the valve is shut.
+  if (!racer.firing && !snapshot.firing && racer.nitrousRest > NITROUS.refillDelay) {
+    fillNitrous(racer, (snapshot.nitrous - racer.nitrous) * (1 - Math.exp(-3 * Math.max(0, dt))));
+  }
 
   // The host owns everything that is not our own motion.
   racer.health = snapshot.health;
@@ -268,6 +330,9 @@ export function reconcileLocalRacer(
   racer.finishTime = snapshot.finishTime;
 
   const wasRiding = racer.state === 'ride';
+  // Told that we are down, go down properly. How far we are thrown and how long we
+  // lie there are not in a frame, and without them the tumble is over as it begins.
+  if (wasRiding && snapshot.state === 'down') knockDown(racer, HEARD_SEVERITY);
   racer.state = snapshot.state;
   racer.riderPhase = snapshot.riderPhase;
 
@@ -297,11 +362,10 @@ export function reconcileLocalRacer(
    * rider backwards continuously on any real connection: the harder the link,
    * the worse the rubber-band.
    *
-   * So the allowance is made from the speed we are actually doing. What is
-   * left catches a genuine disagreement - the host refusing our claims and
-   * simulating us somewhere else - which no amount of latency explains.
+   * So `allowed` makes room for that. What is left catches a genuine
+   * disagreement - the host refusing our claims and simulating us somewhere
+   * else - which no amount of latency explains.
    */
-  const allowed = owned ? Math.max(snapMetres, racer.speed * OWNED_LAG_SECONDS) : snapMetres;
   if (error > allowed) {
     racer.s = snapshot.s;
     racer.lateral = snapshot.lateral;
@@ -347,6 +411,8 @@ export function lerpRacers(
       state: a.state,
       riderPhase: a.riderPhase,
       attackDir: a.attackDir,
+      nitrous: a.nitrous + (b.nitrous - a.nitrous) * k,
+      firing: a.firing,
       // A swing that is already under way runs down smoothly; one that has
       // only just started belongs to the frame it started in.
       attackTimer: b.attackTimer > a.attackTimer
@@ -376,6 +442,8 @@ export class SnapshotBuffer {
   private held: Held[] = [];
   private lastSeq = -1;
   private lastArrivalMs: number | null = null;
+  /** When we began waiting for a race's first frame. Null if we never have. */
+  private waitingSinceMs: number | null = null;
   /** Smoothed spread of arrival times, in seconds. */
   private arrivalJitter = 0;
   private adaptiveDelay: number;
@@ -413,11 +481,16 @@ export class SnapshotBuffer {
     return this.adaptiveDelay;
   }
 
-  /** Milliseconds since the last frame landed. Infinity before the first. */
+  /**
+   * How long the host has been quiet, in milliseconds: since its last frame, or
+   * since the race began if it has yet to send one. Infinity if there is no race.
+   *
+   * Nobody's first frame can be there before they are. Calling that a silence
+   * without end put CONNECTION LOST up at the start of every guest's race.
+   */
   ageMs(localNowMs: number): number {
-    const newest = this.held.at(-1);
-    if (!newest) return Infinity;
-    return Math.max(0, localNowMs - newest.localAtMs);
+    const since = this.held.at(-1)?.localAtMs ?? this.waitingSinceMs;
+    return since === null ? Infinity : Math.max(0, localNowMs - since);
   }
 
   /**
@@ -430,9 +503,10 @@ export class SnapshotBuffer {
    * previous race's clock, which reads minutes ahead of the one starting, and
    * a buffer is drained by comparing those clocks.
    */
-  clear(): void {
+  clear(localNowMs: number): void {
     this.held = [];
     this.lastArrivalMs = null;
+    this.waitingSinceMs = localNowMs;
   }
 
   /** Take a frame. Out-of-order and duplicate frames are dropped. */
@@ -493,7 +567,13 @@ export class SnapshotBuffer {
 
     const oldest = this.held[0]!;
     // Starved or stalled: hold the nearest frame rather than inventing motion.
-    if (target <= oldest.message.time) return oldest.message;
+    // Before the flag they all read nought, so that is the last of them: the first
+    // had the lights half a second behind the host's.
+    if (target <= oldest.message.time) {
+      let nearest = 0;
+      while (this.held[nearest + 1]?.message.time === oldest.message.time) nearest++;
+      return this.held[nearest]!.message;
+    }
     if (target >= newest.message.time) return newest.message;
 
     for (let i = this.held.length - 1; i > 0; i--) {

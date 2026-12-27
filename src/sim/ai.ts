@@ -3,18 +3,28 @@
 // Each AI re-plans its target lane a few times a second (staggered per rider so
 // the cost is spread across frames) and steers toward it in between.
 
-import { RIVALS, TRACK, BIKE, POLICE } from './config';
+import { RIVALS, TRACK, BIKE, NITROUS, POLICE } from './config';
 import { clamp } from './mathx';
+import { corneringDrift, steerAuthority } from './physics';
+import { smoothstep } from './centreline';
 import { isRiding, speedCap } from './racer';
 import { canAttack, startAttack } from './combat';
 import type { TrafficSystem } from './traffic';
 import type { AiState, Racer, RacerInput, Rng } from './types';
 import type { Track } from './track';
 
-const LANE_CANDIDATES = [-7.2, -4.6, -2.1, 0, 2.1, 4.6, 7.2];
+/** The two at the ends are the third lane of an expressway, and elsewhere the second. */
+const LANE_CANDIDATES = [-11.25, -7.2, -4.6, -2.1, 0, 2.1, 4.6, 7.2, 11.25];
 const PLAN_INTERVAL = 0.22;
 /** How far ahead the AI reads the road layout, in metres. */
 const LOOKAHEAD = 110;
+/** How far up the road, in seconds, the AI reads the pace and the line. */
+const REACTION = 0.12;
+/**
+ * Below this pace a stretch is a corner and the line through it matters; above
+ * the second it is a straight and any lane is as good as another.
+ */
+const CORNER_PACE = [34, 62] as const;
 
 /**
  * Where a patrol pulls in beside a rider who has gone down: off to their
@@ -52,6 +62,7 @@ export function copParkInput(cop: Racer, targetS: number, targetLateral: number)
     steer,
     attackLeft: false,
     attackRight: false,
+    nitrous: false,
   };
 }
 
@@ -71,6 +82,7 @@ export function createAiState(rng: Rng): AiState {
     planTimer: rng.range(0, PLAN_INTERVAL),
     desiredLateral: 0,
     braking: 0,
+    nitrous: false,
     attackUrge: 0,
     giveUpTimer: 0,
     bustProgress: 0,
@@ -82,7 +94,7 @@ export function createAiState(rng: Rng): AiState {
 function clearAhead(s: number, lateral: number, traffic: TrafficSystem): number {
   let best = 120;
   for (const car of traffic.cars) {
-    if (!car.active) continue;
+    if (!car.active || traffic.isElsewhere(car)) continue;
     if (Math.abs(car.lateral - lateral) > 2.6) continue;
     const gap = car.s - s;
     if (gap < -6 || gap > 120) continue;
@@ -108,14 +120,21 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
   // put the AI's idea of a clear lane metres away from where the cars are.
   const median = track.medianAt(r.s);
   const ahead = Math.max(median, track.medianAt(r.s + LOOKAHEAD));
-  const edge = track.edgeAt(r.s);
   // Commit to the side already being ridden; near the middle, take the right,
   // which is the side the race runs on.
   const committed = ahead > 0 ? (r.lateral < -3 ? -1 : 1) : 0;
 
-  for (const base of LANE_CANDIDATES) {
-    const cand = base + Math.sign(base) * median;
-    if (Math.abs(cand) > edge - 1.2) continue;
+  // Round a corner there is a right place to be. It joins the other lanes as
+  // one more to choose between, so a car sitting on it still sends them wide.
+  const cornering = 1 - smoothstep(
+    (track.pace.speedAt(r.s + r.speed * 0.5) - CORNER_PACE[0]) / (CORNER_PACE[1] - CORNER_PACE[0]),
+  );
+  const line = track.pace.lineAt(r.s + r.speed * 0.35);
+  const usual = LANE_CANDIDATES.length;
+
+  for (let i = 0; i < usual + (cornering > 0 ? 1 : 0); i++) {
+    const cand = i < usual ? track.laneAt(LANE_CANDIDATES[i], r.s) : line;
+    if (cand > track.edgeAt(r.s, 1) - 1.2 || -cand > track.edgeAt(r.s, -1) - 1.2) continue;
     if (median > 0 && Math.abs(cand) < median + 1.2) continue;
     if (committed !== 0 && Math.sign(cand) !== committed && Math.abs(cand) > 0.5) continue;
     let score = clearAhead(r.s, cand, traffic);
@@ -123,6 +142,7 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
     score -= Math.abs(cand - r.lateral) * 1.6;
     // Cars coming the other way live on the left; rivals prefer the right half.
     if (cand < -1) score -= 12;
+    score -= Math.abs(cand - line) * 7 * cornering;
 
     if (r.kind === 'cop') {
       score -= Math.abs(cand - world.chased.lateral) * 6;
@@ -138,7 +158,45 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
     }
   }
   ai.desiredLateral = bestLateral;
-  ai.braking = clearAhead(r.s, r.lateral, traffic) < 26 ? 1 : 0;
+  const clear = clearAhead(r.s, r.lateral, traffic);
+  ai.braking = clear < 26 ? 1 : 0;
+  ai.nitrous = Math.min(clear, clearAhead(r.s, bestLateral, traffic)) >= NITROUS.aiRoom
+    && worthLighting(r, world);
+}
+
+/**
+ * Can everything as far as they need be ridden with it lit? The pace already
+ * allows for slowing down to the next corner, so this is all there is to ask.
+ */
+function straightAhead(r: Racer, track: Track): boolean {
+  for (let m = 0; m <= NITROUS.aiRoom; m += 22) {
+    if (track.pace.speedAt(r.s + m) < BIKE.maxSpeed * BIKE.boostMultiplier) return false;
+  }
+  return true;
+}
+
+/**
+ * Is there anybody to use it on, and road to use it in?
+ *
+ * Decided with the lane rather than every tick, so a rider lights it and stays
+ * on it instead of flickering over the edge of one of these rules.
+ */
+function worthLighting(r: Racer, world: AiWorldView): boolean {
+  if (r.nitrousSpent || (!r.firing && r.nitrous < NITROUS.aiLight)) return false;
+  if (world.track.isOffRoad(r.lateral, r.s) || !straightAhead(r, world.track)) return false;
+
+  const behind = world.chased.s - r.s;
+  if (r.kind === 'cop') return isRiding(world.chased) && behind > NITROUS.copGap;
+  // The rest of the field is there to be raced. One that lights it to vanish
+  // over the horizon is one you never see again.
+  if (r !== world.chased && behind < -NITROUS.aiLead) return false;
+  return world.racers.some((other) => {
+    if (other === r || !isRiding(other)) return false;
+    const gap = other.s - r.s;
+    return gap > 0
+      ? gap > NITROUS.aiClose && gap < NITROUS.aiChase
+      : gap > -NITROUS.aiEscape;
+  });
 }
 
 /** Rubber banding keeps the pack in play without making it obvious. */
@@ -175,6 +233,7 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
     steer: 0,
     attackLeft: false,
     attackRight: false,
+    nitrous: false,
   };
   const ai = r.ai;
   if (!ai || !isRiding(r)) return input;
@@ -201,20 +260,31 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
   } else {
     targetSpeed = cap * clamp(catchupScale(r, world.chased), 0.82, 1.12);
   }
+  // Nobody goes into a corner faster than it can be ridden. The quicker the
+  // rider the nearer they cut it.
+  const [careful, brave] = RIVALS.corner;
+  const nerve = r.kind === 'cop' ? brave : clamp(r.speedScale, careful, brave);
+  const safe = world.track.pace.speedAt(r.s + r.speed * REACTION) * nerve;
+  targetSpeed = Math.min(targetSpeed, safe);
   input.throttle = r.speed < targetSpeed ? 1 : 0.35;
   input.brake = ai.braking && r.speed > 30 ? 0.55 : 0;
+  if (r.speed > safe) {
+    input.throttle = 0;
+    input.brake = Math.max(input.brake, clamp((r.speed - safe) / 4, 0.15, 1));
+  }
+  input.nitrous = ai.nitrous && input.brake === 0;
 
   // --- steering ----------------------------------------------------------
   let desired = ai.desiredLateral;
   if (r.kind === 'cop') {
     // Follow the player onto whichever side of a fork they took.
-    const edge = world.track.edgeAt(r.s) - 1;
-    desired = clamp(world.chased.lateral, -edge, edge);
+    const { track } = world;
+    desired = clamp(world.chased.lateral, 1 - track.edgeAt(r.s, -1), track.edgeAt(r.s, 1) - 1);
   }
-  // Counter the corner so the AI does not drift off the outside of every bend.
-  const drift = world.track.curvatureAt(r.s) * r.speed * r.speed * 0.23 * BIKE.driftFactor;
-  const correction = (desired - r.lateral) * 0.65 - drift * 0.09;
-  input.steer = clamp(correction / 6, -1, 1);
+  // Hold the bike against the corner first, then steer for the lane.
+  const bend = world.track.curvatureAt(r.s) / world.track.stretch(r.s, r.lateral);
+  const hold = -corneringDrift(bend, r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
+  input.steer = clamp(hold + (desired - r.lateral) * 0.13, -1, 1);
 
   // --- violence -----------------------------------------------------------
   const aggression = r.kind === 'cop' ? 1.4 : r.aggression * world.aggressionScale;

@@ -5,10 +5,16 @@ import type { DifficultyKey } from '../../src/sim/types';
 // runtime) means these tests fail to compile if that API ever changes.
 import type {} from '../../src/main';
 
+/** Without a graphics card the full picture takes seconds a frame: see playwright.config.ts. */
+const PLAIN = process.env.CI || process.env.SOFTWARE_GL || process.platform !== 'darwin' ? '&quality=low' : '';
+
+/** Where the game is, with these flags. */
+export const gameAt = (flags: string): string => `/?${flags}${PLAIN}`;
+
 export async function gotoGame(page: Page): Promise<void> {
   // Online is on by default now; these specs are not about it, and without
   // opting out every run would open real rooms on the live database.
-  await page.goto('/?offline=1');
+  await page.goto(gameAt('offline=1'));
   // Wait for the renderer to finish loading textures and models.
   await page.waitForFunction(() => window.motorush?.ready() === true, null, { timeout: 45_000 });
   await page.waitForFunction(() => window.motorush?.mode() === 'menu');

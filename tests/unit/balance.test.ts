@@ -4,6 +4,7 @@
 // drifts in feel.
 
 import { describe, it, expect } from 'vitest';
+import { NEUTRAL_INPUT } from '../../src/sim/physics';
 import { World } from '../../src/sim/world';
 import { aiInput, createAiState } from '../../src/sim/ai';
 import type { DifficultyKey } from '../../src/sim/types';
@@ -40,7 +41,7 @@ function sweep(difficulty: DifficultyKey): Summary {
     w.player.ai = createAiState(w.rng);
     let guard = 0;
     while (w.state === 'countdown' && guard++ < 1000) {
-      w.step(DT, { throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false });
+      w.step(DT, { ...NEUTRAL_INPUT, throttle: 1 });
     }
     while (w.state === 'racing' && guard++ < 60 * 600) {
       for (const e of w.step(DT, aiInput(w.player, w, DT))) {

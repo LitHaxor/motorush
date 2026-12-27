@@ -44,6 +44,10 @@ export interface LobbyView {
   riders: LobbyRider[];
   /** Only the owner gets a start button. */
   youAreHost: boolean;
+  /** There are riders about, but on a newer version of the game than this one. */
+  missedNewer: boolean;
+  /** What the owner picked, which is what everybody races at. */
+  difficulty: string;
   /** Total seats on the grid; the rest are bots. */
   gridSize: number;
 }
@@ -228,6 +232,7 @@ export class Screens {
       this.callbacks.onOnline('join', { ...settle(), code });
     };
     $('btn-join').addEventListener('click', join);
+    $('btn-reload').addEventListener('click', () => window.location.reload());
     codeField.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') join();
     });
@@ -267,9 +272,15 @@ export class Screens {
     this.setOnlineNote(available ? '' : reason);
   }
 
-  /** A message under the online buttons - a bad code, a room that was full. */
-  setOnlineNote(text: string): void {
+  /**
+   * A message under the online buttons - a bad code, a room that was full.
+   *
+   * `reload` puts a button under it, for when a fresh copy of the game is the
+   * answer: a phone's full-screen browser may have no reload of its own.
+   */
+  setOnlineNote(text: string, { reload = false } = {}): void {
     $('online-note').textContent = text;
+    $('btn-reload').hidden = !reload;
   }
 
   private wireLobby(): void {
@@ -280,8 +291,10 @@ export class Screens {
   /** Draw the room: its code, who is on the grid, and whose move it is. */
   showLobby(view: LobbyView): void {
     $('lobby-code').textContent = view.code || '----';
-    $('lobby-hint').textContent = view.youAreHost
-      ? 'Read the code out to a friend, then start when you are ready.'
+    const alone = view.riders.length === 1;
+    $('lobby-hint').textContent =
+      view.missedNewer && alone ? 'Other riders are on a newer version. Reload the page to race them.'
+      : view.youAreHost ? 'Read the code out to a friend, then start when you are ready.'
       : 'Waiting for the room owner to start.';
 
     const rows = [];
@@ -309,7 +322,7 @@ export class Screens {
 
     const humans = view.riders.length;
     $('lobby-status').textContent =
-      humans === 1 ? 'JUST YOU SO FAR' : `${humans} RIDERS IN THE ROOM`;
+      `${humans === 1 ? 'JUST YOU SO FAR' : `${humans} RIDERS IN THE ROOM`} · ${view.difficulty}`;
 
     $('btn-launch').hidden = !view.youAreHost;
     this.show('lobby');
@@ -320,6 +333,17 @@ export class Screens {
     $('btn-restart-pause').addEventListener('click', () => this.callbacks.onRestart());
     $('btn-pause-lobby').addEventListener('click', () => this.callbacks.onBackToLobby());
     $('btn-quit').addEventListener('click', () => this.callbacks.onQuit());
+    $('btn-blind-reload').addEventListener('click', () => window.location.reload());
+  }
+
+  /**
+   * Whether there is any picture to go back to. While there is not, a reload takes
+   * the place of riding on: it is the cure if the graphics do not come back.
+   */
+  setBlind(blind: boolean): void {
+    $('blind-note').hidden = !blind;
+    $('btn-blind-reload').hidden = !blind;
+    $('btn-resume').hidden = blind;
   }
 
   /**
@@ -402,6 +426,11 @@ export class Screens {
     for (const [key, id] of Object.entries(SCREEN_IDS)) {
       $(id).hidden = key !== name;
     }
+  }
+
+  /** Whether there is a ride on film behind the menu, in place of the painting. */
+  setFilm(on: boolean): void {
+    document.body.classList.toggle('is-film', on);
   }
 
   hideAll(): void {

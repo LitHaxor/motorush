@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 4173;
+/** No graphics card to draw with. */
+const SOFTWARE = !!process.env.CI || !!process.env.SOFTWARE_GL || process.platform !== 'darwin';
 const baseURL = `http://localhost:${PORT}`;
 
 export default defineConfig({
@@ -20,13 +22,12 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     launchOptions: {
-      // Headless Chromium needs a software GL backend to run WebGL in CI.
-      args: [
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-        '--disable-lcd-text',
-      ],
+      // On a machine with a graphics card, on that. The full picture is far more
+      // than can be drawn without one, so where there is none, as in CI, the specs
+      // ask for the plain one (see helpers.ts).
+      args: SOFTWARE
+        ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-lcd-text']
+        : ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--disable-lcd-text'],
     },
   },
 

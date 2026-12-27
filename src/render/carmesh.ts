@@ -1,17 +1,26 @@
-// Traffic vehicles. Boxy on purpose - they read clearly at 250 km/h, which is
-// the only angle anyone will ever see them from.
+// Traffic: what a vehicle is to the rest of the game, and plain boxy ones for when
+// the real ones (carmodel.ts) have not loaded.
 
 import * as THREE from 'three';
 import { makeGlowTexture } from './textures';
 import type { CarType } from '../sim/types';
-import { instantiateScaled, type LoadedModel } from './models';
+import { createCarFromModel } from './carmodel';
+import type { Herd } from './fleet';
 
 export interface CarRig {
   root: THREE.Group;
-  /** Kept so a recycled car can change colour without rebuilding meshes. */
+  /** What a plain car is painted with. A real one has no material of its own. */
   bodyMat: THREE.MeshStandardMaterial | null;
   type: CarType;
   headlights: THREE.Sprite[];
+  /** How hard it is braking, 0 to 1, for the glow behind it. */
+  braking: number;
+  /** Give a recycled car another colour. */
+  paint(colour: number): void;
+  /** Knock it in here, this deep, in its own space. Nothing, to beat it out again. */
+  dent?(at: THREE.Vector3 | null, depth?: number): void;
+  /** Told every frame how far it has rolled, in metres, and how hard it is braking. */
+  drive(rolled: number, brake: number): void;
   dispose(): void;
 }
 
@@ -52,64 +61,8 @@ const getGlow = (): THREE.Texture => (glowTex ??= makeGlowTexture({ color: '255,
  * Build a vehicle for the given type. Authored facing -Z, same as the bikes,
  * so oncoming cars just get rotated 180 degrees.
  */
-/**
- * Kenney's car kit is authored facing +Z; our world drives along -Z, so the
- * imported body gets spun around to match the bikes.
- */
-const MODEL_YAW = Math.PI;
-
-/** Build a vehicle from a loaded glTF model, scaled to the sim's dimensions. */
-export function createCarFromModel(model: LoadedModel, type: CarType): CarRig {
-  const root = new THREE.Group();
-  root.name = `car-${type.key}-${model.name}`;
-
-  const body = instantiateScaled(model, {
-    length: type.length,
-    width: type.width,
-    height: type.height,
-  });
-  body.rotation.y = MODEL_YAW;
-  body.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (m.isMesh) {
-      m.castShadow = true;
-      m.receiveShadow = true;
-    }
-  });
-  root.add(body);
-
-  // Kenney bodies have lamps modelled but no glow, so add our own.
-  const materials: THREE.Material[] = [];
-  const headlights: THREE.Sprite[] = [];
-  for (const sx of [-1, 1]) {
-    const glow = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: getGlow(),
-        color: 0xfff0cc,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    glow.scale.set(0.66, 0.66, 1);
-    glow.position.set(sx * (type.width / 2 - 0.32), type.height * 0.42, -type.length / 2 - 0.05);
-    root.add(glow);
-    headlights.push(glow);
-    materials.push(glow.material);
-  }
-
-  return {
-    root,
-    bodyMat: null,
-    type,
-    headlights,
-    dispose() {
-      for (const m of materials) m.dispose();
-    },
-  };
-}
-
-export function createCarMesh(type: CarType, color: number): CarRig {
+export function createCarMesh(type: CarType, color: number, model?: Herd): CarRig {
+  if (model) return createCarFromModel(model, type, color);
   const root = new THREE.Group();
   root.name = `car-${type.key}`;
   const { length, width, height } = type;
@@ -212,6 +165,13 @@ export function createCarMesh(type: CarType, color: number): CarRig {
     bodyMat,
     type,
     headlights,
+    braking: 0,
+    paint: (colour) => void bodyMat.color.setHex(colour),
+    // Its lamps are one material shared by every plain car, and its wheels are
+    // featureless, so there is nothing to show for either but the glow.
+    drive(_rolled, brake) {
+      this.braking = brake;
+    },
     dispose() {
       for (const m of materials) m.dispose();
     },

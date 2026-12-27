@@ -5,7 +5,7 @@
 // that: a bright hairline of sky ran the length of every divider.
 
 import { describe, it, expect } from 'vitest';
-import { Band, ribbonGeometry, withKerbFaces } from '../../src/render/roadmesh';
+import { Band, island, ribbonGeometry, withKerbFaces } from '../../src/render/roadmesh';
 import { Track } from '../../src/sim/track';
 
 const lateralOf = (band: Band, s: number) =>
@@ -108,5 +108,32 @@ describe('ribbonGeometry', () => {
       expect(pos.getX(r * cols)).toBeCloseTo(pos.getX(r * cols + 1), 6);
       expect(pos.getZ(r * cols)).toBeCloseTo(pos.getZ(r * cols + 1), 6);
     }
+  });
+});
+
+describe('the island down the middle', () => {
+  it('closes the gap from where the tarmac first parts', () => {
+    // It lay flat, below the road and with no sides, until it was ten centimetres
+    // wide. You could see under the far lane from the saddle for the length of that.
+    const track = new Track({
+      seed: 7, length: 1200, divided: [{ from: 300, to: 800, fork: false, halfWidth: 1.7 }],
+    });
+    const { bands, height } = island(track);
+    const geo = ribbonGeometry(track, bands, 6, height, 0.5);
+    const at = geo.getAttribute('position');
+    const uv = geo.getAttribute('uv');
+    let slivers = 0;
+    for (let r = 0; r < at.count / bands.length; r++) {
+      const s = uv.getY(r * bands.length) * 6;
+      const half = track.medianAt(s);
+      if (half < 1e-5) continue;
+      if (half < 0.05) slivers++;
+      const road = track.sampleAt(s).y;
+      for (const [face, top] of [[0, 1], [bands.length - 1, bands.length - 2]]) {
+        expect(at.getY(r * bands.length + top), `top at ${s} m`).toBeGreaterThan(road + 0.001);
+        expect(at.getY(r * bands.length + face), `foot at ${s} m`).toBeLessThan(road - 0.001);
+      }
+    }
+    expect(slivers).toBeGreaterThan(10);
   });
 });

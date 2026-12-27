@@ -1,48 +1,21 @@
-// Loads the CC0 glTF props (Kenney kits) and turns them into something the
-// renderer can use cheaply: instanced parts for the roadside, clonable groups
-// for traffic.
+// Loads every model there is a file for: the CC0 roadside props (Kenney's nature
+// kit), turned into instanced parts, and the bike, rider and traffic that
+// tools/models builds.
 //
 // Like the textures, this degrades gracefully - if a model fails to load the
 // caller falls back to primitives and the game still runs.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadBody, loadDetail, type Body } from './bodywork';
+import { download, HASTY } from './download';
+import { bikeHerd } from './bikemodel';
+import { CAR_MODELS, carHerd } from './carmodel';
+import { type BikeHerd, Fleet, type Herd, RiderHerd } from './fleet';
+import { loadCrowd, type CrowdKit } from './crowd';
 
-/**
- * The roadside roster. Conifers dominate deliberately - they suit the setting
- * and give the long sightlines their vertical rhythm - with broadleaf types
- * mixed in so the verge is not a monoculture.
- */
-export const TREE_MODELS = [
-  // Conifers
-  'tree_pineTallA', 'tree_pineTallB', 'tree_pineTallC', 'tree_pineTallD',
-  'tree_pineTallA_detailed', 'tree_pineTallB_detailed',
-  'tree_pineTallC_detailed', 'tree_pineTallD_detailed',
-  'tree_pineRoundA', 'tree_pineRoundB', 'tree_pineRoundC',
-  'tree_pineRoundD', 'tree_pineRoundE', 'tree_pineRoundF',
-  'tree_pineDefaultA', 'tree_pineDefaultB',
-  'tree_pineGroundA', 'tree_pineGroundB',
-  'tree_pineSmallA', 'tree_pineSmallB', 'tree_pineSmallC', 'tree_pineSmallD',
-  // Broadleaf
-  'tree_default', 'tree_default_dark',
-  'tree_detailed', 'tree_detailed_dark',
-  'tree_oak', 'tree_oak_dark',
-  'tree_tall', 'tree_thin', 'tree_fat', 'tree_simple', 'tree_small', 'tree_cone',
-] as const;
-
-/** Index into TREE_MODELS at which the broadleaf types start. */
-export const FIRST_BROADLEAF = 22;
-
+/** What boulders are carved from: see boulders.ts. */
 export const ROCK_MODELS = ['rock_largeA', 'rock_smallB', 'rock_tallC'] as const;
-
-/** Traffic models, keyed by the sim's CarType.key. */
-export const CAR_MODELS: Record<string, string[]> = {
-  sedan: ['sedan', 'taxi', 'suv'],
-  hatch: ['hatchback-sports', 'sedan'],
-  van: ['van', 'delivery'],
-  truck: ['truck', 'delivery'],
-  bus: ['truck', 'van'],
-};
 
 /** One drawable piece of a model, with its transform baked relative to the root. */
 export interface ModelPart {
@@ -61,9 +34,16 @@ export interface LoadedModel {
 }
 
 export interface ModelLibrary {
-  trees: LoadedModel[];
   rocks: LoadedModel[];
-  cars: Map<string, LoadedModel>;
+  /** The real bikes and riders, or null for the built ones. */
+  bike: BikeHerd | null;
+  rider: RiderHerd | null;
+  /** Everybody on the pavement, or null for the plain figures. */
+  crowd: CrowdKit | null;
+  /** Whichever of the vehicles loaded, by the names in CAR_MODELS. */
+  cars: Map<string, Herd>;
+  /** All of those, for drawing. */
+  fleet: Fleet;
   ok: boolean;
   dispose(): void;
 }
@@ -103,65 +83,77 @@ function flatten(root: THREE.Object3D, name: string): LoadedModel {
   return { name, parts, box, size, scene: root as THREE.Group };
 }
 
-function load(loader: GLTFLoader, url: string, name: string): Promise<LoadedModel> {
-  return new Promise((resolve, reject) => {
-    loader.load(
-      url,
-      (gltf) => {
-        const model = flatten(gltf.scene, name);
-        for (const p of model.parts) {
-          const mat = p.material as THREE.MeshStandardMaterial;
-          // Kenney kits ship unlit-ish materials; nudge them toward the game's
-          // lighting so they sit in the scene properly.
-          if (mat.isMeshStandardMaterial) {
-            mat.roughness = Math.min(1, (mat.roughness ?? 1) * 0.9 + 0.25);
-            mat.metalness = Math.min(mat.metalness ?? 0, 0.15);
-            if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
-          }
-        }
-        resolve(model);
-      },
-      undefined,
-      () => reject(new Error(`failed to load ${url}`)),
-    );
-  });
+async function load(loader: GLTFLoader, url: string, name: string): Promise<LoadedModel> {
+  const file = await download(url, HASTY);
+  const model = flatten((await loader.parseAsync(await file.arrayBuffer(), '')).scene, name);
+  for (const p of model.parts) {
+    const mat = p.material as THREE.MeshStandardMaterial;
+    // Kenney kits ship unlit-ish materials; nudge them toward the game's
+    // lighting so they sit in the scene properly.
+    if (mat.isMeshStandardMaterial) {
+      mat.roughness = Math.min(1, (mat.roughness ?? 1) * 0.9 + 0.25);
+      mat.metalness = Math.min(mat.metalness ?? 0, 0.15);
+      if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+    }
+  }
+  return model;
 }
 
-export async function loadModels(): Promise<ModelLibrary> {
-  const loader = new GLTFLoader();
-  const empty: ModelLibrary = {
-    trees: [], rocks: [], cars: new Map(), ok: false, dispose() {},
-  };
+/** A model the game can do without, and says so in the console if it has to. */
+async function optional(url: string): Promise<Body | null> {
   try {
-    const [trees, rocks, cars] = await Promise.all([
-      Promise.all(TREE_MODELS.map((n) => load(loader, `/models/nature/${n}.glb`, n))),
-      Promise.all(ROCK_MODELS.map((n) => load(loader, `/models/nature/${n}.glb`, n))),
-      (async () => {
-        const names = [...new Set(Object.values(CAR_MODELS).flat())];
-        const loaded = await Promise.all(names.map((n) => load(loader, `/models/cars/${n}.glb`, n)));
-        return new Map(loaded.map((m) => [m.name, m]));
-      })(),
-    ]);
+    return await loadBody(url);
+  } catch (err) {
+    console.warn(`[motorush] ${url} unavailable, building a plain one instead`, err);
+    return null;
+  }
+}
 
-    const all = [...trees, ...rocks, ...cars.values()];
-    return {
-      trees,
-      rocks,
-      cars,
-      ok: true,
-      dispose() {
-        for (const m of all) {
-          for (const p of m.parts) {
-            p.geometry.dispose();
-            p.material.dispose();
-          }
-        }
-      },
-    };
+async function loadRocks(): Promise<LoadedModel[] | null> {
+  const loader = new GLTFLoader();
+  try {
+    return await Promise.all(ROCK_MODELS.map((n) => load(loader, `/models/nature/${n}.glb`, n)));
   } catch (err) {
     console.warn('[motorush] glTF props unavailable, falling back to primitives', err);
-    return empty;
+    return null;
   }
+}
+
+/** Everything loads side by side, and anything missing costs only itself. */
+export async function loadModels(): Promise<ModelLibrary> {
+  const names = [...new Set(Object.values(CAR_MODELS).flat())];
+  const [rocks, bike, rider, crowd, vehicles] = await Promise.all([
+    loadRocks(),
+    optional('/models/bike/bike.glb'),
+    optional('/models/people/rider.glb'),
+    loadCrowd(),
+    Promise.all(names.map((n) => optional(`/models/traffic/${n}.glb`))),
+    loadDetail(),
+  ]);
+  const cars = new Map(names.flatMap((n, i): [string, Herd][] => (vehicles[i] ? [[n, carHerd(vehicles[i])]] : [])));
+  const bikes = bike && bikeHerd(bike);
+  const riders = rider && new RiderHerd(rider);
+  const fleet = new Fleet([bikes, riders, ...cars.values()].filter((h) => h !== null));
+  return {
+    rocks: rocks ?? [],
+    bike: bikes,
+    rider: riders,
+    crowd,
+    cars,
+    fleet,
+    ok: rocks !== null,
+    dispose() {
+      for (const m of rocks ?? []) {
+        for (const p of m.parts) {
+          p.geometry.dispose();
+          p.material.dispose();
+        }
+      }
+      fleet.dispose();
+      for (const b of [bike, rider, ...vehicles]) b?.dispose();
+      crowd?.dispose();
+    },
+  };
 }
 
 /**
@@ -190,65 +182,4 @@ export function instanceModel(
     out.push(inst);
   }
   return out;
-}
-
-export interface BoxDims {
-  length: number;
-  width: number;
-  height: number;
-}
-
-/**
- * How to fit a model to a target bounding box.
- *
- * Two traps here, both of which made the traffic look wrong:
- *
- * 1. Which axis the length runs along is not consistent across asset kits, so
- *    we take the longer horizontal axis and rotate if it was X.
- * 2. Low-poly kits draw stubby cars - Kenney's sedan is 2.55 long by 1.5 wide,
- *    a 1.7:1 ratio, where a real one is nearer 2.5:1. Scaling uniformly by
- *    length therefore inflates the width and height by the same 1.8x and you
- *    get a car taller than the rider. Scaling each axis to the simulation's
- *    own dimensions fixes that, and has the bonus that what you see is exactly
- *    the box you collide with.
- */
-export function fitToBox(
-  size: { x: number; y: number; z: number },
-  target: BoxDims,
-): { scale: THREE.Vector3; rotateY: number } {
-  const lengthAlongX = size.x > size.z;
-  const modelLength = Math.max(0.001, lengthAlongX ? size.x : size.z);
-  const modelWidth = Math.max(0.001, lengthAlongX ? size.z : size.x);
-  const modelHeight = Math.max(0.001, size.y);
-
-  const alongLength = target.length / modelLength;
-  const alongWidth = target.width / modelWidth;
-  const alongHeight = target.height / modelHeight;
-
-  // Scale is expressed in the model's own axes, before any rotation.
-  const scale = lengthAlongX
-    ? new THREE.Vector3(alongLength, alongHeight, alongWidth)
-    : new THREE.Vector3(alongWidth, alongHeight, alongLength);
-
-  return { scale, rotateY: lengthAlongX ? Math.PI / 2 : 0 };
-}
-
-/** Clone a model into a fresh group, sized to the given bounding box. */
-export function instantiateScaled(model: LoadedModel, target: BoxDims): THREE.Group {
-  const group = new THREE.Group();
-  const { scale, rotateY } = fitToBox(model.size, target);
-
-  const clone = model.scene.clone(true);
-  clone.scale.copy(scale);
-  // Sit the model on the ground and centre it on its own footprint.
-  clone.position.y = -model.box.min.y * scale.y;
-  clone.position.x = -((model.box.min.x + model.box.max.x) / 2) * scale.x;
-  clone.position.z = -((model.box.min.z + model.box.max.z) / 2) * scale.z;
-
-  // Rotate after centring, so the long axis ends up running down the road.
-  const oriented = new THREE.Group();
-  oriented.rotation.y = rotateY;
-  oriented.add(clone);
-  group.add(oriented);
-  return group;
 }

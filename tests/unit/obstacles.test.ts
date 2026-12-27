@@ -5,7 +5,8 @@ import { TRACK } from '../../src/sim/config';
 import type { RacerInput } from '../../src/sim/types';
 
 const INPUT = (over: Partial<RacerInput> = {}): RacerInput => ({
-  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...over,
+  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+  nitrous: false, ...over,
 });
 
 describe('roadside obstacles', () => {
@@ -58,7 +59,7 @@ describe('hitting a tree', () => {
     r.speed = 50;
     r.s = 100;
     r.lateral = 14;
-    const events = collideObstacles([r], treeAt(100, 14), 100);
+    const events = collideObstacles([r], treeAt(100, 14));
     expect(events).toHaveLength(1);
     expect(r.state).toBe('down');
     expect(r.health).toBeLessThan(r.maxHealth);
@@ -71,7 +72,7 @@ describe('hitting a tree', () => {
     r.speed = 50;
     r.s = 100;
     r.lateral = 20;
-    expect(collideObstacles([r], treeAt(100, 14), 100)).toHaveLength(0);
+    expect(collideObstacles([r], treeAt(100, 14))).toHaveLength(0);
     expect(r.state).toBe('ride');
   });
 
@@ -81,18 +82,19 @@ describe('hitting a tree', () => {
     r.state = 'down';
     r.s = 100;
     r.lateral = 14;
-    expect(collideObstacles([r], treeAt(100, 14), 100)).toHaveLength(0);
+    expect(collideObstacles([r], treeAt(100, 14))).toHaveLength(0);
   });
 
-  it('ignores trees far from the action', () => {
+  it('is as solid for a rider a long way from the host as for one beside them', () => {
     const w = new World({ seed: 9 });
     const r = w.player;
     r.state = 'ride';
     r.speed = 50;
     r.s = 4000;
     r.lateral = 14;
-    // The rider is on it, but the window is centred a kilometre away.
-    expect(collideObstacles([r], treeAt(4000, 14), 100)).toHaveLength(0);
+    expect(collideObstacles([r], treeAt(4000, 14))).toHaveLength(1);
+    r.state = 'ride';
+    expect(collideObstacles([r], treeAt(4006, 14))).toHaveLength(0);
   });
 
   it('applies to rivals too, so nobody gets a shortcut', () => {
@@ -102,7 +104,7 @@ describe('hitting a tree', () => {
     rival.speed = 50;
     rival.s = 200;
     rival.lateral = -14;
-    const events = collideObstacles([rival], treeAt(200, -14), 200);
+    const events = collideObstacles([rival], treeAt(200, -14));
     expect(events).toHaveLength(1);
     expect(rival.state).toBe('down');
   });
@@ -198,18 +200,50 @@ describe('the obstacle list is ordered', () => {
     r.speed = 50;
     r.s = target.s;
     r.lateral = target.lateral;
-    expect(collideObstacles([r], w.obstacles, target.s)).toHaveLength(1);
+    expect(collideObstacles([r], w.obstacles)).toHaveLength(1);
   });
 
-  it('ignores everything outside the window, cheaply', () => {
+  it('misses nothing by looking only beside each rider', () => {
     const w = new World({ seed: 13 });
-    const target = w.obstacles.filter((o) => o.s > 3000)[0];
     const r = w.player;
-    r.state = 'ride';
-    r.speed = 50;
-    r.s = target.s;
-    r.lateral = target.lateral;
-    // Same rider, same tree, but the window is centred far away.
-    expect(collideObstacles([r], w.obstacles, target.s + 5000)).toHaveLength(0);
+    for (const o of w.obstacles) {
+      if (o.s < 0) continue;
+      // Right at the edge of the reach of each, where a window cut too fine
+      // would let them through.
+      for (const ds of [-(o.radius + 1.05), o.radius + 1.05]) {
+        Object.assign(r, { state: 'ride', speed: 50, health: 100, s: o.s + ds, lateral: o.lateral });
+        expect(collideObstacles([r], w.obstacles).length, `tree ${o.id}`).toBe(1);
+      }
+    }
+  });
+
+  it.each(['a guest', 'a bot'])('is as solid for %s a kilometre from the host as beside it', (who) => {
+    // Only the host decides who hit a tree. It used to look for them around its
+    // own bike, and anybody further off than that rode through the trunks.
+    const seed = 13;
+    const w = new World({ seed });
+    const tree = w.obstacles.find((o) => o.onIsland && o.s > 1500 && o.s < w.raceDistance - 500)!;
+    expect(tree).toBeTruthy();
+    w.countdown = 0;
+    w.step(1 / 60, INPUT());
+    w.localRacer = w.racers[7];
+    for (const r of w.racers) r.s = tree.s - 1000;
+    for (const c of w.traffic.cars) c.s = tree.s - 1500;
+    const them = w.racers[6];
+    Object.assign(them, { s: tree.s - 5, lateral: tree.lateral, speed: 40 });
+    const inputs = new Map([[them.id, INPUT({ throttle: 1 })]]);
+
+    const crashed = () => {
+      for (let i = 0; i < 15; i++) {
+        const claims = new Map([[them.id, {
+          s: tree.s - 5 + i * 0.6, lateral: tree.lateral, speed: 40, lean: 0,
+          state: 'ride' as const, riderPhase: 'standing' as const,
+        }]]);
+        const events = w.step(1 / 60, INPUT(), inputs, who === 'a guest' ? claims : undefined);
+        if (events.some((e) => e.type === 'crash' && e.racer === them)) return true;
+      }
+      return false;
+    };
+    expect(crashed()).toBe(true);
   });
 });

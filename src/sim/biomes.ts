@@ -146,6 +146,10 @@ export const citySegments = (segments: readonly BiomeSegment[]): CitySegment[] =
 export const inCity = (segments: readonly BiomeSegment[], s: number): boolean =>
   biomeAt(segments, s) === 'city';
 
+/** Through a city or a village, where there are kerbs and walls and no crash barrier. */
+export const onStreet = (segments: readonly BiomeSegment[], s: number): boolean =>
+  segments.some((b) => (b.kind === 'city' || b.kind === 'village') && s >= b.from && s <= b.to);
+
 export const cityBlend = (segments: readonly BiomeSegment[], s: number, ramp = 70): number =>
   blendAt(segments, s, 'city', ramp);
 
@@ -160,7 +164,12 @@ export interface DividedSection {
   to: number;
   fork: boolean;
   halfWidth: number;
+  /** A fast road: more lanes, and a barrier down the middle instead of grass. */
+  expressway?: boolean;
 }
+
+/** Not through anywhere people live, nor a flooded field laid out in terraces. */
+const NO_EXPRESSWAY: readonly BiomeKind[] = ['city', 'village', 'paddy'];
 
 export interface RoadLayoutOptions {
   medianHalfWidth: number;
@@ -217,6 +226,14 @@ export function buildRoadLayout(
 
     host.from = Math.max(floor, Math.min(host.from, section.from - opts.cityMargin));
     host.to = Math.min(ceiling, Math.max(host.to, section.to + opts.cityMargin));
+  }
+
+  // Settled last, once the country has stopped moving about underneath them.
+  for (const section of sections) {
+    const clear = opts.cityMargin * 2;
+    section.expressway = !section.fork && !biomes.some(
+      (b) => NO_EXPRESSWAY.includes(b.kind) && b.from < section.to + clear && b.to > section.from - clear,
+    );
   }
 
   return sections;

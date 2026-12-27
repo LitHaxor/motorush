@@ -1,9 +1,9 @@
 // A racer is anything on two wheels: the player, a rival, or a cop.
 // Pure state + small state-machine helpers, no rendering concerns.
 
-import { BIKE, COMBAT, CRASH, HEALTH } from './config';
+import { BIKE, BIKE_HALF, COMBAT, CRASH, HEALTH, TRACK } from './config';
 import { clamp } from './mathx';
-import type { Racer, RacerKind, WeaponType } from './types';
+import type { Car, Racer, RacerKind, WeaponType } from './types';
 import type { Track } from './track';
 
 /**
@@ -14,8 +14,9 @@ import type { Track } from './track';
  * confusion nobody needs at 250 km/h.
  */
 export const RIDER_COLORS = [
-  0xe23b3b, 0x2f7de1, 0xf2b705, 0x24c07a, 0xb45cf0, 0xff6f2c, 0x19c3d6,
-  0xe8e3d8, 0xd6247e, 0x8fd633,
+  // Dyed leather and satin paint, not sweets: told apart by hue, none of them loud.
+  0x9e2a25, 0x24507f, 0xb8891f, 0x2c6a4c, 0x5a4272, 0xb2542a, 0x2a6f78,
+  0xc6c0b2, 0x7c2946, 0x66793a,
 ] as const;
 
 export interface RacerOptions {
@@ -75,6 +76,10 @@ export function createRacer({
     weapon: 'fist',
     weaponTimer: 0,
     boostTimer: 0,
+    nitrous: 1,
+    firing: false,
+    nitrousSpent: false,
+    nitrousRest: 99,
 
     // Bookkeeping / visuals
     wheelAngle: 0,
@@ -96,6 +101,8 @@ export function createRacer({
 }
 
 export const isRiding = (r: Racer): boolean => r.state === 'ride';
+/** Going harder than the engine can on its own, however it came by it. */
+export const isBoosting = (r: Racer): boolean => r.firing || r.boostTimer > 0;
 export const isRacing = (r: Racer): boolean => r.state === 'ride' || r.state === 'down';
 
 /** Returns true if this damage put them on zero. */
@@ -133,18 +140,49 @@ export function knockDown(r: Racer, severity = 0.6, downTime: number | null = nu
   return true;
 }
 
-export function remount(r: Racer, track: Track): void {
+/**
+ * How much road there is round a spot, from 0 for none to 1 for all that
+ * somebody setting off from it wants.
+ */
+function roomAt(s: number, lateral: number, side: number, track: Track, cars: readonly Car[]): number {
+  let room = 1;
+  for (const car of cars) {
+    // Those coming the other way are all on the other half of the road.
+    if (!car.active || car.dir !== side) continue;
+    if (Math.abs(car.lateral - lateral) > car.type.width / 2 + BIKE_HALF.width + 0.4) continue;
+    const ahead = (car.s - s) * track.stretch(s, lateral);
+    const gap = Math.abs(ahead) - car.type.length / 2 - BIKE_HALF.length;
+    room = Math.min(room, Math.max(0, gap) / (ahead > 0 ? CRASH.remountAhead : CRASH.remountBehind));
+  }
+  return room;
+}
+
+export function remount(r: Racer, track: Track, cars: readonly Car[] = []): void {
   r.state = 'ride';
   r.speed = CRASH.remountSpeed;
   r.s = Math.max(0, r.s - CRASH.setback);
-  // Drag the rider back onto the asphalt so they do not respawn in the trees.
-  // Back onto a carriageway - which for a fork means one side or the other.
-  r.lateral = track.clampLateral(r.lateral, r.s);
-  const limit = track.edgeAt(r.s) - 1.5;
-  r.lateral = clamp(r.lateral, -limit, limit);
-  const median = track.medianAt(r.s);
-  if (median > 0 && Math.abs(r.lateral) < median + 1) {
-    r.lateral = Math.sign(r.lateral || 1) * (median + 1.5);
+  // Back onto our own half of the road, whichever side of it they ended up on.
+  // Off the left-hand barrier it used to be the nearest tarmac, and that is the
+  // lane of whoever is coming the other way, who do not stop for anybody.
+  //
+  // Except at a fork. Which way round it to go is a choice, and one that is meant
+  // to matter for a kilometre: falling off does not take them across to the other.
+  const side = r.lateral < 0 && track.isForkAt(r.s) ? -1 : 1;
+  const [, , near, far] = TRACK.laneCentres;
+  const outside = side * (track.edgeAt(r.s, side) - 1.5);
+  const inside = track.laneAt(side * near, r.s);
+  const fell = clamp(r.lateral, Math.min(inside, outside), Math.max(inside, outside));
+  // As close to where they fell as there is road clear to set off on. With a car
+  // in every lane it is the one with the most: holding them back until there was
+  // more could leave somebody lying there.
+  const others = [inside, track.laneAt(side * far, r.s), outside]
+    .sort((a, b) => Math.abs(a - fell) - Math.abs(b - fell));
+  let most = -1;
+  for (const lateral of [fell, ...others]) {
+    const room = roomAt(r.s, lateral, side, track, cars);
+    if (room <= most) continue;
+    most = room;
+    r.lateral = lateral;
   }
   r.lean = 0;
   r.downSeverity = 0;
@@ -162,15 +200,11 @@ export function giveWeapon(r: Racer, type: WeaponType = 'club'): void {
   r.weaponTimer = COMBAT.weaponDuration;
 }
 
-export function giveBoost(r: Racer): void {
-  r.boostTimer = BIKE.boostDuration;
-}
-
 /** Speed ceiling for this racer right now, accounting for surface and state. */
 export function speedCap(r: Racer, track: Track): number {
   let cap = BIKE.maxSpeed * r.speedScale;
   if (track.isOffRoad(r.lateral, r.s)) cap *= BIKE.offroadGrip;
-  if (r.boostTimer > 0) cap *= BIKE.boostMultiplier;
+  if (isBoosting(r)) cap *= BIKE.boostMultiplier;
   if (r.stagger > 0) cap *= 0.86;
   // Riding hurt costs you top end - keeps fights meaningful.
   const hurt = r.health / r.maxHealth;

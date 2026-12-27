@@ -3,8 +3,9 @@ import { Track } from '../../src/sim/track';
 import { makeRng } from '../../src/sim/mathx';
 import { createRacer } from '../../src/sim/racer';
 import { TrafficSystem, collideWithTraffic, collideRacers, CAR_TYPES } from '../../src/sim/traffic';
-import { TRAFFIC, CRASH, HEALTH } from '../../src/sim/config';
+import { TRACK, TRAFFIC, CRASH, HEALTH } from '../../src/sim/config';
 import type { Car } from '../../src/sim/types';
+import { World } from '../../src/sim/world';
 
 const track = new Track({ seed: 6, length: 4000 });
 const build = (density = 1) => new TrafficSystem(track, makeRng(77), { density });
@@ -16,6 +17,48 @@ function only(traffic: TrafficSystem, patch: Partial<Car>): Car {
   Object.assign(car, { active: true, s: 100, lateral: 0, speed: 20, dir: 1, type: CAR_TYPES[0] }, patch);
   return car;
 }
+
+describe('the car at the front of a lane', () => {
+  // It used to brake for the ones behind it, all the way to a standstill, and
+  // everybody behind then stopped for it in turn.
+  it('is not held up by anything following it', () => {
+    for (const dir of [1, -1] as const) {
+      const w = new World({ seed: 5 });
+      const lane = dir === 1 ? 2 : 1;
+      const [front, back, ...rest] = w.traffic.cars;
+      for (const c of rest) c.active = false;
+      const at = (s: number, speed: number) => ({
+        active: true, dir, laneIndex: lane, s, speed, cruise: speed, swerve: 0,
+        lateral: w.track.laneAt(TRACK.laneCentres[lane], s),
+      });
+      Object.assign(front, at(700 + dir * 60, 24));
+      Object.assign(back, at(700 - dir * 60, 20));
+      for (let i = 0; i < 120; i++) {
+        w.traffic.step(1 / 60, 700, i / 60, [], 60);
+        for (const c of rest) c.active = false;
+        expect(front.speed, `dir ${dir} step ${i}`).toBeCloseTo(24, 5);
+      }
+    }
+  });
+
+  it('keeps the road moving through a whole race', () => {
+    const w = new World({ seed: 12 });
+    let parked = 0;
+    let seen = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      w.step(1 / 60, { throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false, nitrous: false });
+      if (i < 600 || i % 30) continue;
+      for (const c of w.traffic.cars) {
+        if (!c.active) continue;
+        seen++;
+        if (c.speed < 1) parked++;
+      }
+    }
+    expect(seen).toBeGreaterThan(200);
+    // Somebody may well be waiting behind a crash. Not most of them.
+    expect(parked / seen).toBeLessThan(0.15);
+  });
+});
 
 describe('TrafficSystem', () => {
   it('scales the pool with density but keeps a floor', () => {
@@ -73,6 +116,66 @@ describe('TrafficSystem', () => {
     expect(car.speed).toBeLessThan(30);
     // Never gets past the rider's back wheel.
     expect(car.s).toBeLessThan(r.s);
+  });
+
+  it.each(CAR_TYPES.map((type) => [type.key, type] as const))('stops a %s behind a rider who has stopped, and stays there', (_, type) => {
+    // It used to brake nearly to a stop, leap forward again as the braking eased,
+    // and go on doing it until it had shoved them out of the way.
+    for (const cruise of [15, 22, 29]) {
+      const sys = build();
+      const car = only(sys, { s: 100, lateral: 2.25, laneIndex: 2, speed: cruise, cruise, type });
+      sys.cars.length = 1;
+      const r = createRacer({ id: 1, s: 200, lateral: 2.25 });
+      let surge = 0;
+      for (let i = 0; i < 60 * 40; i++) {
+        const was = car.speed;
+        sys.step(1 / 60, r.s, i / 60, [r], 0);
+        surge = Math.max(surge, car.speed - was);
+        expect(collideWithTraffic([r], sys)).toHaveLength(0);
+      }
+      expect(car.speed).toBeLessThan(0.1);
+      expect(surge).toBeLessThan(0.2);
+      const room = r.s - car.s - type.length / 2;
+      expect(room).toBeGreaterThan(2);
+      expect(room).toBeLessThan(TRAFFIC.followGap + 2);
+
+      // And drives on once they have gone.
+      r.s += 600;
+      for (let i = 0; i < 60 * 8; i++) sys.step(1 / 60, car.s, i / 60, [r], 0);
+      expect(car.speed).toBeGreaterThan(cruise * 0.6);
+    }
+  });
+
+  it('stops for them at the mouth of a split too, where its lane moves over', () => {
+    // They were judged by where the car was, and it drifted across into them.
+    const road = new Track({ seed: 6, length: 4000, divided: [{ from: 1000, to: 2200, fork: true, halfWidth: 9 }] });
+    for (const at of [940, 970, 1000]) {
+      for (const [laneIndex, lane] of [[2, 2.25], [3, 6.75]]) {
+        for (const type of CAR_TYPES) {
+          const sys = new TrafficSystem(road, makeRng(77), { density: 1 });
+          only(sys, { s: at - 100, lateral: lane, laneIndex, speed: 24, cruise: 24, type });
+          sys.cars.length = 1;
+          const r = createRacer({ id: 1, s: at, lateral: road.laneAt(lane, at) });
+          for (let i = 0; i < 60 * 15; i++) {
+            sys.step(1 / 60, r.s, i / 60, [r], 0);
+            expect(collideWithTraffic([r], sys), `${type.key} in lane ${laneIndex} at ${at}`).toHaveLength(0);
+          }
+        }
+      }
+    }
+  });
+
+  it('does not brake for a rider who is going past, or one it has passed', () => {
+    const sys = build();
+    const car = only(sys, { s: 100, lateral: 2.25, laneIndex: 2, speed: 20, cruise: 20 });
+    const passing = createRacer({ id: 1, s: 80, lateral: 4.2, speed: 45 });
+    const behind = createRacer({ id: 2, s: 95, lateral: 2.25, speed: 5 });
+    for (let i = 0; i < 90; i++) {
+      passing.s += 45 / 60;
+      sys.step(1 / 60, 100, i / 60, [passing, behind], 0);
+      expect(car.brake).toBe(0);
+    }
+    expect(passing.s).toBeGreaterThan(car.s);
   });
 
   it('does not brake for riders in another lane', () => {

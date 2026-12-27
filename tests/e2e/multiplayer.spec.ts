@@ -7,9 +7,11 @@
 
 import { type APIRequestContext, type Browser, type Page, expect, test } from '@playwright/test';
 import type {} from '../../src/main';
+import { GAME_VERSION } from '../../src/net/version';
+import { gameAt } from './helpers';
 
 // Online is the default; the flag here only points it at the local emulator.
-const ONLINE = '/?emulator=1';
+const ONLINE = gameAt('emulator=1');
 
 /**
  * Every rider is a whole browser running a software-GL WebGL scene, and a
@@ -35,6 +37,16 @@ async function wipeRooms(request: APIRequestContext): Promise<void> {
   // for this project, which is also the only namespace its rules apply to.
   await request.delete('http://127.0.0.1:9000/.json?ns=demo-motorush-default-rtdb', {
     headers: { Authorization: 'Bearer owner' },
+  });
+}
+
+/** A private room opened by some other version of the game. Null predates versions. */
+async function openRoomAs(
+  request: APIRequestContext, code: string, version: number | null,
+): Promise<void> {
+  await request.put(`http://127.0.0.1:9000/lobbies/${code}.json?ns=demo-motorush-default-rtdb`, {
+    headers: { Authorization: 'Bearer owner' },
+    data: { host: 'elsewhere', seed: 7, createdAt: 1, open: false, code, version },
   });
 }
 
@@ -83,6 +95,18 @@ const racing = (page: Page) =>
   page.waitForFunction(() => window.motorush?.mode() === 'racing', null, { timeout: 30_000 });
 
 const online = (page: Page) => page.evaluate(() => window.motorush!.online());
+
+/** From now on, how many times this browser has built a race. */
+async function countBuilds(page: Page): Promise<() => Promise<number>> {
+  await page.evaluate(() => {
+    const seen = window as unknown as { __rbView: { rebuild(w: unknown): void }; builds: number };
+    const view = seen.__rbView;
+    const build = view.rebuild.bind(view);
+    seen.builds = 0;
+    view.rebuild = (w) => { seen.builds++; build(w); };
+  });
+  return () => page.evaluate(() => (window as unknown as { builds: number }).builds);
+}
 
 const snapshot = (page: Page) =>
   page.evaluate(() => {
@@ -343,6 +367,82 @@ test.describe('an online match', () => {
     expect((await online(guest))?.seat).toBe(guestSeat);
   });
 
+  test('a guest rides over the line on its own bike and is called home', async ({ browser }) => {
+    // The case the test above does NOT cover, and the one riders actually hit.
+    //
+    // Above, the guest's bike is moved on the host, which puts the two copies
+    // kilometres apart - so the host refuses the guest's claims and simulates
+    // the bike itself, and the finish check is reached the ordinary way. When
+    // a rider genuinely rides to the flag the two agree, the host believes
+    // them, and a believed bike is skipped by the integrator - which is where
+    // the line was checked. Nobody called it. The guest rode on down a road
+    // that never ended, with no time, no place and no result, while the grid
+    // was held open behind a rider who was already home.
+    const host = await openRider(browser, 'HOST');
+    const guest = await openRider(browser, 'GUEST');
+
+    await host.click('#btn-quick');
+    await inLobby(host);
+    await guest.click('#btn-quick');
+    await inLobby(guest);
+    const built = await countBuilds(host);
+    await host.click('#btn-launch');
+    await Promise.all([racing(host), racing(guest)]);
+
+    await guest.waitForFunction(() => (window.motorush!.online()?.buffered ?? 0) > 0, null, {
+      timeout: 30_000,
+    });
+    // One flag, one race. The owner hears of its own twice over.
+    await host.waitForTimeout(2500);
+    expect(await built()).toBe(1);
+
+    // The host takes the win, so the guest comes home behind somebody - which
+    // is how it was reported and the case where a rider is left waiting with
+    // the whole race already over around them.
+    await host.evaluate(() => {
+      const w = window.motorush!.world()!;
+      w.localRacer.s = w.raceDistance - 8;
+      w.localRacer.speed = 60;
+    });
+    await expect(host.locator('#screen-finish')).toBeVisible({ timeout: 45_000 });
+
+    // Now bring the guest up to the flag on BOTH machines, so the two copies
+    // agree and the host goes on believing what the guest tells it. Left a
+    // good run short of the line: the metres between here and the flag are
+    // ridden by the guest, claimed frame by frame, and called by the host.
+    const guestSeat = (await online(guest))!.seat;
+    const RUN_UP = 60;
+    await Promise.all([
+      host.evaluate(([seat, runUp]) => {
+        const w = window.motorush!.world()!;
+        const them = w.racers.find((r) => r.id === seat)!;
+        them.s = w.raceDistance - runUp;
+        them.speed = 60;
+      }, [guestSeat, RUN_UP] as const),
+      guest.evaluate((runUp) => {
+        const w = window.motorush!.world()!;
+        w.localRacer.s = w.raceDistance - runUp;
+        w.localRacer.speed = 60;
+      }, RUN_UP),
+    ]);
+    await guest.keyboard.down('KeyW');
+
+    // Their own result, with a time on it and the place they actually took.
+    await expect(guest.locator('#screen-finish')).toBeVisible({ timeout: 45_000 });
+    await expect(guest.locator('#finish-stamp')).toHaveText('2ND');
+    await expect(guest.locator('#finish-results li.is-player .time')).toHaveText(/\d:\d\d/);
+    await guest.keyboard.up('KeyW');
+
+    // And the host has them down as home, on the host's own clock - without
+    // which the grid stays open behind a rider who is standing at the flag.
+    const called = await host.evaluate((seat) => {
+      const them = window.motorush!.world()!.racers.find((r) => r.id === seat)!;
+      return { state: them.state, finishTime: them.finishTime };
+    }, guestSeat);
+    expect(called.state).toBe('finished');
+    expect(called.finishTime).not.toBeNull();
+  });
+
   test('the host crossing the line does not take the road away from anyone', async ({ browser }) => {
     const host = await openRider(browser, 'HOST');
     const guest = await openRider(browser, 'GUEST');
@@ -395,5 +495,35 @@ test.describe('an online match', () => {
     await rider.click('#btn-join');
     await expect(rider.locator('#online-note')).toHaveText(/No room with that code/i);
     expect(await rider.evaluate(() => window.motorush!.mode())).toBe('menu');
+  });
+
+  test('a room on another version says who has to reload', async ({ browser, request }) => {
+    const ace = await openRider(browser, 'ACE');
+    const join = async (code: string) => {
+      await ace.fill('#room-code', code);
+      await ace.click('#btn-join');
+    };
+    const note = ace.locator('#online-note');
+    const reload = ace.locator('#btn-reload');
+
+    // Theirs is older. Nothing pressed here can help, so there is no button.
+    await openRoomAs(request, 'ABCD', null);
+    await join('ABCD');
+    await expect(note).toContainText('Ask its owner to reload', { timeout: 30_000 });
+    await expect(reload).toBeHidden();
+
+    // Ours is older. Now there is, and everything else still works too.
+    await openRoomAs(request, 'WXYZ', GAME_VERSION + 1);
+    await join('WXYZ');
+    await expect(note).toContainText('newer version', { timeout: 30_000 });
+    await expect(reload).toBeVisible();
+    await expect(ace.locator('#btn-start')).toBeEnabled();
+    await expect(ace.locator('#btn-quick')).toBeEnabled();
+
+    await reload.click();
+    await ace.waitForFunction(() => window.motorush?.mode() === 'menu', null, {
+      timeout: BOOT_TIMEOUT,
+    });
+    await expect(reload).toBeHidden();
   });
 });

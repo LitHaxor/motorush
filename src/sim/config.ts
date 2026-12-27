@@ -29,7 +29,23 @@ export const TRACK = {
   /** Lateral distance past the asphalt edge before you hit scenery and crash. */
   shoulder: 4.5,
   /** Centreline is sampled at this spacing and interpolated in between. */
-  sampleStep: 4,
+  sampleStep: 2,
+
+  // --- the shape of the road ----------------------------------------------
+  // Layers of noise. `size` is roughly how many metres of road one swing
+  // takes; `amp` is how far it swings - radians of direction for the bends (see
+  // `rawHeading` in track.ts for why), metres of height for the hills.
+  sweepers: { amp: 0.75, size: 420 },
+  corners: { amp: 0.5, size: 200 },
+  /**
+   * How much the corners swell and fade along the road. This is what puts a
+   * twisty stretch next to a fast one instead of spreading them evenly.
+   */
+  cornerVariety: { amp: 0.6, size: 900 },
+  /** No corner is ever tighter than this, in metres. */
+  minRadius: 159,
+  climbs: { amp: 14, size: 620 },
+  crests: { amp: 4, size: 260 },
   laneCentres: [-6.75, -2.25, 2.25, 6.75],
 
   // --- divided sections ---------------------------------------------------
@@ -39,8 +55,8 @@ export const TRACK = {
    * the lane layout and all the traffic logic are unaffected.
    */
   medianHalfWidth: 1.7,
-  medianLength: [420, 900] as [number, number],
-  medianGap: [600, 1500] as [number, number],
+  medianLength: [500, 1050] as [number, number],
+  medianGap: [800, 1700] as [number, number],
   /**
    * Some splits are wide enough to be an island, with a route either side of
    * it. The carriageways move outward to make room, so each keeps its full
@@ -61,8 +77,24 @@ export const TRACK = {
   /** Once an island is this wide it is planted, and hitting it is a crash. */
   forkImpassableFrom: 3.5,
 
+  /**
+   * A divided stretch through open country is an expressway: a lane more each
+   * way, a hard shoulder, and a concrete barrier down the middle.
+   */
+  express: {
+    /** Tarmac added to each side for the third lane. */
+    widen: 3.9,
+    /** Middles of the lanes, out from the central reserve. */
+    lanes: [2.15, 6.45, 10.75] as [number, number, number],
+    /** Paved past the edge line, and good to ride on. */
+    hardShoulder: 2.8,
+    /** The barrier starts where the reserve is this wide, and is solid out to here. */
+    barrierFrom: 1.2,
+    barrierReach: 0.85,
+  },
+
   /** How far the sea sits below the road along a coast section. */
-  coastDrop: 5.5,
+  coastDrop: 2.6,
 };
 
 export const BIKE = {
@@ -73,16 +105,80 @@ export const BIKE = {
   steerSpeed: 13.5, // m/s of lateral movement at full lock, full speed
   steerLowSpeed: 0.34, // fraction of steering authority at a standstill
   driftFactor: 0.75, // how hard corners push you toward the outside
+  /**
+   * The cornering, in m/s^2, that the tyres will take. The road's own sweepers
+   * never ask for it, flat out or not; a street corner does at 110 km/h.
+   */
+  grip: 50,
+  /** Metres a second further wide for each m/s^2 asked for past that. */
+  washOut: 0.35,
+  /**
+   * How fast speed comes off when the surface will no longer carry it, m/s^2.
+   * All at once, running onto the gravel was the best brake on the bike.
+   */
+  scrub: 34,
   offroadGrip: 0.56, // speed multiplier once both wheels are on dirt
   offroadRumble: 2.4,
   leanMax: 0.62, // radians, visual only
+  leanPerG: 0.014, // share of that for each m/s^2 of cornering
   /** How strongly gradient pulls on you. 1 would be true gravity; this is
    *  arcade, so it is exaggerated enough to feel without being punishing. */
   slopeFactor: 3.2,
   /** Top speed multiplier allowed while descending. */
   downhillOverspeed: 1.1,
+  /** Top speed while nitrous is burning, or off a clean launch. */
   boostMultiplier: 1.26,
-  boostDuration: 3.2,
+};
+
+/**
+ * Every bike carries a tank that refills itself. Holding the button burns it;
+ * riding well - fast, close, and with your fists - is what fills it again.
+ */
+export const NITROUS = {
+  /** Seconds a full tank lasts. */
+  burnTime: 3.2,
+  /** How much harder the bike pulls while it is lit. */
+  accelGain: 1.7,
+  /**
+   * What is over the ordinary top speed when the valve shuts goes into the wind
+   * at this rate, m/s². Gentler than `BIKE.scrub`, which is the ground's doing:
+   * at that, letting go of the button would stop you harder than the brakes.
+   */
+  bleed: 12,
+  /**
+   * How long after a burn a rider can still honestly be going faster than an
+   * engine alone would take them, in seconds. Just over what `bleed` needs.
+   */
+  overrun: 2.6,
+  /** Seconds after the valve shuts before the tank starts to fill. */
+  refillDelay: 1.2,
+  /** Tanks per second, standing still and flat out. */
+  refill: [0.025, 0.075] as [number, number],
+  /** An emptied tank stays shut until it is back to this. */
+  relight: 0.25,
+  /** Put back for passing a car with less than `missGap` metres to spare... */
+  nearMiss: 0.14,
+  missGap: 0.95,
+  /** ...if you were closing on it at least this fast, m/s. */
+  missSpeed: 14,
+  /** Put back for a punch that lands. */
+  punch: 0.12,
+
+  // --- how the computer riders use theirs ---------------------------------
+  /** They save up at least this much before lighting it. */
+  aiLight: 0.55,
+  /** Metres of straight and of empty lane they want in front of them. */
+  aiRoom: 110,
+  /** Somebody this far up the road is worth chasing... */
+  aiChase: 160,
+  /** ...until they are this near, when it would only carry you past. */
+  aiClose: 60,
+  /** Somebody this close behind is worth getting away from. */
+  aiEscape: 28,
+  /** A rival already this far clear of you leaves it alone. */
+  aiLead: 50,
+  /** A patrol only lights it to close a gap, never to sit on your tail. */
+  copGap: 55,
 };
 
 export const COMBAT = {
@@ -131,6 +227,9 @@ export const CRASH = {
   remountSpeed: 9,
   /** Metres you lose when you go down. */
   setback: 6,
+  /** Clear road wanted in front of somebody getting back on, and behind, in metres. */
+  remountAhead: 30,
+  remountBehind: 20,
   rivalRespawnHealth: 45,
 
   // --- going down -------------------------------------------------------
@@ -163,6 +262,13 @@ export const CRASH = {
   slideRetain: 0.55,
   /** How fast the slide scrubs off. Lower means a longer tumble. */
   slideDrag: 2.1,
+  /**
+   * How wide a bike on its side runs out of a bend, as the seconds it has been
+   * going straight on for. There are no tyres under it to take it round.
+   */
+  slideWide: 0.4,
+  /** How fast it scrubs off with a barrier to grind along as well. */
+  slideGrind: 4,
   /** How much longer a heavy crash keeps you down than a light one. */
   severityTimeGain: 0.5,
   /**
@@ -183,16 +289,15 @@ export const CRASH = {
  */
 export const CITY = {
   /** Pavement runs from the kerb out to meet the building line exactly. */
-  pavementWidth: 8,
+  pavementWidth: 10.2,
   /** Nearest building face. Same number, so the two always meet. */
-  buildingSetback: 8,
-  /** Buildings stagger back from the line by up to this much. */
-  buildingJitter: 3,
+  buildingSetback: 10.2,
   /**
-   * Where people on foot walk: outside the barrier at 4.5, inside the
-   * buildings at 8, so they are neither in the road nor in a wall.
+   * Where people on foot walk. A bike can get as far as 4.5; past that is a
+   * lane of parked cars and café tables, then the kerb, then this, then the
+   * buildings at 10.2 - so nobody is in the road, in a car or in a wall.
    */
-  walkway: [5, 7.4] as [number, number],
+  walkway: [7.6, 9.6] as [number, number],
   /**
    * Pavement along the island edge of a divided city street.
    *
@@ -260,6 +365,10 @@ export const TRAFFIC = {
   avoidWidth: 2.2,
   brakeDecel: 18,
   accel: 5,
+  /** Share of a motorcycle's pace a car takes a corner at. */
+  corner: 0.6,
+  /** How much faster than anywhere else everybody drives on an expressway. */
+  express: 1.4,
   /** Gap a driver tries to leave behind a rider, in metres. */
   followGap: 7,
   /**
@@ -298,6 +407,8 @@ export const RIVALS = {
   /** Per-rival skill floor/ceiling as a fraction of max speed. */
   skill: [0.93, 1.02] as [number, number],
   aggression: [0.25, 0.85] as [number, number],
+  /** Share of the pace a corner is taken at, from the most careful to the bravest. */
+  corner: [0.88, 1.02] as [number, number],
   /** Rubber-band: how much faster rivals go when trailing badly. */
   catchupGain: 0.1,
   catchupRange: 260,
@@ -307,7 +418,7 @@ export const RIVALS = {
 export const PICKUPS = {
   spacing: [220, 480] as [number, number],
   healthAmount: 30,
-  weights: { health: 0.4, club: 0.32, boost: 0.28 },
+  weights: { health: 0.56, club: 0.44 },
   radius: 2.6,
 };
 
@@ -323,10 +434,16 @@ export interface DifficultyPreset {
   police: number;
 }
 
+// Nitrous gives a rival a way back to you, so the field rides closer together
+// than it used to and everybody spends longer over the police's idea of a speed
+// limit. Aggression and police came down for the harder two when it went in,
+// which leaves about as many finished races as there were before. So did traffic,
+// once cars stopped parking behind one another: the same number of them, all
+// moving, is a good many more to miss.
 export const DIFFICULTY: Record<DifficultyKey, DifficultyPreset> = {
   easy: { label: 'ROOKIE', rivalSkill: 0.9, traffic: 0.65, aggression: 0.6, distance: RACE_DISTANCE, police: 1.4 },
-  normal: { label: 'RASHER', rivalSkill: 1.0, traffic: 0.9, aggression: 1.0, distance: RACE_DISTANCE, police: 1.8 },
-  hard: { label: 'OUTLAW', rivalSkill: 1.02, traffic: 1.05, aggression: 1.4, distance: RACE_DISTANCE, police: 2.0 },
+  normal: { label: 'RASHER', rivalSkill: 1.0, traffic: 0.82, aggression: 0.75, distance: RACE_DISTANCE, police: 1.45 },
+  hard: { label: 'OUTLAW', rivalSkill: 1.02, traffic: 0.88, aggression: 1.0, distance: RACE_DISTANCE, police: 1.5 },
 };
 
 export const POLICE = {

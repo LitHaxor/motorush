@@ -7,10 +7,11 @@
 // out all resolve to the same thing: the AI takes the bike back.
 
 import type { Database } from 'firebase/database';
-import type { RacerInput } from '../sim/types';
+import type { DifficultyKey, RacerInput } from '../sim/types';
 import {
-  type LobbyHandle, type RoomState, type Seat,
-  createRoom, joinByCode, joinOrHost, leave, randomSeed, resetRace, setOpen, startRace, watchRoom,
+  type LobbyHandle, type RoomState, type Seat, VersionMismatch,
+  createRoom, difficultyOf, joinByCode, joinOrHost, leave, randomSeed, resetRace, setOpen, startRace,
+  watchRoom,
 } from './lobby';
 import { type PeerLink, openPeerLink } from './peer';
 import {
@@ -132,6 +133,8 @@ export interface OnlineRace {
    * when we joined, because a rematch rolls a new one.
    */
   readonly seed: number;
+  /** What the room is racing at: its owner's choice, not each rider's own. */
+  readonly difficulty: DifficultyKey;
   /** Our seat, which is the Racer.id we drive. */
   readonly seat: number;
   readonly isHost: boolean;
@@ -139,6 +142,8 @@ export interface OnlineRace {
   readonly code: string;
   /** Whoever opened the room, and the only one who can start it. */
   readonly hostUid: string;
+  /** We are out of date, and other riders are in rooms we cannot see into. */
+  readonly missedNewer: boolean;
   /** Riders on the grid right now, including us. */
   seats(): readonly Seat[];
   /** True once the flag has dropped. Guests wait for this. */
@@ -193,7 +198,10 @@ export interface OnlineRace {
   ping(nowMs: number): number | null;
   /** One word for the state of the link this browser depends on. */
   quality(nowMs: number): LinkQuality;
-  /** Guest only: how long since a snapshot landed. Infinity before the first. */
+  /**
+   * Guest only: how long since a snapshot landed, or since the race began if
+   * none has yet. Infinity before there has been a race.
+   */
   snapshotAgeMs(nowMs: number): number;
   /**
    * Host only: punches thrown by remote riders since the last call.
@@ -225,6 +233,8 @@ export type JoinMode =
 
 export interface GoOnlineOptions {
   mode?: JoinMode;
+  /** What to race at if we end up opening the room. Somebody else's has its own. */
+  difficulty?: DifficultyKey;
   /** Injected so the whole orchestrator is testable without a browser. */
   openLink?: typeof openPeerLink;
 }
@@ -244,13 +254,17 @@ export async function goOnline(
   const openLink = options.openLink ?? openPeerLink;
 
   const mode = options.mode ?? { kind: 'quick' };
+  const { difficulty } = options;
 
   let handle: LobbyHandle | null;
   try {
-    if (mode.kind === 'create') handle = await createRoom(db, uid, riderName);
+    if (mode.kind === 'create') handle = await createRoom(db, uid, riderName, { difficulty });
     else if (mode.kind === 'code') handle = await joinByCode(db, uid, riderName, mode.code);
-    else handle = await joinOrHost(db, uid, riderName);
-  } catch {
+    else handle = await joinOrHost(db, uid, riderName, { difficulty });
+  } catch (err) {
+    // The one failure the player can do something about, so it is not folded in
+    // with "could not reach the server".
+    if (err instanceof VersionMismatch) throw err;
     return null;
   }
   // A bad code is a real answer the player needs told apart from "it worked",
@@ -373,11 +387,15 @@ export async function goOnline(
     get seed() {
       return currentSeed;
     },
+    get difficulty() {
+      return difficultyOf(currentSeed);
+    },
     seat: handle.slot,
     isHost: handle.isHost,
 
     code: handle.code,
     hostUid: handle.host,
+    missedNewer: handle.missedNewer ?? false,
 
     seats: () => seats,
 
@@ -395,7 +413,7 @@ export async function goOnline(
       // Deliberately not reopened to matchmaking: a room that has raced once
       // belongs to the people in it, and anybody they read the code to can
       // still walk in now that the flag is down.
-      await resetRace(db, handle, randomSeed()).catch(() => {});
+      await resetRace(db, handle, randomSeed(difficultyOf(currentSeed))).catch(() => {});
     },
 
     onRoom(h) {
@@ -440,7 +458,7 @@ export async function goOnline(
 
     buffered: () => (handle.isHost ? 0 : buffer.size),
 
-    resetStream: () => buffer.clear(),
+    resetStream: () => buffer.clear(now()),
 
     tick(nowMs) {
       // Both ends ping, so both ends have their own measurement rather than

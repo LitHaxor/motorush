@@ -2,41 +2,71 @@
 // every frame. The sim never knows this file exists.
 
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
+import type { Track } from '../sim/track';
 import type { World } from '../sim/world';
 import type { Car, Racer, RacerInput, SimEvent } from '../sim/types';
 import { clamp, damp, makeRng } from '../sim/mathx';
 import { BIKE, COMBAT } from '../sim/config';
 import { swingProgress } from '../sim/combat';
+import { isBoosting } from '../sim/racer';
 
-import { pickSky, type SkyPreset } from './palette';
-import { createSky, type SkyHandle } from './sky';
+import { pickSky, type SkyPreset, SKY_PRESETS } from './palette';
+import { createSky, loadSkies, type SkyHandle, type SkyPhotos, photographSky } from './sky';
 import {
-  buildRoad, buildWater, buildPaddies, buildPavements,
+  buildRoad, buildPaddies,
   buildFinishLine, buildStartLine, type RoadHandle,
 } from './roadmesh';
 import {
-  buildScenery, createPickupMesh, createPedestrianMesh, buildCrossings,
+  buildScenery, createPickupMesh, createPedestrianMesh, buildCrossings, makeFlag,
   type SceneryHandle, type PickupRig, type PedestrianRig,
   cullRadius,
 } from './scenery';
-import { createBikeRig, disposeBikeGeometry, type BikeRig } from './bikemesh';
+import { createBikeRig, type BikeRig } from './bikemesh';
 import { createRiderRig, poseRiding, poseRunning, type RiderRig } from './rider';
 import { PED } from '../sim/pedestrians';
 import { STANDING, walkPose, type WalkPose } from './walk';
+import { Crowd } from './crowd';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
-import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
-import { ParticleField, CameraShake } from './effects';
+import { createCarMesh, disposeCarGeometry, type CarRig } from './carmesh';
+import { CAR_MODELS, carColour } from './carmodel';
+import { wetness } from './bodywork';
+import { buildGround } from './ground';
+import { biomeAt } from '../sim/biomes';
+import { Air } from './air';
+import { Director } from './cinema';
+import { Exhausts } from './exhaust';
+import { Crashes } from './physics/crashes';
+import { pitchAt } from './physics/place';
+import { GrassField } from './grass';
+import { installHeadlamps, sendShine } from './headlamps';
+import { buildRaceBanner } from './racebanner';
+import { LAMP_POWER, Lights } from './lights';
+import { installMatte } from './matte';
+import { installPacking, picturesBack, sendAhead } from './packing';
 import {
-  loadFacadeTextures, loadGroundTextures, type FacadeTextures, type GroundTextures,
+  Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
+} from './weather';
+import { RacingLine } from './racingline';
+import { buildRoadFeatures, type FeatureHandle } from './roadfeatures';
+import { loadMasonry, type MasonryTextures } from './masonry';
+import { lampsOnto } from './city/glow';
+import { loadTownKit, type TownKit } from './city/kit';
+import { loadPlants, type PlantLibrary } from './plants';
+import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
+import { Post, type MoverList } from './post';
+import { rehearse } from './rehearsal';
+import { Struggling } from './struggling';
+import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
+import { barWobble, CameraShake, ParticleField, roughness } from './effects';
+import {
+  loadGroundTextures, type GroundTextures,
 } from './assets';
-import { loadModels, CAR_MODELS, type ModelLibrary } from './models';
-import { loadFoliageAtlas, buildTreeVariants, buildGrassTuft, type TreeVariant } from './foliage';
-import { type NameTag, makeNameTag, updateNameTag } from './nametag';
+import { loadModels, type ModelLibrary } from './models';
+import {
+  buildTreeVariants, buildTurf, loadTreeLeaves, loadTurfLeaves, type TreeVariant, type TurfKit,
+} from './foliage';
+import { type NameTag, makeNameTag, TAG_HEIGHT, updateNameTag } from './nametag';
 
 export type QualityLevel = 'low' | 'high';
 
@@ -87,7 +117,9 @@ const CAM = {
   sideRate: 2.2,
   baseFov: 62,
   speedFov: 14,
-  boostFov: 5,
+  /** Nitrous: a little wider and a little rougher. */
+  boostFov: 6,
+  boostShake: 0.22,
 };
 
 /** The aspect the camera's field of view was tuned against. */
@@ -101,6 +133,18 @@ const REFERENCE_ASPECT = 16 / 9;
  * into the distance.
  */
 const MAX_FOV_SCALE = 1.28;
+
+const LOWEST_SUN = 0.34;
+
+/** How many leaves are in the air, by country. */
+const WOODED: Record<string, number> = {
+  jungle: 0.9, hills: 0.5, country: 0.4, village: 0.45, mountain: 0.2, coast: 0.15, paddy: 0.1, city: 0.12,
+};
+
+/** How much of the grass a machine that is struggling still draws. */
+const LOW_GRASS = 0.3;
+/** A phone starts at half of it: a million triangles is a lot to hold in a hand. */
+const fullGrass = (): number => (window.matchMedia('(pointer: coarse)').matches ? 0.5 : 1);
 
 /**
  * How much to widen the vertical field of view at this aspect ratio.
@@ -116,6 +160,17 @@ export function fovScaleFor(aspect: number): number {
   // widens without the rider receding.
   return Math.min(MAX_FOV_SCALE, Math.sqrt(REFERENCE_ASPECT / aspect));
 }
+
+/** As wide as this for its height, and the menu is down one side: see style.css. */
+const WIDE = 4 / 3;
+
+/** How much of the light of the sky reaches the ground. */
+const SKY_LIGHT = 0.65;
+/**
+ * What is left of the plain light from above and below that stood in for it: some
+ * comes off the land and the buildings round about, which are not in the picture.
+ */
+const FILL = 0.5;
 
 export class GameView {
   readonly renderer: THREE.WebGLRenderer;
@@ -133,8 +188,7 @@ export class GameView {
    */
   private fovScale = 1;
 
-  private composer!: EffectComposer;
-  private bloom!: UnrealBloomPass;
+  private post!: Post;
   /** How far scenery is worth drawing, set from the preset's fog density. */
   private cullRadius = 2000;
   private readonly canvas: HTMLCanvasElement;
@@ -146,11 +200,18 @@ export class GameView {
   private hemi!: THREE.HemisphereLight;
 
   private road: RoadHandle | null = null;
+  private grass: GrassField | null = null;
+  private lights: Lights | null = null;
+  private air!: Air;
+  private weather: WeatherKind = 'clear';
+  private readonly rain = new Rain();
+  private readonly lightning = new Lightning();
+  private readonly soaking: Soaking = { wet: { value: 0 }, time: { value: 0 }, falling: { value: 0 } };
   private scenery: SceneryHandle | null = null;
   private trackProps: THREE.Group | null = null;
-  private water: { group: THREE.Group; dispose(): void } | null = null;
+  private water: Water | null = null;
+  private features: FeatureHandle | null = null;
   private paddies: { group: THREE.Group; dispose(): void } | null = null;
-  private pavements: { group: THREE.Group; dispose(): void } | null = null;
 
   private readonly bikeRigs = new Map<number, BikeRig>();
   private readonly nameTags = new Map<number, NameTag>();
@@ -164,12 +225,23 @@ export class GameView {
   private readonly carRigs = new Map<number, CarRig>();
   private readonly carPool = new Map<string, CarRig[]>();
   private readonly pickupRigs = new Map<number, PickupRig>();
+  /** Real people if they loaded; plain figures, one rig each, if not. */
+  private crowd: Crowd | null = null;
   private readonly pedRigs = new Map<number, PedestrianRig>();
   private crossingsGroup: { group: THREE.Group; dispose(): void } | null = null;
   private readonly downAnim = new Map<number, number>();
 
+  private readonly line = new RacingLine();
   private readonly particles = new ParticleField();
-  private readonly shake = new CameraShake();
+  /** Read by the sound, so that what is heard is what is seen. */
+  readonly exhausts = new Exhausts();
+  /** What goes over the finished world: see overlay.ts. */
+  private readonly over = new THREE.Scene();
+  /** Real physics for everything that hits anything. Null where it will not run. */
+  private crashes: Crashes | null = null;
+  private readonly shake = new CameraShake(
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
 
   private camLateral = 0;
   /**
@@ -196,42 +268,66 @@ export class GameView {
   private time = 0;
   private quality: QualityLevel = 'high';
   private autoQuality: boolean;
-  private frameEma = 16;
-  private slowFrames = 0;
+  private readonly struggling = new Struggling();
+  /** Whether somebody is racing on what is drawn. Loading and menus are not judged. */
+  riding = false;
+  private director: Director | null = null;
+  /** The browser has taken the graphics away, and nothing that is drawn will be seen. */
+  blind = false;
+  private losses = 0;
+  /** Called when it does, and again if it gives them back. */
+  onBlind: ((blind: boolean) => void) | null = null;
 
   private textures!: GroundTextures;
-  /** Photographed building fronts, or an empty set if they did not load. */
-  private facades: FacadeTextures = { sets: [], pbr: false, dispose() {} };
+  private town!: TownKit;
   private models!: ModelLibrary;
   private treeVariants: TreeVariant[] = [];
-  private grassTuft: TreeVariant | null = null;
+  private turf: TurfKit | null = null;
+  private plants: PlantLibrary | null = null;
+  private masonry: MasonryTextures = { concrete: null, setts: null };
+  private skies: SkyPhotos = new Map();
 
   // Scratch objects reused every frame to keep the GC quiet.
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
+  private readonly toSun = new THREE.Vector3();
+  private skyLight: THREE.WebGLRenderTarget | null = null;
   private readonly tmpSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+  private readonly tmpSlope = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
   private constructor(canvas: HTMLCanvasElement, world: World, opts: GameViewOptions) {
     this.canvas = canvas;
     this.world = world;
-    this.preset = pickSky(world.seed);
+    this.weather = pickWeather(world.seed);
+    this.preset = underWeather(pickSky(world.seed), this.weather);
     this.autoQuality = (opts.quality ?? 'auto') === 'auto';
     if (opts.quality === 'low' || opts.quality === 'high') this.quality = opts.quality;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      // The world is smoothed on its way through the post chain. All the canvas
+      // itself is ever given is one flat picture.
+      antialias: false,
       powerPreference: 'high-performance',
       stencil: false,
     });
+    alwaysAnswer(this.renderer.getContext());
+    // After three's own listeners, which ask for it back and start afresh when it comes.
+    canvas.addEventListener('webglcontextlost', this.lose);
+    canvas.addEventListener('webglcontextrestored', this.regain);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = this.preset.exposure;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    installSoftShadows();
+    installHeadlamps();
+    installMatte();
+    installPacking(this.renderer);
 
     this.camera = new THREE.PerspectiveCamera(CAM.baseFov, 16 / 9, 0.3, 5000);
     this.scene.add(this.camera);
+    this.camera.layers.enable(UNREFLECTED);
   }
 
   static async create(
@@ -241,24 +337,35 @@ export class GameView {
   ): Promise<GameView> {
     const view = new GameView(canvas, world, opts);
     const preset = view.preset;
-    // Ground textures and props load in parallel; both fall back gracefully.
-    const [textures, models, foliage, facades] = await Promise.all([
+    // All side by side. Every one of them falls back to something, and none waits for ever.
+    const props = loadModels();
+    const [textures, models, turfLeaves, town, [plants, treeLeaves], skies, masonry, crashes] = await Promise.all([
       loadGroundTextures(view.renderer, { grass: preset.grass, grassAccent: preset.grassAccent }),
-      loadModels(),
-      loadFoliageAtlas(),
-      loadFacadeTextures(view.renderer),
+      props,
+      loadTurfLeaves(),
+      loadTownKit(view.renderer, props),
+      loadPlants(view.renderer).then(async (all) => [all, all ? null : await loadTreeLeaves()] as const),
+      loadSkies([...SKY_PRESETS.map((s) => s.key), 'overcast', 'storm', 'mist']),
+      loadMasonry(view.renderer),
+      Crashes.load(view.particles),
     ]);
+    view.crashes = crashes;
+    if (crashes) crashes.thump = (hard) => view.shake.add(hard);
     view.textures = textures;
     view.models = models;
-    view.facades = facades;
+    view.town = town;
+    view.plants = plants;
+    view.skies = skies;
+    view.masonry = masonry;
     const foliageRng = makeRng(world.seed ^ 0x5eed);
-    view.treeVariants = buildTreeVariants(foliage, foliageRng);
-    view.grassTuft = buildGrassTuft(foliage, foliageRng);
+    if (treeLeaves) view.treeVariants = buildTreeVariants({ ...turfLeaves, ...treeLeaves }, foliageRng);
+    view.turf = buildTurf(turfLeaves, foliageRng);
     view.setupScene();
     view.buildWorld();
     (window as unknown as { __rbView?: GameView }).__rbView = view;
     view.applyQuality();
     view.resize();
+    view.getReady();
     return view;
   }
 
@@ -268,56 +375,73 @@ export class GameView {
     this.scene.fog = new THREE.FogExp2(p.fog, p.fogDensity);
     this.cullRadius = cullRadius(p.fogDensity);
 
-    this.sky = createSky(p);
+    this.sky = createSky(p, this.skies.get(p.photo.key) ?? null);
     this.scene.add(this.sky.mesh);
 
-    this.hemi = new THREE.HemisphereLight(p.ambient, p.hemiGround, p.ambientIntensity);
+    this.hemi = new THREE.HemisphereLight(p.ambient, p.hemiGround, p.ambientIntensity * FILL);
     this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight(p.sun, p.sunIntensity);
     this.sun.castShadow = true;
     // A tight shadow frustum that rides along with the player keeps the shadow
     // map detailed where it actually matters.
-    const d = 46;
+    const d = SHADOW.reach;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
     this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 220;
+    this.sun.shadow.camera.near = SHADOW.near;
+    this.sun.shadow.camera.far = SHADOW.far;
+    this.sun.shadow.radius = penumbraScale(this.sun.shadow.camera);
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.02;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
-    this.scene.add(this.particles.points);
+    this.scene.add(this.models.fleet.group);
+    for (const h of [this.models.bike, this.models.rider]) if (h) hideFromMirror(h.group);
+    hideFromMirror(this.particles.points);
+    this.over.add(this.particles.points);
+    this.scene.add(this.line.mesh);
+    this.air = new Air(p);
+    hideFromMirror(this.air.group);
+    this.over.add(this.air.group);
+    if (this.crashes) this.scene.add(this.crashes.group);
+    hideFromMirror(this.rain.group);
+    this.over.add(this.rain.group);
+    hideFromMirror(this.exhausts.group);
+    this.scene.add(this.exhausts.group);
+    this.lightParticles();
 
-    // Reflections come from the sky itself, so they match the time of day.
+    this.lightFromSky();
+    this.post = new Post(this.renderer, p);
+  }
+
+  /** Light everything with the sky there is now. */
+  private lightFromSky(): void {
+    const was = this.skyLight;
     try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const envScene = new THREE.Scene();
-      const skyClone = this.sky.mesh.clone();
-      (skyClone.material as THREE.Material).depthTest = true;
-      envScene.add(skyClone);
-      this.scene.environment = pmrem.fromScene(envScene, 0, 0.1, 1000).texture;
-      this.scene.environmentIntensity = 0.65;
-      pmrem.dispose();
+      const camera = new THREE.PMREMGenerator(this.renderer);
+      this.skyLight = photographSky(camera, this.sky, this.preset);
+      camera.dispose();
+      this.scene.environment = this.skyLight.texture;
+      this.scene.environmentIntensity = SKY_LIGHT;
+      was?.dispose();
     } catch (err) {
       console.warn('[motorush] environment map unavailable', err);
     }
-
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.52, 0.5, 0.86);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
   }
 
   /** Build everything that depends on the current track. */
   private buildWorld(): void {
     const world = this.world;
-    this.road = buildRoad(world.track, this.preset, this.textures, world.biomes);
+    const ground = buildGround(world.track, world.biomes, this.textures.rock?.relief ?? null);
+    this.road = buildRoad(world.track, this.preset, this.textures, ground, this.soaking, world.biomes);
     this.scene.add(this.road.group);
+    this.grass = new GrassField(world.track, ground, world.biomes, this.road.patches);
+    this.grass.setShare(this.quality === 'high' ? fullGrass() : LOW_GRASS);
+    hideFromMirror(this.grass.group);
+    this.scene.add(this.grass.group);
 
     // The seed, not the world's generator. Drawing from the shared one let the
     // renderer shift the simulation's random sequence - and let two riders in
@@ -325,22 +449,36 @@ export class GameView {
     // texture the other had.
     this.scenery = buildScenery(
       world.track, world.seed, this.preset, this.models,
-      world.biomes, this.treeVariants, this.grassTuft, this.facades, world.obstacles,
+      world.biomes, ground, this.treeVariants, this.turf, world.obstacles,
+      this.textures.rock, this.plants, {
+        kit: this.town, crossings: world.crossings, gates: [0, world.raceDistance], soaking: this.soaking, hollows: this.road.patches,
+      },
     );
     this.scene.add(this.scenery.group);
+    this.grass.keepOff = this.scenery.towns?.covers ?? null;
+    this.grass.fill(world.localRacer.s);
+    this.lights = new Lights(this.scenery.lamps, this.preset);
 
-    this.water = buildWater(world.track, world.biomes, this.preset);
+    this.water = buildWater(world.track, ground, this.preset);
+    this.water.setMirror(this.quality === 'high');
     this.scene.add(this.water.group);
 
-    this.paddies = buildPaddies(world.track, world.biomes);
-    this.scene.add(this.paddies.group);
+    this.features = buildRoadFeatures(
+      world.track, ground, this.road.materials, this.masonry, this.preset.night,
+      { soaking: this.soaking, patches: this.road.patches },
+    );
+    this.scene.add(this.features.group);
 
-    this.pavements = buildPavements(world.track, world.biomes);
-    this.scene.add(this.pavements.group);
+    this.paddies = buildPaddies(world.track, ground, this.road.materials.lawn);
+    this.scene.add(this.paddies.group);
 
     this.trackProps = new THREE.Group();
     this.trackProps.add(buildStartLine(world.track));
     this.trackProps.add(buildFinishLine(world.track, world.raceDistance));
+    this.trackProps.add(
+      buildRaceBanner(world.track, 0, 'START', this.soaking.time),
+      buildRaceBanner(world.track, world.raceDistance, 'FINISH', this.soaking.time),
+    );
     this.scene.add(this.trackProps);
 
     for (const pickup of world.pickups) {
@@ -354,29 +492,134 @@ export class GameView {
     this.crossingsGroup = buildCrossings(world.track, world.crossings);
     this.scene.add(this.crossingsGroup.group);
 
-    for (const ped of world.pedestrians) {
+    if (this.models.crowd) {
+      this.crowd = new Crowd(this.models.crowd, world.pedestrians, this.scenery.towns?.liftAt ?? (() => 0), makeFlag);
+      this.scene.add(this.crowd.group);
+    } else for (const ped of world.pedestrians) {
       const rig = createPedestrianMesh(ped.colour, ped.kind, ped.id);
       rig.root.visible = false;
       this.pedRigs.set(ped.id, rig);
       this.scene.add(rig.root);
     }
 
+    if (this.scenery.towns) {
+      const lit = [this.road.group, this.features.group];
+      if (this.crowd) lit.push(this.crowd.group);
+      lampsOnto(lit, this.scenery.towns.glow);
+    }
+    this.crashes?.enter(world, ground, {
+      scenery: this.scenery.solids, features: this.features.solids, streets: this.scenery.towns,
+    }, {
+      bikes: this.bikeRigs, riders: this.riderRigs, cars: this.carRigs,
+      people: this.crowd ? { get: (id) => this.crowd?.figure(id) } : this.pedRigs,
+    });
+
     this.camLateral = world.localRacer.lateral;
     this.camLookCentre = 0;
     this.camSide = Math.sign(world.localRacer.lateral || 1);
   }
 
+  /** Warming up only saves time, so nobody is kept on the loading screen because it failed. */
+  private getReady(): void {
+    try {
+      this.warm();
+    } catch (err) {
+      console.warn('[motorush] could not draw the race ahead of time', err);
+    }
+  }
+
+  /**
+   * Draw one of everything while there is a loading screen up.
+   *
+   * Shaders are compiled the first time each is used, and what is compiled
+   * depends on what it is being drawn into - so preparing them for the screen,
+   * when the world goes into the post chain, prepared nothing. The first frame of
+   * a race built twenty-five of them and every bike on the grid: 0.3 s, with the
+   * lights about to go out.
+   */
+  private warm(): void {
+    this.syncRacers(0);
+    this.syncTraffic();
+    this.syncPedestrians(0);
+    this.updateCamera(0);
+    this.updateSun();
+    const everybody = (): void => {
+      this.models.fleet.prime();
+      this.crowd?.prime();
+    };
+    everybody();
+    this.post.prepare(this.scene, this.camera);
+    this.water?.prepare(this.renderer, this.scene, this.camera);
+    this.features?.prepare(this.renderer);
+    sendAhead(this.renderer, this.scene);
+    // Twice, because three draws the shadows before it has counted the lights. A
+    // scene's first frame compiles every shadow as if there were no lamps in it,
+    // and the second compiles them all again: the player's first, if not ours.
+    this.render(0);
+    everybody();
+    this.scenery?.towns?.prepare(() => this.post.prepare(this.scene, this.camera, true));
+    rehearse(this.scene, (all, reflected) => {
+      this.post.prepare(this.scene, all, true);
+      this.water?.prepare(this.renderer, this.scene, reflected);
+    });
+    rehearse(this.over, (all) => this.post.prepareOver(this.over, all));
+    // And the plain picture's, if this machine might yet be given it. Everything lit
+    // is built differently without shadows, and the moment for finding that out is
+    // not mid-race on a machine that cannot keep up as it is. Nothing here uses them,
+    // so nothing waits: the driver gets on with it by itself.
+    if (this.autoQuality && this.quality === 'high') {
+      this.setShadows(false);
+      this.post.prepare(this.scene, this.camera);
+      this.setShadows(true);
+    }
+    this.render(0);
+  }
+
+  private readonly lose = (): void => {
+    this.blind = true;
+    this.losses++;
+    this.onBlind?.(true);
+  };
+
+  /**
+   * A card that was lost and found has forgotten everything. Every shader is to be
+   * built again and every picture sent up before anybody rides on, and the light of
+   * the sky was made on it and has no other copy.
+   */
+  private readonly regain = async (): Promise<void> => {
+    // Still loading, if there is nothing to draw with yet, and all of this is still to come.
+    if (this.post) {
+      const { losses } = this;
+      this.post.prepare(this.scene, this.camera);
+      sendAhead(this.renderer, this.scene);
+      await picturesBack();
+      // Lost again since, and perhaps found again: there is another of these to see to that.
+      if (losses !== this.losses) return;
+      this.lightFromSky();
+      this.getReady();
+    }
+    this.blind = false;
+    this.onBlind?.(false);
+  };
+
   /** Swap in a fresh race (new seed means a new track, so this rebuilds). */
   rebuild(world: World): void {
     this.teardownWorld();
     this.world = world;
-    const nextPreset = pickSky(world.seed);
-    if (nextPreset.key !== this.preset.key) {
+    const weather = pickWeather(world.seed);
+    const nextPreset = underWeather(pickSky(world.seed), weather);
+    if (nextPreset.key !== this.preset.key || weather !== this.weather) {
+      const before = this.preset.photo.key;
+      this.weather = weather;
       this.preset = nextPreset;
       this.scene.remove(this.sky.mesh);
       this.sky.dispose();
-      this.sky = createSky(this.preset);
+      this.sky = createSky(this.preset, this.skies.get(this.preset.photo.key) ?? null);
+      // Off the card, not out of the game: it goes back when it is next that hour.
+      // One of these is the size of ten of the packed pictures.
+      if (before !== this.preset.photo.key) this.skies.get(before)?.dispose();
       this.scene.add(this.sky.mesh);
+      this.lightFromSky();
       (this.scene.fog as THREE.FogExp2).color.set(this.preset.fog);
       (this.scene.fog as THREE.FogExp2).density = this.preset.fogDensity;
       this.cullRadius = cullRadius(this.preset.fogDensity);
@@ -384,13 +627,20 @@ export class GameView {
       this.sun.intensity = this.preset.sunIntensity;
       this.hemi.color.set(this.preset.ambient);
       this.hemi.groundColor.set(this.preset.hemiGround);
+      this.hemi.intensity = this.preset.ambientIntensity * FILL;
+      this.post.setSky(this.preset);
+      this.air.setSky(this.preset);
+      this.lightParticles();
       this.renderer.toneMappingExposure = this.preset.exposure;
     }
     this.shake.reset();
+    this.exhausts.reset();
     this.buildWorld();
+    this.getReady();
   }
 
   private teardownWorld(): void {
+    this.crashes?.leave();
     // Tags first: they are children of the bike roots, so disposing the rigs
     // out from under them would leak a canvas texture per rider per race.
     for (const tag of this.nameTags.values()) {
@@ -435,6 +685,9 @@ export class GameView {
       rig.dispose();
     }
     this.pedRigs.clear();
+    this.crowd?.group.removeFromParent();
+    this.crowd?.dispose();
+    this.crowd = null;
 
     if (this.crossingsGroup) {
       this.scene.remove(this.crossingsGroup.group);
@@ -446,6 +699,10 @@ export class GameView {
       this.scene.remove(this.road.group);
       this.road.dispose();
       this.road = null;
+      if (this.grass) this.scene.remove(this.grass.group);
+      this.grass?.dispose();
+      this.grass = null;
+      this.lights = null;
     }
     if (this.scenery) {
       this.scene.remove(this.scenery.group);
@@ -454,6 +711,7 @@ export class GameView {
     }
     if (this.trackProps) {
       this.scene.remove(this.trackProps);
+      scrap(this.trackProps);
       this.trackProps = null;
     }
     if (this.water) {
@@ -461,31 +719,42 @@ export class GameView {
       this.water.dispose();
       this.water = null;
     }
+    if (this.features) {
+      this.scene.remove(this.features.group);
+      this.features.dispose();
+      this.features = null;
+    }
     if (this.paddies) {
       this.scene.remove(this.paddies.group);
       this.paddies.dispose();
       this.paddies = null;
     }
-    if (this.pavements) {
-      this.scene.remove(this.pavements.group);
-      this.pavements.dispose();
-      this.pavements = null;
-    }
   }
 
   // -------------------------------------------------------------- quality
+  private setShadows(on: boolean): void {
+    this.renderer.shadowMap.enabled = on;
+    this.sun.castShadow = on;
+  }
+
   private applyQuality(): void {
     const high = this.quality === 'high';
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, high ? 1.75 : 1));
-    this.renderer.shadowMap.enabled = high;
-    this.sun.castShadow = high;
-    this.sun.shadow.mapSize.set(high ? 2048 : 1024, high ? 2048 : 1024);
-    this.bloom.enabled = high;
+    this.setShadows(high);
+    this.sun.shadow.mapSize.set(SHADOW.size, SHADOW.size);
+    this.post.bloom.enabled = high;
+    this.post.setFull(high);
+    this.water?.setMirror(high);
+    this.grass?.setShare(high ? fullGrass() : LOW_GRASS);
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh && !high) m.castShadow = false;
     });
     this.resize();
+  }
+
+  setRacingLine(on: boolean): void {
+    this.line.setOn(on);
   }
 
   setQuality(level: QualityLevel): void {
@@ -497,18 +766,14 @@ export class GameView {
 
   private monitorPerformance(dtMs: number): void {
     if (!this.autoQuality || this.quality === 'low') return;
-    this.frameEma = this.frameEma * 0.92 + dtMs * 0.08;
-    // Sustained sub-40fps means the GPU is not keeping up; drop once and stay.
-    if (this.frameEma > 25) {
-      this.slowFrames++;
-      if (this.slowFrames > 120) {
-        console.info('[motorush] dropping to low quality to hold framerate');
-        this.quality = 'low';
-        this.applyQuality();
-      }
-    } else {
-      this.slowFrames = Math.max(0, this.slowFrames - 2);
+    if (!this.riding) {
+      this.struggling.rest();
+      return;
     }
+    if (!this.struggling.frame(dtMs)) return;
+    console.info('[motorush] dropping to low quality: this machine cannot draw the full picture');
+    this.quality = 'low';
+    this.applyQuality();
   }
 
   // ---------------------------------------------------------------- events
@@ -516,10 +781,12 @@ export class GameView {
   handleEvents(events: readonly SimEvent[]): void {
     const player = this.world.localRacer;
     for (const e of events) {
+      this.crashes?.handle(e);
       switch (e.type) {
         case 'crash': {
+          // With physics running, sparks come off whatever actually scrapes.
           const at = this.worldPos(e.racer, 0.5);
-          this.particles.sparks(at, e.racer === player ? 34 : 18, 0xffc061);
+          if (!this.crashes) this.particles.sparks(at, e.racer === player ? 34 : 18, 0xffc061);
           if (e.racer === player) this.shake.add(0.75);
           else if (this.near(e.racer)) this.shake.add(0.16);
           break;
@@ -543,7 +810,7 @@ export class GameView {
         case 'pickup': {
           const rig = this.pickupRigs.get(e.pickup.id);
           if (rig) rig.root.visible = false;
-          const tint = e.kind === 'health' ? 0x25d366 : e.kind === 'boost' ? 0x3aa8ff : 0xd98b3a;
+          const tint = e.kind === 'health' ? 0x25d366 : 0xd98b3a;
           this.particles.burst(this.worldPos(e.racer, 1.1), tint);
           break;
         }
@@ -575,6 +842,7 @@ export class GameView {
   render(dt: number, playerInput?: Readonly<RacerInput>): void {
     this.time += dt;
     this.playerBrake = playerInput?.brake ?? 0;
+    this.crashes?.update(dt);
     this.syncRacers(dt);
     this.syncTraffic();
     this.syncPickups(dt);
@@ -582,13 +850,44 @@ export class GameView {
 
     this.particles.update(dt);
     this.shake.update(dt);
-    this.sky.update(this.time);
+    this.updateWeather(dt);
+    this.sky.update(this.time, this.lightning.flash);
     this.updateCamera(dt, playerInput);
     this.updateSun();
+    this.water?.update(this.time);
+    this.lights?.update(this.bikeRigs, this.carRigs.values(), this.world.localRacer.id, this.playerBrake, this.camera);
+    this.exhausts.update(
+      dt, this.time, this.world, this.bikeRigs, this.camera, playerInput?.throttle ?? 0, this.particles,
+    );
+    this.scenery?.towns?.update({
+      camera: this.camera, dt, time: this.time, rider: this.worldPos(this.world.localRacer, 0), lit: this.lights?.lampLights ?? [], full: LAMP_POWER,
+    });
+    this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
+    this.grass?.update(this.world.localRacer.s, this.time);
+    this.line.update(this.world.track, this.world.localRacer, dt);
+    if (this.director) this.line.mesh.visible = false;
 
-    const start = performance.now();
-    this.composer.render();
-    this.monitorPerformance(performance.now() - start + dt * 1000);
+    this.models.fleet.update(this.camera);
+    sendShine();
+    this.water?.reflect(this.renderer, this.scene, this.camera);
+    const rider = this.world.localRacer;
+    this.listMovers();
+    this.post.render({
+      scene: this.scene,
+      camera: this.camera,
+      sun: this.sun,
+      beams: this.lights?.beams ?? null,
+      fire: this.exhausts,
+      over: this.over,
+      toSun: this.tmpVec2.set(...this.preset.sunDir).normalize(),
+      dt,
+      time: this.time,
+      floor: this.world.track.sampleAt(rider.s, this.tmpSample).y,
+      rush: clamp(rider.speed / BIKE.maxSpeed, 0, 1),
+      wet: WEATHERS[this.weather].wet,
+      rain: WEATHERS[this.weather].rain,
+    });
+    this.monitorPerformance(dt * 1000);
   }
 
   private syncRacers(dt: number): void {
@@ -600,12 +899,12 @@ export class GameView {
       live.add(r.id);
       let bike = this.bikeRigs.get(r.id);
       if (!bike) {
-        bike = createBikeRig(r.color, r.kind);
+        bike = createBikeRig(r.color, r.kind, this.models.bike);
         this.bikeRigs.set(r.id, bike);
         this.scene.add(bike.root);
 
         const accent = r.kind === 'cop' ? 0xdfe4ea : 0xf0f0ea;
-        const rider = createRiderRig(r.color, accent, r.kind);
+        const rider = createRiderRig(r.color, accent, r.kind, this.models.rider);
         this.riderRigs.set(r.id, rider);
         bike.chassis.add(rider.root);
         rider.root.position.copy(bike.seatOffset);
@@ -618,7 +917,8 @@ export class GameView {
         const tag = makeNameTag(r.name);
         this.nameTags.set(r.id, tag);
         this.taggedNames.set(r.id, r.name);
-        bike.root.add(tag.sprite);
+        this.over.add(tag.sprite);
+        hideFromMirror(bike.root);
       }
       this.poseRacer(bike, r, dt);
 
@@ -633,7 +933,7 @@ export class GameView {
         const fresh = makeNameTag(r.name);
         this.nameTags.set(r.id, fresh);
         this.taggedNames.set(r.id, r.name);
-        bike.root.add(fresh.sprite);
+        this.over.add(fresh.sprite);
       }
 
       const tag = this.nameTags.get(r.id);
@@ -644,8 +944,10 @@ export class GameView {
         updateNameTag(
           tag,
           Math.abs(r.s - this.world.localRacer.s),
-          !isMe && r.state !== 'down',
+          !isMe && r.state !== 'down' && !this.director,
         );
+        tag.sprite.position.copy(bike.root.position);
+        tag.sprite.position.y += TAG_HEIGHT;
       }
     }
 
@@ -681,15 +983,19 @@ export class GameView {
     const fx = this.crashFx.get(r.id);
     if (!rider || !ragdoll || !fx) return;
 
-    const p = track.toWorld(r.s, r.lateral, this.tmpSample);
+    const slip = this.crashes?.slip(r);
+    const p = track.toWorld(r.s + (slip?.s ?? 0), r.lateral + (slip?.lateral ?? 0), this.tmpSample);
     // r.hop lifts the whole rig, so the rider and their shadow go up with it.
     bike.root.position.set(p.x, p.y + r.hop, p.z);
     bike.root.rotation.y = p.heading;
 
+    const offRoad = track.isOffRoad(r.lateral, r.s);
     const wasDown = (this.downAnim.get(r.id) ?? 0) > 0.5;
     const isDown = r.state === 'down';
     const down = damp(this.downAnim.get(r.id) ?? 0, isDown ? 1 : 0, isDown ? 12 : 5, dt);
     this.downAnim.set(r.id, down);
+
+    if (this.crashes?.show(r, bike, rider, this.scene)) return;
 
     // ---------------------------------------------------------- the bike
     bike.frontWheel.rotation.x = -r.wheelAngle;
@@ -713,10 +1019,13 @@ export class GameView {
       for (const blob of bike.contactShadows) blob.visible = true;
       bike.chassis.position.set(0, 0, 0);
       bike.chassis.quaternion.identity();
-      bike.chassis.rotation.x = 0;
+      bike.chassis.rotation.x = pitchAt(this.world.track, r.s);
       bike.chassis.rotation.y = 0;
       // Lean: positive lean tips to the rider's right, which is -Z rotation.
-      bike.chassis.rotation.z = -r.lean * (1 - down);
+      const wobble = barWobble(
+        this.time, r.id, roughness(clamp(r.speed / BIKE.maxSpeed, 0, 1), offRoad),
+      );
+      bike.chassis.rotation.z = -r.lean * (1 - down) + wobble * 0.3;
       // Fork dive under braking and from the weight transfer of hard accel.
       const braking = r.id === this.world.localRacer.id ? this.playerBrake : 0;
       const dive = clamp(braking * 0.85 + (r.stagger > 0 ? 0.3 : 0), 0, 1);
@@ -724,7 +1033,7 @@ export class GameView {
       fx.standT = damp(fx.standT, dive, 9, dt);
       bike.setDive(fx.standT);
       // Counter-steer the front wheel into the corner.
-      bike.steering.rotation.y = clamp(-r.lean * 0.35, -0.3, 0.3);
+      bike.steering.rotation.y = clamp(-r.lean * 0.35, -0.3, 0.3) + wobble;
     }
 
     if (bike.lightBar) {
@@ -772,7 +1081,9 @@ export class GameView {
         brake: braking,
         swingDir: r.attackDir,
         swing: swingProgress(r),
+        steer: bike.steering.rotation.y,
       });
+      this.crashes?.sway(r, bike, rider);
       rider.apply();
       rider.setClubVisible(r.weapon !== 'fist', r.attackDir);
     }
@@ -781,7 +1092,7 @@ export class GameView {
     // Only spend particles on riders the camera can actually see.
     const visible = Math.abs(r.s - this.world.localRacer.s) < 70;
     if (visible) {
-      if (r.state === 'ride' && track.isOffRoad(r.lateral) && r.speed > 6 && Math.random() < 0.55) {
+      if (r.state === 'ride' && offRoad && r.speed > 6 && Math.random() < 0.55) {
         this.particles.dust(this.worldPos(r, 0.15), 2);
       } else if (isDown && r.speed > 5 && Math.random() < 0.6) {
         this.particles.sparks(this.worldPos(r, 0.25), 3, 0xffb066);
@@ -922,17 +1233,13 @@ export class GameView {
     const pool = this.carPool.get(car.type.key);
     const reused = pool?.pop();
     if (reused) {
-      if (reused.bodyMat) reused.bodyMat.color.setHex(car.color);
+      reused.paint(carColour(car.id, car.color));
       return reused;
     }
     const options = CAR_MODELS[car.type.key];
-    if (this.models.ok && options?.length) {
-      // Pick a body variant deterministically from the car's identity.
-      const name = options[(car.id + car.laneIndex) % options.length];
-      const model = this.models.cars.get(name);
-      if (model) return createCarFromModel(model, car.type);
-    }
-    return createCarMesh(car.type, car.color);
+    // Pick a body variant deterministically from the car's identity.
+    const name = options?.[(car.id + car.laneIndex) % options.length] ?? '';
+    return createCarMesh(car.type, carColour(car.id, car.color), this.models.cars.get(name));
   }
 
   private releaseCar(id: number, rig: CarRig): void {
@@ -943,16 +1250,27 @@ export class GameView {
       pool = [];
       this.carPool.set(rig.type.key, pool);
     }
+    this.crashes?.mend(rig);
     // Cap the pool so a long race cannot leak rigs.
     if (pool.length < 8) pool.push(rig);
     else rig.dispose();
   }
 
   private poseCar(rig: CarRig, car: Car): void {
+    // Its half of the road may be the far side of a roundabout from ours.
+    const far = car.dir === -1 ? this.world.track.oncoming(car.s, car.lateral, this.tmpSample) : null;
+    if (far) {
+      rig.root.position.set(far.x, far.y, far.z);
+      rig.root.rotation.set(0, far.heading, 0);
+      this.crashes?.poseCar(rig, car.id);
+      return;
+    }
     const p = this.world.track.toWorld(car.s, car.lateral, this.tmpSample);
     rig.root.position.set(p.x, p.y, p.z);
-    // Oncoming cars face the other way down the track.
-    rig.root.rotation.y = p.heading + (car.dir === 1 ? 0 : Math.PI);
+    // Oncoming cars face the other way down the track, and a hill the other way up.
+    rig.root.rotation.set(pitchAt(this.world.track, car.s) * car.dir, p.heading + (car.dir === 1 ? 0 : Math.PI), 0, 'YXZ');
+    rig.drive(car.s * car.dir, car.brake);
+    this.crashes?.poseCar(rig, car.id);
   }
 
   private syncPickups(dt: number): void {
@@ -965,7 +1283,7 @@ export class GameView {
       }
       // Only animate the ones you can actually see.
       const ds = pickup.s - this.world.localRacer.s;
-      const visible = ds > -30 && ds < 320;
+      const visible = ds > -30 && ds < 320 && !this.director;
       rig.root.visible = visible;
       if (visible) {
         rig.spin.rotation.y += dt * 2.2;
@@ -977,6 +1295,14 @@ export class GameView {
   /** Position and animate the crowd near the player. */
   private syncPedestrians(dt: number): void {
     const playerS = this.world.localRacer.s;
+    if (this.crowd) {
+      this.crashes?.showPeople();
+      this.crowd.update(
+        this.world.pedestrians, this.world.track, this.camera, playerS,
+        { behind: 60, ahead: PED.activeRange }, dt,
+      );
+      return;
+    }
     for (const ped of this.world.pedestrians) {
       const rig = this.pedRigs.get(ped.id);
       if (!rig) continue;
@@ -989,9 +1315,10 @@ export class GameView {
       const visible = ds > -60 && ds < PED.activeRange;
       rig.root.visible = visible;
       if (!visible) continue;
+      if (this.crashes?.showPerson(ped.id)) continue;
 
       const at = this.world.track.toWorld(ped.s, ped.lateral, this.tmpSample);
-      rig.root.position.set(at.x, at.y + ped.height, at.z);
+      rig.root.position.set(at.x, at.y + ped.height + (this.scenery?.towns?.liftAt(ped.s, ped.lateral) ?? 0), at.z);
 
       if (ped.state === 'flying' || ped.state === 'down') {
         // Cartwheel through the air, then lie there.
@@ -1039,9 +1366,46 @@ export class GameView {
     }
   }
 
+  /**
+   * Film the ride rather than follow it, for the menu to be in front of. Whatever is
+   * there to help somebody ride is put away meanwhile.
+   */
+  setFilming(on: boolean): void {
+    if (on === (this.director !== null)) return;
+    this.director = on ? new Director() : null;
+    this.camera.fov = CAM.baseFov * this.fovScale;
+    this.shake.reset();
+    this.post.cut();
+  }
+
+  private film(director: Director, dt: number): void {
+    const p = this.world.localRacer;
+    const { s, lateral } = this.crashes?.seen(p) ?? p;
+    const { at, look, fov, cut } = director.film({ s, lateral, speed: p.speed, height: p.hop }, this.world.track, dt);
+    if (cut) this.post.cut();
+    this.camera.position.copy(at);
+    this.camera.lookAt(look);
+    this.camera.fov = fov * this.fovScale;
+    this.camera.updateProjectionMatrix();
+    // The menu has the left of a wide screen and the bottom of a tall one, so what is
+    // being filmed goes in the rest. Slid across, not turned to: nothing leans.
+    const [across, up] = this.camera.aspect >= WIDE ? [0.36, 0.04] : [0, 0.36];
+    const { projectionMatrix, projectionMatrixInverse } = this.camera;
+    projectionMatrix.elements[8] = -across;
+    projectionMatrix.elements[9] = -up;
+    projectionMatrixInverse.copy(projectionMatrix).invert();
+    this.surround();
+  }
+
   private updateCamera(dt: number, playerInput?: Readonly<RacerInput>): void {
+    if (this.director) {
+      this.film(this.director, dt);
+      return;
+    }
     const world = this.world;
     const p = world.localRacer;
+    // Where they are drawn, which after a crash is not quite where they are.
+    const seen = this.crashes?.seen(p) ?? p;
     const track = world.track;
     const speedNorm = clamp(p.speed / BIKE.maxSpeed, 0, 1);
 
@@ -1056,14 +1420,14 @@ export class GameView {
      * fork. No rider can steer that far in a frame, so a jump this large is not
      * steering, and the camera simply goes with it.
      */
-    const moved = Math.abs(p.lateral - this.camLateral);
+    const moved = Math.abs(seen.lateral - this.camLateral);
     this.camLateral = moved > CAM.teleportLateral
-      ? p.lateral
-      : damp(this.camLateral, p.lateral, 3.4, dt);
+      ? seen.lateral
+      : damp(this.camLateral, seen.lateral, 3.4, dt);
     const down = this.downAnim.get(p.id) ?? 0;
     const back = CAM.back + speedNorm * CAM.backSpeedGain + down * 2.4;
 
-    const behind = track.toWorld(p.s - back, this.camLateral, this.tmpSample);
+    const behind = track.toWorld(seen.s - back, this.camLateral, this.tmpSample);
     const height = CAM.height + down * 1.5;
     this.camera.position.set(behind.x, behind.y + height, behind.z);
 
@@ -1072,14 +1436,14 @@ export class GameView {
     // the ROAD is the island, though - biasing toward that swings the camera
     // off the carriageway and leaves the rider at the edge of frame. Aim at
     // the middle of the carriageway they are actually on.
-    const lookMedian = track.medianAt(p.s + CAM.lookAhead);
+    const lookMedian = track.medianAt(seen.s + CAM.lookAhead);
     // Faded in with the island rather than switched on by it. Testing
     // `median > 0` made this a step: one frame the aim point was the
     // centreline, the next it was half a carriageway to the side, and the
     // camera was thrown sideways at the mouth of every split - and again
     // where it closed. Over the first few metres of island the two blend.
     const opening = clamp(lookMedian / CAM.splitBlend, 0, 1);
-    this.camSide = damp(this.camSide, Math.sign(p.lateral || 1), CAM.sideRate, dt);
+    this.camSide = damp(this.camSide, Math.sign(seen.lateral || 1), CAM.sideRate, dt);
     const target = this.camSide * (lookMedian + track.halfWidth * 0.5) * opening;
     // Deliberately NOT damped on top of this. The ramp already makes the
     // target continuous, and the island itself opens over a hundred metres of
@@ -1088,27 +1452,26 @@ export class GameView {
     // and swung further per frame than it had any need to.
     const lookCentre = target;
     this.camLookCentre = target;
-    const lookLateral = lookCentre + (p.lateral - lookCentre) * 0.55;
-    const ahead = track.toWorld(p.s + CAM.lookAhead, lookLateral, this.tmpSample);
+    const lookLateral = lookCentre + (seen.lateral - lookCentre) * 0.55;
+    const ahead = track.toWorld(seen.s + CAM.lookAhead, lookLateral, this.tmpSample);
     this.tmpVec2.set(ahead.x, ahead.y + CAM.lookHeight, ahead.z);
 
+    const riding = p.state !== 'down';
+    const boost = riding && isBoosting(p) ? 1 : 0;
+    this.shake.ride(
+      riding ? roughness(speedNorm, track.isOffRoad(p.lateral, p.s)) + boost * CAM.boostShake : 0, dt,
+    );
     const shakeOffset = this.shake.offset(this.tmpVec);
     this.camera.position.add(shakeOffset);
     this.camera.lookAt(this.tmpVec2);
     this.camera.rotateZ(this.shake.roll);
 
-    const boost = p.boostTimer > 0 ? 1 : 0;
     const targetFov =
       (CAM.baseFov + speedNorm * CAM.speedFov + boost * CAM.boostFov) * this.fovScale;
     this.camera.fov = damp(this.camera.fov, targetFov, 4, dt);
     this.camera.updateProjectionMatrix();
 
-    // Sky and distant ridges ride along so they never gain parallax.
-    this.sky.mesh.position.copy(this.camera.position);
-    if (this.scenery) {
-      this.scenery.mountains.position.set(this.camera.position.x, 0, this.camera.position.z);
-      this.scenery.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
-    }
+    this.surround();
 
     // Brake lights follow the player's actual input.
     const playerRig = this.bikeRigs.get(p.id);
@@ -1118,14 +1481,103 @@ export class GameView {
     }
   }
 
+  /** Bring round the camera what goes with it, and leave out what is too far off to see. */
+  private surround(): void {
+    // Sky and distant ridges ride along so they never gain parallax.
+    this.sky.mesh.position.copy(this.camera.position);
+    if (this.scenery) {
+      this.scenery.mountains.position.set(this.camera.position.x, 0, this.camera.position.z);
+      this.scenery.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
+      this.road?.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
+      this.features?.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
+    }
+  }
+
   private updateSun(): void {
-    // Keep the shadow frustum centred on the player.
+    // Centred ahead of the player, since that is the way they are looking.
     const p = this.world.localRacer;
-    const at = this.world.track.toWorld(p.s + 12, p.lateral, this.tmpSample);
+    const at = this.world.track.toWorld(p.s + SHADOW.reach * 0.6, p.lateral, this.tmpSample);
     const dir = this.preset.sunDir;
-    this.sun.position.set(at.x + dir[0] * 90, at.y + dir[1] * 90 + 40, at.z + dir[2] * 90);
-    this.sun.target.position.set(at.x, at.y, at.z);
+    // Never quite as low as it looks: a sun on the horizon throws shadows
+    // longer than the map that holds them.
+    this.toSun.set(dir[0], Math.max(dir[1], LOWEST_SUN), dir[2]).normalize().multiplyScalar(110);
+    const texel = (SHADOW.reach * 2) / SHADOW.size;
+    snapToTexels(
+      this.tmpVec.set(at.x, at.y, at.z), this.tmpVec2.copy(this.toSun).normalize(), texel,
+      this.sun.target.position,
+    );
+    this.sun.position.copy(this.sun.target.position).add(this.toSun);
     this.sun.target.updateMatrixWorld();
+  }
+
+  /** Rain, a wet road, spray off the wheels and lightning. */
+  private updateWeather(dt: number): void {
+    const { wet, rain, thunder } = WEATHERS[this.weather];
+    this.soaking.wet.value = wet;
+    wetness.value = wet;
+    this.soaking.falling.value = rain;
+    this.soaking.time.value = this.time;
+    this.rain.update(this.camera.position, this.time, dt, this.land);
+    const heard = this.lightning.update(dt, thunder);
+    if (heard !== null) this.onThunder?.(heard);
+    this.hemi.intensity = this.preset.ambientIntensity * (1 + this.lightning.flash * 7);
+
+    if (wet < 0.9 || dt <= 0) return;
+    // Every wheel at speed drags the road up behind it.
+    const me = this.world.localRacer.s;
+    for (const r of this.world.field) {
+      if (r.state !== 'ride' || r.speed < 14 || Math.abs(r.s - me) > 60) continue;
+      if (Math.random() < (r.speed / 70) * 0.9) this.particles.spray(this.worldPos(r, 0.12), r.speed);
+    }
+  }
+
+  /** How hard it is raining, 0..1. */
+  get rainfall(): number {
+    return WEATHERS[this.weather].rain;
+  }
+
+  /** Called with the seconds until it is heard. */
+  onThunder: ((delay: number) => void) | null = null;
+
+  /** Somewhere on the tarmac just ahead, for a raindrop. */
+  private readonly land: Landing = (out) => {
+    const { track, localRacer } = this.world;
+    const s = localRacer.s - 4 + Math.random() ** 1.5 * 34;
+    const p = track.toWorld(s, (Math.random() * 2 - 1) * (track.edgeAt(s) + track.shoulder), this.tmpSample);
+    out.set(p.x, p.y + 0.01, p.z);
+  };
+
+  /** Dust is lit by whatever is lighting everything else. */
+  private lightParticles(): void {
+    const { sun, sunIntensity, fog, fogDensity, ambient } = this.preset;
+    this.particles.setLight(
+      new THREE.Color(sun).multiplyScalar(sunIntensity * 0.4).add(new THREE.Color(ambient).multiplyScalar(0.5)),
+      new THREE.Color(fog), fogDensity,
+    );
+    this.rain.set(WEATHERS[this.weather].rain, new THREE.Color(this.preset.haze).multiplyScalar(1.6));
+  }
+
+  /** Tell the blur about everything that is moving on its own account. */
+  private listMovers(): void {
+    const { movers } = this.post;
+    const { track, field, traffic } = this.world;
+    movers.begin();
+    for (const r of field) {
+      const root = this.bikeRigs.get(r.id)?.root;
+      if (root?.visible) addMover(movers, r.id, root.position, 0.95, 1.5, track, r.s);
+      const at = this.crashes?.thrown(r, this.tmpVec);
+      if (at) movers.add(20_000 + r.id, at, 1.1, 0.7);
+    }
+    for (const car of traffic.cars) {
+      const rig = this.carRigs.get(car.id);
+      if (!rig?.root.visible) continue;
+      // Round the far side of a roundabout, which is level, there is no road of ours under it.
+      const far = car.dir === -1 && track.oncoming(car.s, car.lateral, this.tmpSample);
+      // Room for the ends of a truck, which is twice as long as most of them.
+      const radius = Math.hypot(rig.type.length / 2, 2.25);
+      addMover(movers, 10_000 + car.id, rig.root.position, 1.2, radius, track, far ? null : car.s);
+    }
+    movers.end();
   }
 
   // ------------------------------------------------------------------ misc
@@ -1136,22 +1588,89 @@ export class GameView {
     this.fovScale = fovScaleFor(this.camera.aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
-    this.bloom.setSize(w, h);
+    const ratio = this.renderer.getPixelRatio();
+    this.post.setSize(Math.floor(w * ratio), Math.floor(h * ratio));
   }
 
   dispose(): void {
+    this.canvas.removeEventListener('webglcontextlost', this.lose);
+    this.canvas.removeEventListener('webglcontextrestored', this.regain);
     this.teardownWorld();
+    this.line.dispose();
+    this.crashes?.dispose();
     this.particles.dispose();
+    this.exhausts.dispose();
+    this.air.dispose();
+    this.rain.dispose();
     this.sky.dispose();
+    this.skyLight?.dispose();
     this.textures.dispose();
-    this.facades.dispose();
+    this.town.dispose();
     this.models.dispose();
-    this.composer.dispose();
-    disposeBikeGeometry();
+    for (const v of this.treeVariants) {
+      v.geometry.dispose();
+      v.texture.dispose();
+    }
+    for (const g of this.turf?.clumps ?? []) g.dispose();
+    this.turf?.texture.dispose();
+    for (const photo of this.skies.values()) photo.dispose();
+    for (const { colour, facing } of this.plants?.values() ?? []) {
+      colour.dispose();
+      facing.dispose();
+    }
+    this.post.dispose();
     disposeCarGeometry();
     this.renderer.dispose();
   }
+}
+
+const middle = new THREE.Vector3();
+const under = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+
+/**
+ * Tell the blur of something whose feet are at `at` and whose middle is `high` above
+ * them, somewhere near `s` on the road if it is on ours. It is cut from the road and
+ * not from its own underside, since in a crash that points any way at all.
+ */
+export function addMover(
+  movers: MoverList, id: number, at: THREE.Vector3, high: number, radius: number, track: Track, s: number | null,
+): void {
+  middle.copy(at).setY(at.y + high);
+  if (s === null) {
+    movers.add(id, middle, radius, high);
+    return;
+  }
+  const { x, z, heading } = track.sampleAt(s, under);
+  // Knocked on up the road, or back down it, from where the race has it.
+  const here = s + Math.sin(heading) * (x - at.x) + Math.cos(heading) * (z - at.z);
+  // On the verge it may be lower than the road, and its feet are where it ends.
+  const off = Math.max(0, at.y - track.sampleAt(here, under).y);
+  movers.add(id, middle, radius, high + off, Math.tan(pitchAt(track, here)), heading);
+}
+
+/**
+ * A card that has been taken away has nothing to say about a shader, not even that
+ * there is nothing the matter with it, and three falls over the first time it asks.
+ * That is in the middle of drawing, so whatever was being drawn is never put back as
+ * it was: the shadows stay switched off, or the signs stay lifted out of the scene,
+ * long after the graphics have come back.
+ */
+export function alwaysAnswer(gl: Pick<WebGL2RenderingContext, 'getProgramInfoLog' | 'getShaderInfoLog'>): void {
+  const { getProgramInfoLog, getShaderInfoLog } = gl;
+  gl.getProgramInfoLog = (program) => getProgramInfoLog.call(gl, program) ?? '';
+  gl.getShaderInfoLog = (shader) => getShaderInfoLog.call(gl, shader) ?? '';
+}
+
+/** Let go of everything a group is made of, and where the copies of each thing stood. */
+export function scrap(group: THREE.Object3D): void {
+  group.traverse((o) => {
+    const mesh = o as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    if (!mesh.isMesh) return;
+    if (mesh.isInstancedMesh) mesh.dispose();
+    mesh.geometry.dispose();
+    mesh.material.map?.dispose();
+    mesh.material.dispose();
+  });
 }
 
 /**

@@ -2,26 +2,29 @@
 // as ribbons that follow the centreline so they hug every crest and corner.
 
 import * as THREE from 'three';
-import { CITY, TRACK } from '../sim/config';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { ROUNDABOUT } from '../sim/roundabout';
 import type { Track } from '../sim/track';
 import type { SkyPreset } from './palette';
 import {
   makeMarkingsTexture, makeCheckerTexture, makeGuardrailTexture, makePavementTexture,
 } from './textures';
 import { applyPbr, type GroundTextures } from './assets';
-import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
-
-/**
- * How far the ground is built behind the start line. The grid sits at s=0 and
- * the chase camera a few metres behind that, so without a run-up the bottom of
- * the screen during the countdown is just open sky.
- */
-export const START_RUNUP = 120;
+import { soak, type Soaking } from './weather';
+import { paveCities } from './city/land';
+import { cullByDistance, type DistanceCull } from './cull';
+import {
+  PADDY, paddyLevel, ROW, START_RUNUP, type ElevateFn, type Ground, type Paddy,
+} from './ground';
+import { expressways, reach } from './expressway';
+import { mouthHalf, onRing } from './groundworks';
+import { makePatchTexture, patchGround, PATCH_TINTS } from './groundpatches';
+import type { BiomeSegment } from '../sim/biomes';
 
 export interface Band {
   /** Constant offset, or one that varies along the track (the median does). */
   lateral: number | ((s: number) => number);
-  u: number;
+  u: number | ((s: number) => number);
   /**
    * Height for this band alone, added on top of the ribbon's `elevate`. Lets a
    * strip carry its own kerb: two bands at the same lateral, different heights.
@@ -60,7 +63,33 @@ export function withKerbFaces(bands: Band[], drop: number | ((s: number) => numb
   ];
 }
 
-export type ElevateFn = (s: number, lateral: number) => number;
+/** How far the island between two carriageways stands over the tarmac. */
+const MEDIAN_KERB = 0.06;
+
+/**
+ * The island between the carriageways: its bands, kerbs included, and how high
+ * it stands.
+ *
+ * It is up from the first centimetre there is of it. The tarmac either side is
+ * already parting by then, and while the strip lay flat until it was a hand's
+ * breadth wide, a line of sky showed down the middle of the road between the
+ * two, at both ends of every split.
+ */
+export function island(track: Track): { bands: Band[]; height: (s: number) => number } {
+  const open = (s: number): boolean => track.medianAt(s) > 0;
+  // Several columns across, so a wide one is not two long thin triangles.
+  const columns = 6;
+  const top: Band[] = Array.from({ length: columns + 1 }, (_, i) => {
+    const f = (i / columns) * 2 - 1; // -1 .. 1
+    return { lateral: (s: number) => f * track.medianAt(s), u: (f + 1) / 2 };
+  });
+  return {
+    // The faces go on below the tarmac, so their bottom edge is buried rather than
+    // z-fighting the asphalt they meet.
+    bands: withKerbFaces(top, (s) => (open(s) ? -(MEDIAN_KERB + 0.02) : 0)),
+    height: (s) => (open(s) ? MEDIAN_KERB : -0.02),
+  };
+}
 
 /**
  * Build a strip that follows the track. `bands` are lateral offsets across the
@@ -93,7 +122,7 @@ export function ribbonGeometry(
       positions[i + 1] = p.y + (elevate ? elevate(s, lateral) : 0) + liftAt(band, s);
       positions[i + 2] = p.z;
       const j = (r * cols + c) * 2;
-      uvs[j] = band.u;
+      uvs[j] = typeof band.u === 'function' ? band.u(s) : band.u;
       uvs[j + 1] = s / vScale;
     }
   }
@@ -119,98 +148,60 @@ export function ribbonGeometry(
   return geo;
 }
 
-/**
- * Rolling hills that grow the further you get from the tarmac. Squaring the
- * falloff keeps the verge beside the road flat and rideable while letting the
- * landscape climb properly further out.
- */
-export const terrainElevation: ElevateFn = (s, lateral) => {
-  // Stay well clear of the road: the verge beside the tarmac is flat, and the
-  // landscape only starts to lift further out.
-  const d = Math.max(0, Math.abs(lateral) - 16);
-  const falloff = Math.min(1, d / 45);
-  const along =
-    Math.sin(s * 0.0041 + 2.1) * 7 +
-    Math.sin(s * 0.0165) * 2.2 +
-    Math.sin(s * 0.0092 + 1.3) * 1.6;
-  // Vary across the track too, or the hills read as parallel walls.
-  const across = Math.sin(lateral * 0.0075) * 6 + Math.sin(lateral * 0.021 + s * 0.0033) * 2.5;
-  return (along + across) * falloff * falloff;
-};
-
-/** Stepped paddy terraces: flat platforms falling away from the road. */
-function paddyProfile(_s: number, lateral: number): number {
-  const d = Math.max(0, Math.abs(lateral) - 16);
-  // Each terrace is 26 m wide and drops 0.7 m from the one before it.
-  return -Math.floor(d / 26) * 0.7 - 0.25;
-}
-
-/** Ground falling away into the sea on one side of the road. */
-function coastProfile(lateral: number, side: number, drop: number): number {
-  const out = lateral * side; // positive on the seaward side
-  if (out <= 0) {
-    // Inland: a low bank rising away from the road.
-    return Math.min(4, Math.max(0, -out - 18) * 0.12);
+/** The stretches of `from`..`to` that are not in any of `gaps`. */
+export function between(
+  from: number, to: number, gaps: readonly { from: number; to: number }[],
+): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  let at = from;
+  for (const g of [...gaps].sort((a, b) => a.from - b.from)) {
+    if (g.from > at) out.push({ from: at, to: Math.min(g.from, to) });
+    at = Math.max(at, g.to);
   }
-  // Beach, then seabed.
-  const beach = Math.max(0, out - 16);
-  return -Math.min(drop + 3, beach * 0.22);
+  if (at < to) out.push({ from: at, to });
+  return out.filter((r) => r.to - r.from > 0.5);
 }
 
 /**
- * Terrain height for the whole track, blended between biomes. Returns an
- * offset from the road surface, so 0 is level with the tarmac.
+ * Where a roundabout takes one side of the road off somewhere else, and what is
+ * built there is built by roundabouts.ts. The left goes first and comes back
+ * last: on the right only the verge changes hands, and only round the ring.
  */
-export function makeTerrainElevation(biomes: readonly BiomeSegment[]): ElevateFn {
-  return (s, lateral) => {
-    const rolling = terrainElevation(s, lateral);
+export const elsewhere = (track: Track, sign: number): { from: number; to: number }[] =>
+  track.rings.map(({ enter, leave }) => (sign < 0
+    ? { from: enter - ROUNDABOUT.going, to: leave + ROUNDABOUT.going } : { from: enter, to: leave }));
 
-    const city = blendAt(biomes, s, 'city');
-    const hills = blendAt(biomes, s, 'hills');
-    const paddy = blendAt(biomes, s, 'paddy');
-    const jungle = blendAt(biomes, s, 'jungle');
-    const mountain = blendAt(biomes, s, 'mountain');
-    const village = blendAt(biomes, s, 'village');
-    const { side, blend: coast } = coastAt(biomes, s);
+/** The same for the verge alone, which also stops wherever a street comes in and on a bridge. */
+export const vergeless = (track: Track, sign: number): { from: number; to: number }[] => [
+  ...elsewhere(track, sign),
+  ...track.bridges.map(({ from, to }) => ({ from, to })),
+  ...track.junctions.filter(({ feature }) => feature.cross!.includes(sign > 0 ? 1 : -1)).map((j) => {
+    const half = mouthHalf(j);
+    return { from: j.feature.at - half, to: j.feature.at + half };
+  }),
+];
 
-    // Country rolling, flattened through town, the paddies and the village.
-    let h = rolling * (1 - city) * (1 - paddy * 0.9) * (1 - village * 0.55);
+/** Cities and villages, where there are kerbs and walls and no crash barrier. */
+export const streets = (biomes: readonly BiomeSegment[]): { from: number; to: number }[] =>
+  biomes.filter((b) => b.kind === 'city' || b.kind === 'village');
 
-    // Hills: the same profile, considerably louder, plus a second ridge.
-    if (hills > 0) {
-      const ridge =
-        Math.sin(s * 0.0062 + 1.7) * 16 + Math.sin(lateral * 0.011 + s * 0.002) * 9;
-      const d = Math.max(0, Math.abs(lateral) - 18);
-      const falloff = Math.min(1, d / 40);
-      h += (rolling * 1.6 + ridge * falloff * falloff) * hills;
-    }
-
-    // Jungle sits in a shallow valley, which closes the sightlines in.
-    if (jungle > 0) {
-      const d = Math.max(0, Math.abs(lateral) - 15);
-      h += Math.min(1, d / 30) * 6 * jungle;
-    }
-
-    // Mountains: steep walls rising close to the road, so it reads as a pass
-    // cut through rather than open hills.
-    if (mountain > 0) {
-      const d = Math.max(0, Math.abs(lateral) - 20);
-      const climb = Math.min(1, d / 55);
-      const wall = climb * climb * (46 + Math.sin(s * 0.0035 + 0.7) * 26);
-      const ridge = Math.sin(s * 0.0021 + 2.4) * 22 + Math.sin(lateral * 0.006) * 14;
-      h += (wall + ridge * climb) * mountain;
-    }
-
-    if (paddy > 0) h += (paddyProfile(s, lateral) - h) * paddy;
-    if (coast > 0 && side !== 0) {
-      h += (coastProfile(lateral, side, TRACK.coastDrop) - h) * coast;
-    }
-    return h;
-  };
+/** What the road and its verges are made of, for whatever else is built of the same. */
+export interface RoadMaterials {
+  asphalt: THREE.MeshStandardMaterial;
+  gravel: THREE.MeshStandardMaterial;
+  lawn: THREE.MeshStandardMaterial;
+  /** What the open country is made of: turf, and rock where it is steep. */
+  land: THREE.MeshStandardMaterial;
+  rail: THREE.MeshStandardMaterial;
 }
 
 export interface RoadHandle {
   group: THREE.Group;
+  materials: RoadMaterials;
+  /** Where the ground is dry and where it is lush, for grass to follow. */
+  patches: THREE.Texture;
+  /** Hide the stretches of land the fog has already swallowed. */
+  cull: DistanceCull;
   dispose(): void;
 }
 
@@ -224,16 +215,18 @@ export function railGeometry(
   yBottom: number,
   yTop: number,
   step = track.step,
+  fromS = -START_RUNUP,
+  toS = track.length,
 ): THREE.BufferGeometry {
   const at = (s: number) => (typeof lateral === 'function' ? lateral(s) : lateral);
-  const rows = Math.ceil((track.length + START_RUNUP) / step) + 1;
+  const rows = Math.ceil((toS - fromS) / step) + 1;
   const positions = new Float32Array(rows * 2 * 3);
   const uvs = new Float32Array(rows * 2 * 2);
   const indices: number[] = [];
   const p = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
   for (let r = 0; r < rows; r++) {
-    const s = Math.min(track.length, -START_RUNUP + r * step);
+    const s = Math.min(toS, fromS + r * step);
     track.toWorld(s, at(s), p);
     for (let c = 0; c < 2; c++) {
       const i = (r * 2 + c) * 3;
@@ -259,19 +252,37 @@ export function railGeometry(
   return geo;
 }
 
+/**
+ * Work nothing out where there is no paint.
+ *
+ * The lines are a picture laid over the whole road, and all but a thirtieth of it
+ * is clear. Clear or not it was lit like anything else, with the shadows, the sky
+ * and every headlamp, so all the tarmac in sight was paid for twice.
+ */
+export function onlyWherePainted(material: THREE.MeshStandardMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+if (diffuseColor.a < 0.004) {
+  gl_FragColor = vec4(0.0);
+  return;
+}`);
+  };
+}
+
 export function buildRoad(
   track: Track,
   _preset: SkyPreset,
   textures: GroundTextures,
+  ground: Ground,
+  soaking: Soaking,
   biomes: readonly BiomeSegment[] = [],
 ): RoadHandle {
-  const elevate = makeTerrainElevation(biomes);
   const group = new THREE.Group();
   group.name = 'road';
-  const disposables: { dispose(): void }[] = [];
+  const patches = makePatchTexture(track.seed);
+  const disposables: { dispose(): void }[] = [patches];
 
   const half = track.halfWidth;
-  const shoulderEdge = half + track.shoulder;
   // Anything whose width changes along the road - the carriageways, the
   // median, the shoulders, the rails - needs finer sampling than the 4 m
   // centreline spacing, or the ramp into a split shows up as a jagged wedge.
@@ -280,26 +291,38 @@ export function buildRoad(
   // --- asphalt ---------------------------------------------------------
   const roadMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
   applyPbr(roadMat, textures.asphalt, { normalScale: 0.7, roughness: 0.95 });
+  soak(roadMat, soaking, patches);
   // Two carriageways with the median between them. Where the road is
   // undivided the median has zero width, so the two ribbons meet in the
   // middle and it reads as one surface.
   // Each carriageway takes HALF the marking texture, not all of it. Giving
   // both halves u 0..1 puts the double-yellow (at u=0.5) down the middle of
   // each carriageway instead of down the middle of the road.
-  const innerEdge = (sign: number) => (s: number) => sign * track.medianAt(s);
-  const outerEdge = (sign: number) => (s: number) => sign * track.edgeAt(s);
+  //
+  // An expressway is paved from the barrier out to the back of the hard
+  // shoulder, and its texture carries on across all of that at the same size.
+  const inwards = (s: number): number => (track.expresswayAt(s) > 0 ? 0 : track.innerAt(s));
+  const innerEdge = (sign: number) => (s: number) => sign * inwards(s);
+  const outerEdge = (sign: number) => (s: number) => sign * track.pavedAt(s, sign);
+  const across = (sign: number) => (s: number) =>
+    0.5 + (sign * Math.max(half, track.pavedAt(s, sign) - inwards(s))) / (half * 2);
+  /** The stretches of one side that are this ribbon's to lay. */
+  const laid = (sign: number) => between(-START_RUNUP, track.length, elsewhere(track, sign));
   const carriageway = (sign: number): Band[] =>
     sign < 0
-      ? [{ lateral: outerEdge(-1), u: 0 }, { lateral: innerEdge(-1), u: 0.5 }]
-      : [{ lateral: innerEdge(1), u: 0.5 }, { lateral: outerEdge(1), u: 1 }];
+      ? [{ lateral: outerEdge(-1), u: across(-1) }, { lateral: innerEdge(-1), u: 0.5 }]
+      : [{ lateral: innerEdge(1), u: 0.5 }, { lateral: outerEdge(1), u: across(1) }];
 
   for (const sign of [-1, 1]) {
-    const geo = ribbonGeometry(track, carriageway(sign), half * 2, undefined, SPLIT_STEP);
-    const mesh = new THREE.Mesh(geo, roadMat);
-    mesh.receiveShadow = true;
-    mesh.name = 'asphalt';
-    group.add(mesh);
-    disposables.push(geo);
+    // Ours goes all the way round a roundabout; the other half does not.
+    for (const { from, to } of sign < 0 ? laid(-1) : between(-START_RUNUP, track.length, [])) {
+      const geo = ribbonGeometry(track, carriageway(sign), half * 2, undefined, SPLIT_STEP, from, to);
+      const mesh = new THREE.Mesh(geo, roadMat);
+      mesh.receiveShadow = true;
+      mesh.name = 'asphalt';
+      group.add(mesh);
+      disposables.push(geo);
+    }
   }
   disposables.push(roadMat);
 
@@ -307,6 +330,12 @@ export function buildRoad(
   // Their own ribbon just above the asphalt: the paint stays sharp while the
   // road texture below tiles at its own real-world scale.
   const markTex = makeMarkingsTexture({ halfWidth: half });
+  // To the edge line and no further, where the tarmac goes on past it.
+  const lined = (sign: number): Band[] => {
+    const inner = { lateral: innerEdge(sign), u: 0.5 };
+    const outer = { lateral: (s: number) => sign * track.edgeAt(s, sign), u: sign < 0 ? 0 : 1 };
+    return sign < 0 ? [outer, inner] : [inner, outer];
+  };
   // Lit, not unlit: road paint is still paint at night. Unlit white lines
   // stay at full brightness after dark and bloom into glowing strips.
   const markMat = new THREE.MeshStandardMaterial({
@@ -319,51 +348,54 @@ export function buildRoad(
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
+  onlyWherePainted(markMat);
+  // A ring has lines of its own, painted round it rather than along us, and an
+  // expressway has more of them than this picture does.
+  const fast = expressways(track).map((d) => reach(d, track));
+  const rings = track.rings.map((ring) => onRing(track, ring));
   for (const sign of [-1, 1]) {
-    const geo = ribbonGeometry(track, carriageway(sign), half * 2, () => 0.015, SPLIT_STEP);
-    const markings = new THREE.Mesh(geo, markMat);
-    markings.renderOrder = 1;
-    markings.name = 'markings';
-    group.add(markings);
-    disposables.push(geo);
+    for (const { from, to } of between(-START_RUNUP, track.length, [...fast, ...(sign < 0 ? elsewhere(track, -1) : rings)])) {
+      const geo = ribbonGeometry(track, lined(sign), half * 2, () => 0.015, SPLIT_STEP, from, to);
+      const markings = new THREE.Mesh(geo, markMat);
+      markings.renderOrder = 1;
+      markings.name = 'markings';
+      group.add(markings);
+      disposables.push(geo);
+    }
   }
   disposables.push(markMat, markTex);
 
   // --- gravel shoulders -------------------------------------------------
   const dirtMat = new THREE.MeshStandardMaterial({ roughness: 1 });
   applyPbr(dirtMat, textures.gravel, { normalScale: 1.2, roughness: 1 });
+  patchGround(dirtMat, patches, PATCH_TINTS.gravel);
   for (const sign of [-1, 1]) {
-    const inner = (s: number) => sign * (track.edgeAt(s) - 0.05);
-    const outer = (s: number) => sign * (track.edgeAt(s) + track.shoulder + 0.6);
+    // Tucked under the edge of the tarmac. Level with it, the two fought over
+    // the last few centimetres wherever the road bends.
+    const inner = (s: number) => sign * (track.pavedAt(s, sign) - 0.3);
+    const outer = (s: number) => sign * (track.limitAt(s, sign) + 0.6);
     const bands: Band[] = sign < 0
       ? [{ lateral: outer, u: 0 }, { lateral: inner, u: 1 }]
       : [{ lateral: inner, u: 0 }, { lateral: outer, u: 1 }];
-    const geo = ribbonGeometry(track, bands, 8, undefined, SPLIT_STEP);
-    const mesh = new THREE.Mesh(geo, dirtMat);
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    disposables.push(geo);
+    for (const { from, to } of between(-START_RUNUP, track.length, vergeless(track, sign))) {
+      const geo = ribbonGeometry(track, bands, 8, () => -0.025, SPLIT_STEP, from, to);
+      const mesh = new THREE.Mesh(geo, dirtMat);
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      disposables.push(geo);
+    }
   }
   disposables.push(dirtMat);
 
   // --- median ---------------------------------------------------------------
   // Grass between the carriageways. It collapses to nothing where the road is
   // undivided, so it costs one ribbon for the whole track either way.
+  const medianMat = new THREE.MeshStandardMaterial({ roughness: 1 });
+  applyPbr(medianMat, textures.grass, { normalScale: 0.9, roughness: 1 });
+  patchGround(medianMat, patches, PATCH_TINTS.grass, null, textures.dry);
+  disposables.push(medianMat);
   if (track.divided.length) {
-    const medianMat = new THREE.MeshStandardMaterial({ roughness: 1 });
-    applyPbr(medianMat, textures.grass, { normalScale: 0.9, roughness: 1 });
-    // Several columns across, so a wide island is not two long thin triangles.
-    const columns = 6;
-    const top: Band[] = Array.from({ length: columns + 1 }, (_, i) => {
-      const f = (i / columns) * 2 - 1; // -1 .. 1
-      return {
-        lateral: (s: number) => f * track.medianAt(s),
-        u: (f + 1) / 2,
-      };
-    });
-    // Slightly proud of the tarmac, like a raised grass median.
-    const raised = (s: number) => track.medianAt(s) > 0.05;
-    const MEDIAN_KERB = 0.06;
+    const { bands, height } = island(track);
     // City stretches get a paved island instead (below). Build the grass one
     // only where it belongs rather than laying concrete over the top of it:
     // overlapping them left the grass kerb face showing as a thin green line
@@ -373,27 +405,12 @@ export function buildRoad(
       .map((b) => ({
         from: Math.max(-START_RUNUP, b.from - 20),
         to: Math.min(track.length, b.to + 20),
-      }))
-      .sort((a, b) => a.from - b.from);
-
-    const grassRanges: Array<{ from: number; to: number }> = [];
-    let cursor = -START_RUNUP;
-    for (const r of paved) {
-      if (r.from > cursor) grassRanges.push({ from: cursor, to: r.from });
-      cursor = Math.max(cursor, r.to);
-    }
-    if (cursor < track.length) grassRanges.push({ from: cursor, to: track.length });
-
-    const medianBands = withKerbFaces(top, (s) => (raised(s) ? -(MEDIAN_KERB + 0.02) : 0));
-    const medianHeight = (s: number) => (raised(s) ? MEDIAN_KERB : -0.02);
+      }));
+    const grassRanges = between(-START_RUNUP, track.length, [...paved, ...fast]);
 
     for (const range of grassRanges) {
       if (range.to - range.from < 1) continue;
-      // Drop the kerb faces below the tarmac so their bottom edge is buried
-      // rather than z-fighting the asphalt they meet.
-      const geo = ribbonGeometry(
-        track, medianBands, 6, medianHeight, SPLIT_STEP, range.from, range.to,
-      );
+      const geo = ribbonGeometry(track, bands, 6, height, SPLIT_STEP, range.from, range.to);
       const median = new THREE.Mesh(geo, medianMat);
       median.receiveShadow = true;
       median.name = 'median';
@@ -415,15 +432,7 @@ export function buildRoad(
       for (const seg of cityMedian) {
         const from = Math.max(0, seg.from - 20);
         const to = Math.min(track.length, seg.to + 20);
-        const cityGeo = ribbonGeometry(
-          track,
-          withKerbFaces(top, (s) => (raised(s) ? -(MEDIAN_KERB + 0.02) : 0)),
-          6,
-          (s) => (raised(s) ? MEDIAN_KERB : -0.02),
-          SPLIT_STEP,
-          from,
-          to,
-        );
+        const cityGeo = ribbonGeometry(track, bands, 6, height, SPLIT_STEP, from, to);
         const paved = new THREE.Mesh(cityGeo, cityMat);
         paved.receiveShadow = true;
         paved.name = 'median-city';
@@ -432,7 +441,6 @@ export function buildRoad(
       }
       disposables.push(cityMat, cityTex);
     }
-    disposables.push(medianMat);
   }
 
   // --- guardrails ----------------------------------------------------------
@@ -445,42 +453,40 @@ export function buildRoad(
     side: THREE.DoubleSide,
   });
   for (const sign of [-1, 1]) {
-    const geo = railGeometry(track, (s) => sign * (track.edgeAt(s) + track.shoulder), 0.42, 0.95, SPLIT_STEP);
-    const rail = new THREE.Mesh(geo, railMat);
-    rail.castShadow = true;
-    rail.receiveShadow = true;
-    rail.name = `guardrail-${sign > 0 ? 'right' : 'left'}`;
-    group.add(rail);
-    disposables.push(geo);
+    const none = [...vergeless(track, sign), ...streets(biomes)];
+    for (const { from, to } of between(-START_RUNUP, track.length, none)) {
+      const geo = railGeometry(track, (s) => sign * track.limitAt(s, sign), 0.42, 0.95, SPLIT_STEP, from, to);
+      const rail = new THREE.Mesh(geo, railMat);
+      // The posts cast; the rail does not. It has no thickness, so what it throws
+      // is a line too fine for the shadow map, which breaks up into specks.
+      rail.receiveShadow = true;
+      rail.name = `guardrail-${sign > 0 ? 'right' : 'left'}`;
+      group.add(rail);
+      disposables.push(geo);
+    }
   }
   disposables.push(railMat, railTex);
 
   // --- terrain ------------------------------------------------------------
   const grassMat = new THREE.MeshStandardMaterial({ roughness: 1 });
   applyPbr(grassMat, textures.grass, { normalScale: 0.9, roughness: 1 });
-  const far = 260;
-  for (const sign of [-1, 1]) {
-    // Extra bands near the road keep the hills from looking like folded paper.
-    const bands: Band[] = [
-      // Inner edge tracks the road, so it stays put against the shoulder
-      // however far a fork pushes the carriageways apart.
-      { lateral: (s: number) => sign * (track.edgeAt(s) + track.shoulder + 0.4), u: (shoulderEdge + 0.4) / 40 },
-      ...[26, 36, 50, 70, 100, 145, 200, far].map((v) => ({
-        lateral: (s: number) => sign * Math.max(v, track.edgeAt(s) + track.shoulder + 2),
-        u: v / 40,
-      })),
-    ];
-    if (sign < 0) bands.reverse();
-    const geo = ribbonGeometry(track, bands, 40, elevate, SPLIT_STEP * 2);
-    const mesh = new THREE.Mesh(geo, grassMat);
+  patchGround(grassMat, patches, PATCH_TINTS.grass, textures.rock, textures.dry);
+  paveCities(ground.chunks, grassMat, textures.asphalt.map, biomes);
+  const land = ground.chunks.map(({ geometry }) => {
+    const mesh = new THREE.Mesh(geometry, grassMat);
     mesh.receiveShadow = true;
+    mesh.name = 'land';
     group.add(mesh);
-    disposables.push(geo);
-  }
+    disposables.push(geometry);
+    return mesh;
+  });
   disposables.push(grassMat);
 
   return {
     group,
+    materials: { asphalt: roadMat, gravel: dirtMat, lawn: medianMat, land: grassMat, rail: railMat },
+    patches,
+    cull: cullByDistance(land),
     dispose() {
       for (const d of disposables) d.dispose();
     },
@@ -488,246 +494,98 @@ export function buildRoad(
 }
 
 /**
- * Raised concrete pavement through the city sections, with a kerb along the
- * road edge. Grass verges beside city blocks look like a park; pavement is
- * what makes a street read as a street.
- */
-export function buildPavements(
-  track: Track,
-  biomes: readonly BiomeSegment[],
-): { group: THREE.Group; dispose(): void } {
-  const group = new THREE.Group();
-  group.name = 'pavements';
-  const cities = biomes.filter((b) => b.kind === 'city');
-  if (!cities.length) return { group, dispose() {} };
-
-  const tex = makePavementTexture();
-  tex.repeat.set(1, 1);
-  const material = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0.02 });
-  const geos: THREE.BufferGeometry[] = [];
-  // Out to the building line, so no grass shows between the two.
-  const WIDTH = CITY.pavementWidth - 0.05;
-  const KERB = 0.16;
-
-  /**
-   * Where a city street is also a divided one.
-   *
-   * These stretches get a second pair of pavements facing the island, so each
-   * carriageway reads as a street in its own right rather than one road with a
-   * lawn up the middle.
-   */
-  const islands: Array<{ from: number; to: number }> = [];
-  for (const seg of cities) {
-    for (const d of track.divided) {
-      const from = Math.max(seg.from, d.from);
-      const to = Math.min(seg.to, d.to);
-      if (to - from > 40 && track.medianAt((from + to) / 2) >= CITY.islandMinHalfWidth) {
-        islands.push({ from, to });
-      }
-    }
-  }
-
-  for (const seg of cities) {
-    const from = Math.max(0, seg.from - 20);
-    const to = Math.min(track.length, seg.to + 20);
-    for (const sign of [-1, 1]) {
-      // Starts at the kerb, where the gravel shoulder would otherwise be.
-      const inner = (s: number) => sign * (track.edgeAt(s) + 0.05);
-      const outer = (s: number) => sign * (track.edgeAt(s) + CITY.pavementWidth);
-      const bands: Band[] = sign < 0
-        ? [{ lateral: outer, u: 1 }, { lateral: inner, u: 0 }]
-        : [{ lateral: inner, u: 0 }, { lateral: outer, u: 1 }];
-      const geo = ribbonGeometry(
-        track, withKerbFaces(bands, -(KERB + 0.03)), WIDTH, () => KERB, 2, from, to,
-      );
-      const mesh = new THREE.Mesh(geo, material);
-      mesh.receiveShadow = true;
-      mesh.name = 'pavement';
-      group.add(mesh);
-      geos.push(geo);
-    }
-  }
-
-  // Kerb and pavement along the island, facing each carriageway.
-  for (const seg of islands) {
-    for (const sign of [-1, 1]) {
-      const outer = (s: number) => sign * track.medianAt(s);
-      const inner = (s: number) => sign * Math.max(0, track.medianAt(s) - CITY.islandPavement);
-      // Band order flips with the side so the winding stays consistent and
-      // neither pavement ends up facing away from the camera.
-      const bands: Band[] = sign < 0
-        ? [{ lateral: inner, u: 1 }, { lateral: outer, u: 0 }]
-        : [{ lateral: outer, u: 0 }, { lateral: inner, u: 1 }];
-      const geo = ribbonGeometry(
-        track,
-        withKerbFaces(bands, -(KERB + 0.03)),
-        CITY.islandPavement,
-        () => KERB,
-        2,
-        seg.from,
-        seg.to,
-      );
-      const mesh = new THREE.Mesh(geo, material);
-      mesh.receiveShadow = true;
-      mesh.name = 'pavement-island';
-      group.add(mesh);
-      geos.push(geo);
-    }
-  }
-
-  return {
-    group,
-    dispose() {
-      for (const g of geos) g.dispose();
-      material.dispose();
-      tex.dispose();
-    },
-  };
-}
-
-/**
- * Sea along the coast sections. Each one is a flat ribbon at the height the
- * track recorded for it, running from the shore out past the draw distance.
- */
-export function buildWater(
-  track: Track,
-  biomes: readonly BiomeSegment[],
-  preset: SkyPreset,
-): { group: THREE.Group; material: THREE.MeshStandardMaterial | null; dispose(): void } {
-  const group = new THREE.Group();
-  group.name = 'water';
-  const coasts = biomes.filter((b) => b.kind === 'coast');
-  if (!coasts.length) return { group, material: null, dispose() {} };
-
-  const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(preset.horizon).lerp(new THREE.Color(0x0d3b5c), 0.72),
-    roughness: 0.12,
-    metalness: 0.35,
-    envMapIntensity: 1.5,
-    transparent: true,
-    opacity: 0.94,
-  });
-
-  const geos: THREE.BufferGeometry[] = [];
-  for (const seg of coasts) {
-    const level = track.seaLevels.get(seg.from);
-    if (level == null) continue;
-    const side = seg.side;
-    if (side === 0) continue;
-
-    // Run a little past the section so the shoreline does not end abruptly.
-    const from = Math.max(0, seg.from - 140);
-    const to = Math.min(track.length, seg.to + 140);
-    const near = side * 14;
-    const far = side * 420;
-    const geo = ribbonGeometry(
-      track,
-      side < 0
-        ? [{ lateral: far, u: 0 }, { lateral: near, u: 1 }]
-        : [{ lateral: near, u: 0 }, { lateral: far, u: 1 }],
-      40,
-      // A flat sea: cancel out the road's own elevation.
-      (s) => level - track.sampleAt(s).y,
-      8,
-      from,
-      to,
-    );
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.name = `sea-${Math.round(seg.from)}`;
-    group.add(mesh);
-    geos.push(geo);
-  }
-
-  return {
-    group,
-    material,
-    dispose() {
-      for (const g of geos) g.dispose();
-      material.dispose();
-    },
-  };
-}
-
-/**
- * Flooded rice terraces. The terrain already steps down away from the road in
- * paddy sections; this lays a sheet of water on each step and a raised bund
- * between them, which is what makes them read as paddies rather than fields.
+ * The bunds round the flooded fields. The land steps down away from the road in a
+ * paddy and along it, and water.ts floods each step; the earth banked up between
+ * one and the next is what makes them read as paddies rather than fields.
  */
 export function buildPaddies(
   track: Track,
-  biomes: readonly BiomeSegment[],
+  ground: Ground,
+  turf: THREE.Material,
 ): { group: THREE.Group; dispose(): void } {
   const group = new THREE.Group();
   group.name = 'paddies';
-  const fields = biomes.filter((b) => b.kind === 'paddy');
-  if (!fields.length) return { group, dispose() {} };
-
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x6d7f52,
-    roughness: 0.18,
-    metalness: 0.2,
-    envMapIntensity: 1.3,
-  });
-  const bundMat = new THREE.MeshStandardMaterial({ color: 0x6a5a42, roughness: 1 });
-  const disposables: { dispose(): void }[] = [waterMat, bundMat];
-
-  const TERRACE = 26;
-  const STEP = 0.7;
-  const inner = 16;
-
-  for (const seg of fields) {
-    const from = Math.max(0, seg.from - 40);
-    const to = Math.min(track.length, seg.to + 40);
-
-    for (const sign of [-1, 1]) {
-      // Four terraces stepping away from the road on each side.
-      for (let tier = 0; tier < 4; tier++) {
-        const near = inner + tier * TERRACE;
-        const far = near + TERRACE;
-        const height = -tier * STEP - 0.25;
-
-        // Water sheet, a few centimetres below the bund tops.
-        const waterGeo = ribbonGeometry(
-          track,
-          sign < 0
-            ? [{ lateral: -far + 1.2, u: 0 }, { lateral: -near - 1.2, u: 1 }]
-            : [{ lateral: near + 1.2, u: 0 }, { lateral: far - 1.2, u: 1 }],
-          30,
-          () => height + 0.08,
-          8,
-          from,
-          to,
-        );
-        const water = new THREE.Mesh(waterGeo, waterMat);
-        group.add(water);
-        disposables.push(waterGeo);
-
-        // Raised earth bund along the outer edge of the terrace.
-        const bundGeo = ribbonGeometry(
-          track,
-          sign < 0
-            ? [{ lateral: -far - 0.9, u: 0 }, { lateral: -far + 0.9, u: 1 }]
-            : [{ lateral: far - 0.9, u: 0 }, { lateral: far + 0.9, u: 1 }],
-          10,
-          () => height + 0.3,
-          8,
-          from,
-          to,
-        );
-        const bund = new THREE.Mesh(bundGeo, bundMat);
-        bund.receiveShadow = true;
-        group.add(bund);
-        disposables.push(bundGeo);
-      }
-    }
+  const geometries = ground.paddies.map((paddy) => bunds(track, paddy));
+  for (const geometry of geometries) {
+    const mesh = new THREE.Mesh(geometry, turf);
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
-
   return {
     group,
     dispose() {
-      for (const d of disposables) d.dispose();
+      for (const g of geometries) g.dispose();
     },
   };
+}
+
+/** How far a bund stands over the water it holds back. */
+const BUND = { over: 0.18, top: 0.4, foot: 1.7, deep: 0.5 };
+/** Metres to one repeat of the turf on them, as on the island down the road. */
+const TURF = 6;
+
+/** Every bund of one paddy, as one piece. */
+export function bunds(track: Track, paddy: Paddy): THREE.BufferGeometry {
+  const { fields } = paddy;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    // Out with the road's edge where it splits, as the land under them is.
+    const out = (lateral: number) => (s: number) => side * (lateral + track.medianAt(s));
+    for (let tier = 0; tier < PADDY.tiers; tier++) {
+      const near = PADDY.near + tier * PADDY.wide;
+      const far = near + PADDY.wide;
+      const top = BUND.over - PADDY.water - tier * PADDY.drop;
+
+      // Along the outer edge of the terrace, and down to the bed of the next.
+      const bands: Band[] = [far - PADDY.bund, far + PADDY.bund].map((d) => ({ lateral: out(d), u: d / TURF }));
+      parts.push(ribbonGeometry(
+        track, withKerbFaces(side < 0 ? bands.reverse() : bands, -(BUND.over + PADDY.drop + BUND.deep)), TURF,
+        (s) => paddyLevel(paddy, s) - track.sampleAt(s).y + top, ROW, paddy.from, paddy.to,
+      ));
+
+      // And across it, wherever one field gives way to the next.
+      for (let i = 0; i <= fields.length; i++) {
+        const [before, after] = [fields[i - 1] ?? fields[i], fields[i] ?? fields[i - 1]];
+        const s = i === 0 ? paddy.from : fields[i - 1].to + (i < fields.length ? ROW / 2 : 0);
+        const y = track.sampleAt(s).y;
+        const high = Math.max(before.level, after.level) - y + top;
+        const low = Math.min(before.level, after.level) - y + top - BUND.over - BUND.deep;
+        parts.push(bank(track, s, side * (near + track.medianAt(s)), side * (far + track.medianAt(s)), low, high));
+      }
+    }
+  }
+  const merged = mergeGeometries(parts)!;
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+/** Earth banked up across from one side to the other, with both its slopes. */
+function bank(track: Track, s: number, a: number, b: number, low: number, high: number): THREE.BufferGeometry {
+  const { heading } = track.sampleAt(s);
+  // Forward is (-sin, 0, -cos).
+  const along = (ds: number, lateral: number, up: number): THREE.Vector3 => {
+    const p = track.toWorld(s, lateral);
+    return new THREE.Vector3(p.x - Math.sin(heading) * ds, p.y + up, p.z - Math.cos(heading) * ds);
+  };
+  const [left, right] = a < b ? [a, b] : [b, a];
+  const profile = [[-BUND.foot, low], [-BUND.top, high], [BUND.top, high], [BUND.foot, low]] as const;
+  const at: number[] = [];
+  const uv: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const [[d0, h0], [d1, h1]] = [profile[k]!, profile[k + 1]!];
+    for (const [d, h, lateral] of [
+      [d0, h0, left], [d0, h0, right], [d1, h1, left], [d1, h1, right],
+    ] as const) {
+      along(d, lateral, h).toArray(at, at.length);
+      uv.push(lateral / TURF, (s + d) / TURF);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex([0, 4, 8].flatMap((i) => [i, i + 1, i + 2, i + 1, i + 3, i + 2]));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /**
@@ -794,43 +652,10 @@ export function buildStartLine(track: Track): THREE.Group {
   return group;
 }
 
-/** Finish gantry: two towers and a banner across the road. */
+/** The finish: a wide band of checks. What hangs over it is in racebanner.ts. */
 export function buildFinishLine(track: Track, s: number): THREE.Group {
   const group = new THREE.Group();
   group.name = 'finish';
   group.add(...checkerStrips(track, s, 4));
-
-  const p = track.toWorld(s, 0);
-  const heading = p.heading;
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.6, metalness: 0.4 });
-  const postGeo = new THREE.BoxGeometry(0.7, 9, 0.7);
-
-  // Posts stand outside the tarmac at THIS point, which on a divided stretch
-  // is a good deal wider than the nominal half width.
-  const span = track.edgeAt(s) + 1.4;
-  for (const sign of [-1, 1]) {
-    const at = track.toWorld(s, sign * span);
-    const post = new THREE.Mesh(postGeo, postMat);
-    post.position.set(at.x, at.y + 4.5, at.z);
-    post.rotation.y = heading;
-    post.castShadow = true;
-    group.add(post);
-  }
-
-  // Banner across the top, spanning both carriageways.
-  const bannerW = span * 2;
-  const bannerGeo = new THREE.BoxGeometry(bannerW, 2.4, 0.35);
-  const bannerMat = new THREE.MeshStandardMaterial({
-    color: 0xff4d1c,
-    emissive: 0xff2a00,
-    emissiveIntensity: 0.45,
-    roughness: 0.5,
-  });
-  const banner = new THREE.Mesh(bannerGeo, bannerMat);
-  banner.position.set(p.x, p.y + 8.2, p.z);
-  banner.rotation.y = heading;
-  banner.castShadow = true;
-  group.add(banner);
-
   return group;
 }

@@ -4,7 +4,8 @@ import { makeRoomCode, normaliseRoomCode } from '../../src/net/lobby';
 import type { RacerInput } from '../../src/sim/types';
 
 const INPUT = (over: Partial<RacerInput> = {}): RacerInput => ({
-  throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...over,
+  throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+  nitrous: false, ...over,
 });
 
 describe('who is riding which bike', () => {
