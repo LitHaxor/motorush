@@ -9,6 +9,11 @@ import type { Track } from './track';
 import type { Car, CarType, Racer, Rng, SimEvent } from './types';
 
 const BUMP_COOLDOWN = 0.45;
+/**
+ * How far two riders leaning on each other move apart in a step, in metres. All the
+ * way at once put a bike most of a metre to one side between two pictures.
+ */
+const SHOVE = 0.11;
 /** Anything past the edge of an ordinary road means the third lane to the track. */
 const THIRD_LANE = 11.25;
 /** How far ahead, in metres, a driver sees that a lane is about to close. */
@@ -655,11 +660,11 @@ export function collideRacers(racers: readonly Racer[]): SimEvent[] {
       const minGap = BIKE_HALF.width * 2 + 0.35;
       if (Math.abs(dx) > minGap) continue;
 
-      const push = (minGap - Math.abs(dx)) * 0.5 * (dx >= 0 ? 1 : -1);
+      const push = Math.min(SHOVE, (minGap - Math.abs(dx)) * 0.5) * (dx >= 0 ? 1 : -1);
       a.lateral -= push;
       b.lateral += push;
-      a.speed *= 0.985;
-      b.speed *= 0.985;
+      a.speed *= 0.994;
+      b.speed *= 0.994;
       // Only report the moment of contact, not every tick spent rubbing.
       if (a.bumpCooldown <= 0 && b.bumpCooldown <= 0) {
         events.push({ type: 'bump', a, b });
