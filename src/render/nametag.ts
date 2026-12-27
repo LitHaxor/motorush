@@ -10,7 +10,7 @@ import * as THREE from 'three';
 const FADE_FROM = 55;
 const FADE_TO = 75;
 /** How far above the rider's head the tag floats, in metres. */
-const HEIGHT = 1.62;
+export const TAG_HEIGHT = 1.62;
 
 const FONT = '500 40px "Segoe UI", system-ui, -apple-system, sans-serif';
 const PAD = 18;
@@ -77,7 +77,7 @@ export function makeNameTag(name: string): NameTag {
   // plastered across the road.
   const scale = 0.34;
   sprite.scale.set((canvas.width / canvas.height) * scale, scale, 1);
-  sprite.position.y = HEIGHT;
+  sprite.position.y = TAG_HEIGHT;
   sprite.visible = false;
 
   return {

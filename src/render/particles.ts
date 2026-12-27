@@ -5,6 +5,7 @@
 // setting does both: a spark says it covers nothing.
 
 import * as THREE from 'three';
+import { behindThings } from './overlay';
 
 const MOST = 3000;
 const GRAVITY = -14;
@@ -94,7 +95,7 @@ export class ParticleField {
     for (const [name, attribute] of Object.entries(this.buffers)) geometry.setAttribute(name, attribute);
     geometry.instanceCount = 0;
 
-    this.points = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    this.points = new THREE.Mesh(geometry, behindThings(new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
       uniforms: {
@@ -107,7 +108,7 @@ export class ParticleField {
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneMinusSrcAlphaFactor,
-    }));
+    })));
     this.points.frustumCulled = false;
     this.points.renderOrder = 10;
   }

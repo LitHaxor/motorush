@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { penumbraScale, snapToTexels, softened, SHADOW } from '../../src/render/softshadows';
+import { facing, penumbraScale, snapToTexels, softened, SHADOW } from '../../src/render/softshadows';
 
 describe('soft shadows', () => {
   it('replaces the filter three really ships, and leaves the rest of the file alone', () => {
@@ -11,10 +11,17 @@ describe('soft shadows', () => {
     const nines = (chunk: string) => chunk.split('* ( 1.0 / 9.0 )').length - 1;
     expect(nines(after)).toBe(nines(before) - 1);
     expect(after).toContain('VSMShadow');
-    expect(after.match(/#if/g)!.length).toBe(before.match(/#if/g)!.length);
-    expect(after.match(/#endif/g)!.length).toBe(before.match(/#endif/g)!.length);
+    expect(after.match(/#if/g)!.length).toBe(before.match(/#if/g)!.length + 1);
+    expect(after.match(/#endif/g)!.length).toBe(before.match(/#endif/g)!.length + 1);
     // Already done is as good as done.
     expect(softened(after)).toBe(after);
+  });
+
+  it('does not look for the sun behind a wall that faces away from it', () => {
+    const before = THREE.ShaderChunk.lights_fragment_begin;
+    const after = facing(before);
+    expect(after).toContain('receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0');
+    expect(facing(after)).toBe(after);
   });
 
   it('reads the map no more often than the filter it replaces', () => {

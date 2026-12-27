@@ -5,6 +5,7 @@
 // same storm. It is only weather: nothing in the simulation knows it is raining.
 
 import * as THREE from 'three';
+import { behindThings } from './overlay';
 import { makeRng } from '../sim/mathx';
 import type { SkyPreset } from './palette';
 
@@ -288,13 +289,13 @@ export class Rain {
     const rng = makeRng(0x9a14);
     const drops = instanced(strip, DROPS);
     drops.setAttribute('seed', new THREE.InstancedBufferAttribute(Float32Array.from({ length: DROPS * 4 }, () => rng()), 4));
-    this.drops = new THREE.Mesh(drops, new THREE.ShaderMaterial({
+    this.drops = new THREE.Mesh(drops, behindThings(new THREE.ShaderMaterial({
       vertexShader: DROP_VERTEX, fragmentShader: DROP_FRAGMENT, side: THREE.DoubleSide, ...premultiplied,
       uniforms: {
         tint: this.tint, eye: { value: new THREE.Vector3() }, eyeGoing: { value: new THREE.Vector3() },
         time: { value: 0 }, wind: { value: new THREE.Vector3(2.2, 0, 1.1) },
       },
-    }));
+    })));
 
     const crowns = instanced(quad, SPLASHES);
     this.landed = new THREE.InstancedBufferAttribute(new Float32Array(SPLASHES * 4), 4);
@@ -302,9 +303,9 @@ export class Rain {
     for (let i = 0; i < SPLASHES; i++) this.landed.setXYZW(i, 0, -9999, 0, rng());
     this.landed.setUsage(THREE.DynamicDrawUsage);
     crowns.setAttribute('landed', this.landed);
-    this.splashes = new THREE.Mesh(crowns, new THREE.ShaderMaterial({
+    this.splashes = new THREE.Mesh(crowns, behindThings(new THREE.ShaderMaterial({
       vertexShader: SPLASH_VERTEX, fragmentShader: SPLASH_FRAGMENT, uniforms: { tint: this.tint }, ...premultiplied,
-    }));
+    })));
     for (const m of [this.drops, this.splashes]) {
       m.frustumCulled = false;
       m.renderOrder = 9;

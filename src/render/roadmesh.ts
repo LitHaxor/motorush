@@ -252,6 +252,23 @@ export function railGeometry(
   return geo;
 }
 
+/**
+ * Work nothing out where there is no paint.
+ *
+ * The lines are a picture laid over the whole road, and all but a thirtieth of it
+ * is clear. Clear or not it was lit like anything else, with the shadows, the sky
+ * and every headlamp, so all the tarmac in sight was paid for twice.
+ */
+export function onlyWherePainted(material: THREE.MeshStandardMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+if (diffuseColor.a < 0.004) {
+  gl_FragColor = vec4(0.0);
+  return;
+}`);
+  };
+}
+
 export function buildRoad(
   track: Track,
   _preset: SkyPreset,
@@ -331,6 +348,7 @@ export function buildRoad(
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
+  onlyWherePainted(markMat);
   // A ring has lines of its own, painted round it rather than along us, and an
   // expressway has more of them than this picture does.
   const fast = expressways(track).map((d) => reach(d, track));

@@ -13,6 +13,7 @@ import { blendAt, coastAt, inCity, type BiomeSegment } from '../sim/biomes';
 import type { Track } from '../sim/track';
 import type { Ground } from './ground';
 import { DRYNESS, PATCH_TINTS } from './groundpatches';
+import { matte } from './matte';
 import { leafLight } from './foliage';
 
 export const GRASS = {
@@ -83,9 +84,9 @@ export function bladePatch(seed: number): THREE.BufferGeometry {
 }
 
 function grassMaterial(patches: THREE.Texture, uniforms: Record<string, THREE.IUniform>): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({
+  const material = matte(new THREE.MeshStandardMaterial({
     side: THREE.DoubleSide, roughness: 0.9, metalness: 0, vertexColors: true,
-  });
+  }));
   const tint = PATCH_TINTS.grass;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, {
@@ -134,9 +135,6 @@ float shiver = sin(grassTime * 5.0 + blade.y * 40.0 + rootAt.x);
 transformed.xz += vec2(0.8, 0.6) * (0.13 * gust + 0.03 * shiver + 0.06) * blade.x * blade.x * grown;
 transformed += rootAt;`);
     leafLight(shader, '0.55');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
-material.specularColor *= 0.35;
-material.specularF90 *= 0.35;`);
   };
   return material;
 }

@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { makeNoise } from '../sim/noise';
 import type { Rng } from '../sim/types';
 import type { TreeSpecies } from './foliage';
+import { matte } from './matte';
 import { HASTY } from './download';
 import { loadParts, loadPicture } from './packing';
 import sizes from './plants.json';
@@ -179,7 +180,7 @@ export function cardMaterials({ colour, facing, outline }: PlantPictures): {
 } {
   // Which channel of its picture the outline is in: see PlantPictures.
   const defines = { OUTLINE: outline === facing ? 'b' : 'r' };
-  const surface = new THREE.MeshStandardMaterial({ map: colour, roughness: 0.9, metalness: 0 });
+  const surface = matte(new THREE.MeshStandardMaterial({ map: colour, roughness: 0.9, metalness: 0 }));
   surface.defines = { ...surface.defines, ...defines };
   surface.onBeforeCompile = (shader) => {
     shader.uniforms.facingMap = { value: facing };

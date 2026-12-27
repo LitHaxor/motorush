@@ -13,6 +13,8 @@ import * as THREE from 'three';
 
 /** Vehicles whose lights reach the ground at once. */
 export const LAMPS = 8;
+/** Of those, how many can be seen glancing off things as well as lighting them. */
+const GLARE = 4;
 /** Street lamps lit at once. */
 export const POSTS = 5;
 /** Metres from the eye at which a vehicle's light is no longer worth one. */
@@ -130,7 +132,12 @@ const APPLY = /* glsl */ `
 			lampLight.color = vec3( 1.0, 0.5776, 0.2542 ) * post.w * cone * edge * edge / pow( d, 1.6 );
 			RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 		}
+		// What the glancing light off a surface looks like is worked out for the few
+		// lamps nearest the eye. The rest, and the red ones, only light it up.
+		vec3 lampGlow = vec3( 0.0 );
+		float lampFar = length( geometryPosition );
 		for ( int i = 0; i < ${LAMPS}; i ++ ) {
+			if ( lampFar > ${(150 + 75).toFixed(1)} ) break;
 			// Nearest first, so the first empty one is the end of them.
 			vec4 front = lampAt( i ), rear = lampTail( i );
 			if ( front.w + rear.w <= 0.0 ) break;
@@ -141,30 +148,38 @@ const APPLY = /* glsl */ `
 			if ( d2 < ${(THROW * THROW).toFixed(1)} && dot( v, ahead ) > 0.0 ) {
 				vec3 side = normalize( cross( ahead, vec3( 0.0, 1.0, 0.0 ) ) );
 				float apart = toward.w;
-				float right = dipped( v - side * apart, ahead, side );
-				float left = dipped( v + side * apart, ahead, side );
 				float d = sqrt( d2 );
-				vec4 block = lampBlock( i ), size = lampSize( i );
-				if ( right > 0.002 ) right *= past( front.xyz + side * apart, lampHere, block, size );
-				if ( left > 0.002 ) left *= past( front.xyz - side * apart, lampHere, block, size );
-				float beam = right + left;
+				float beam;
+				if ( d > 22.0 || apart == 0.0 ) {
+					// From this far off a pair is one lamp of twice the strength.
+					beam = 2.0 * dipped( v, ahead, side );
+					if ( beam > 0.002 ) beam *= past( front.xyz, lampHere, lampBlock( i ), lampSize( i ) );
+				} else {
+					float right = dipped( v - side * apart, ahead, side );
+					float left = dipped( v + side * apart, ahead, side );
+					vec4 block = lampBlock( i ), size = lampSize( i );
+					if ( right > 0.002 ) right *= past( front.xyz + side * apart, lampHere, block, size );
+					if ( left > 0.002 ) left *= past( front.xyz - side * apart, lampHere, block, size );
+					beam = right + left;
+				}
 				beam *= ground * front.w * smoothstep( ${THROW.toFixed(1)}, ${(THROW * 0.4).toFixed(1)}, d ) / ( 3.0 + d * 0.55 + d2 * 0.012 );
 				if ( beam > 0.0005 ) {
 					lampLight.direction = normalize( ( viewMatrix * vec4( normalize( - v ) + vec3( 0.0, 0.42 * ground, 0.0 ), 0.0 ) ).xyz );
 					lampLight.color = vec3( 1.0, 0.93, 0.80 ) * beam;
-					RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+					if ( i < ${GLARE} ) RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+					else lampGlow += lampLight.color * saturate( dot( geometryNormal, lampLight.direction ) );
 				}
 			}
 			v = lampHere - rear.xyz;
 			d2 = dot( v, v );
 			float behind = - dot( v, ahead );
 			if ( d2 < 100.0 && behind > 0.0 ) {
-				lampLight.direction = normalize( ( viewMatrix * vec4( normalize( - v ) + vec3( 0.0, 0.2, 0.0 ), 0.0 ) ).xyz );
-				lampLight.color = vec3( 1.0, 0.07, 0.03 ) * rear.w * smoothstep( 0.0, 0.5, behind )
-					* smoothstep( 100.0, 9.0, d2 ) / ( 0.5 + d2 * 0.35 );
-				RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+				vec3 toRear = normalize( ( viewMatrix * vec4( normalize( - v ) + vec3( 0.0, 0.2, 0.0 ), 0.0 ) ).xyz );
+				lampGlow += vec3( 1.0, 0.07, 0.03 ) * rear.w * smoothstep( 0.0, 0.5, behind )
+					* smoothstep( 100.0, 9.0, d2 ) / ( 0.5 + d2 * 0.35 ) * saturate( dot( geometryNormal, toRear ) );
 			}
 		}
+		reflectedLight.directDiffuse += lampGlow * BRDF_Lambert( material.diffuseColor );
 		for ( int i = 0; i < ${FLAMES}; i ++ ) {
 			vec4 flame = flameAt( i );
 			if ( flame.w <= 0.0 ) break;

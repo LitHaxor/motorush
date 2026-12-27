@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { type Exhausts, HOT_SPOTS, SHIMMER } from './exhaust';
+import { overlay } from './overlay';
 import { BEAMS, type BeamList } from './lights';
 import type { SkyPreset } from './palette';
 
@@ -102,6 +103,20 @@ const glslMatrix = (m: readonly (readonly number[])[]): string =>
   `mat3(${[0, 1, 2].flatMap((c) => m.map((row) => row[c]!.toFixed(9))).join(', ')})`;
 
 
+/** The nth of a run of numbers that fill the space between 0 and 1 evenly, however many are taken. */
+export function halton(n: number, base: number): number {
+  let out = 0;
+  let share = 1;
+  for (let i = n; i > 0; i = Math.floor(i / base)) {
+    share /= base;
+    out += share * (i % base);
+  }
+  return out;
+}
+
+/** Where each picture is drawn from, in dots off the middle of one. */
+export const NUDGES = Array.from({ length: 8 }, (_, i) => [halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5] as const);
+
 // ----------------------------------------------------------------- shaders
 
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -157,7 +172,7 @@ const TRACE = /* glsl */ `
     ray = normalize(ray + up * (jitter - 0.5) * 0.05);
     float at = 0.25 + jitter * 0.3;
     float was = 0.0;
-    for (int i = 0; i < 34; i++) {
+    for (int i = 0; i < 24; i++) {
       vec3 q = p + ray * at;
       vec4 c = project * vec4(q, 1.0);
       vec2 uv = c.xy / c.w * 0.5 + 0.5;
@@ -176,7 +191,7 @@ const TRACE = /* glsl */ `
         return vec4(min(texture(scene, uv).rgb, vec3(12.0)), smoothstep(0.0, 0.08, inset.x) * smoothstep(0.0, 0.04, inset.y));
       }
       was = at;
-      at *= 1.18;
+      at *= 1.27;
       at += 0.05;
     }
     return vec4(0.0);
@@ -245,6 +260,95 @@ const TRACE = /* glsl */ `
   }
 `;
 
+/**
+ * Smooths the edges, by averaging the picture with the ones before it.
+ *
+ * Each is drawn from a place a fraction of a dot to one side of the last, so over
+ * eight of them every edge has been looked at from eight places. It takes the place
+ * of drawing everything at four times the size and folding it down, which cost
+ * three to five milliseconds here, and it quiets what that could not: wires, leaves
+ * and the sparkle on a wet road.
+ */
+const STEADY = /* glsl */ `
+  layout(location = 0) out vec4 calm;
+  /** How far each dot has come across the picture since the last one, for whoever else wants it. */
+  layout(location = 1) out vec4 going;
+  in vec2 vUv;
+  uniform sampler2D scene;
+  uniform sampler2D depths;
+  uniform sampler2D before;
+  uniform mat4 unprojectWorld;
+  uniform mat4 wasProjected;
+  uniform vec2 texel;
+  uniform bool fresh;
+  uniform vec4 movers[${MOVERS}];
+  uniform vec3 moved[${MOVERS}];
+  uniform int moverCount;
+  // Averaged as the eye would see them, or one lamp outweighs seven darks.
+  vec3 tame(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+  vec3 wild(vec3 c) { return c / max(0.002, 1.0 - max(c.r, max(c.g, c.b))); }
+  // Brightness and two colours, which vary far less together than red, green and blue.
+  vec3 apart(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+  vec3 joined(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+  vec3 sharp(vec2 uv) {
+    // Read between the dots without softening: it is read again every frame, and
+    // what is lost each time adds up.
+    vec2 at = uv / texel, middle = floor(at - 0.5) + 0.5, f = at - middle;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
+    vec2 t0 = (middle - 1.0) * texel, t3 = (middle + 2.0) * texel, t12 = (middle + w2 / w12) * texel;
+    vec4 sum = vec4(tame(texture(before, vec2(t12.x, t0.y)).rgb), 1.0) * (w12.x * w0.y)
+      + vec4(tame(texture(before, vec2(t0.x, t12.y)).rgb), 1.0) * (w0.x * w12.y)
+      + vec4(tame(texture(before, t12).rgb), 1.0) * (w12.x * w12.y)
+      + vec4(tame(texture(before, vec2(t3.x, t12.y)).rgb), 1.0) * (w3.x * w12.y)
+      + vec4(tame(texture(before, vec2(t12.x, t3.y)).rgb), 1.0) * (w12.x * w3.y);
+    return max(sum.rgb / sum.a, vec3(0.0));
+  }
+  void main() {
+    ivec2 at = ivec2(gl_FragCoord.xy), edge = textureSize(scene, 0) - 1, nearest = ivec2(0);
+    vec4 now = texelFetch(scene, at, 0);
+    now.rgb = max(now.rgb, vec3(0.0));
+    vec3 here = apart(tame(now.rgb)), sum = here, squares = here * here;
+    float depth = texelFetch(depths, at, 0).r;
+    const ivec2 BESIDE[4] = ivec2[](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+    const ivec2 CORNER[4] = ivec2[](ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1));
+    for (int i = 0; i < 4; i++) {
+      vec3 c = apart(tame(max(texelFetch(scene, clamp(at + BESIDE[i], ivec2(0), edge), 0).rgb, vec3(0.0))));
+      sum += c;
+      squares += c * c;
+      // Whatever is nearest says which way an edge is going, or the outline of a
+      // bike stays behind with the road.
+      float d = texelFetch(depths, clamp(at + CORNER[i], ivec2(0), edge), 0).r;
+      if (d < depth) { depth = d; nearest = CORNER[i]; }
+    }
+    calm = now;
+    going = vec4(0.0);
+    vec2 from = vUv + vec2(nearest) * texel;
+    vec4 world = unprojectWorld * vec4(from * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec3 spot = world.xyz / world.w;
+    for (int i = 0; i < moverCount; i++) {
+      vec3 off = spot - movers[i].xyz;
+      if (dot(off, off) < movers[i].w * movers[i].w && off.y > -movers[i].w * 0.62) { spot -= moved[i]; break; }
+    }
+    vec4 then = wasProjected * vec4(spot, 1.0);
+    if (then.w <= 0.0) return;
+    vec2 uv = then.xy / then.w * 0.5 + 0.5 + (vUv - from);
+    going = vec4(vUv - uv, then.w, 1.0);
+    if (fresh || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return;
+    // It may not be anything that is not round about here now. Whatever came out
+    // from behind something is thrown away by that, and so is a trail.
+    vec3 mean = sum / 5.0, wide = 1.3 * sqrt(max(squares / 5.0 - mean * mean, vec3(0.0))) + 0.0015;
+    vec3 was = apart(sharp(uv)), off = (was - mean) / wide;
+    float out_ = max(abs(off.x), max(abs(off.y), abs(off.z)));
+    if (out_ > 1.0) was = mean + (was - mean) / out_;
+    float far = length((uv - vUv) / texel);
+    float share = mix(0.09, 0.22, smoothstep(2.0, 60.0, far));
+    calm.rgb = wild(clamp(joined(mix(was, here, share)), 0.0, 0.995));
+    // How wet it is, for the reflections, has edges as well.
+    calm.a = mix(texture(before, uv).a, now.a, 0.25);
+  }
+`;
+
 /** Averages the traces and the haze over the last dozen frames, following the ground as it goes by. */
 const SETTLE = /* glsl */ `
   layout(location = 0) out vec4 light;
@@ -260,34 +364,24 @@ const SETTLE = /* glsl */ `
   uniform sampler2D oldGloss;
   uniform sampler2D oldLight;
   uniform sampler2D oldShade;
-  uniform sampler2D depths;
-  uniform mat4 unprojectWorld;
-  uniform mat4 wasProjected;
+  uniform sampler2D going;
   uniform vec2 texel;
-  uniform vec4 movers[${MOVERS}];
-  uniform vec3 moved[${MOVERS}];
-  uniform int moverCount;
   void main() {
     light = texture(newLight, vUv);
     shade = texture(newShade, vUv);
     haze = texture(newHaze, vUv);
     gloss = texture(newGloss, vUv);
-    vec4 at = unprojectWorld * vec4(vUv * 2.0 - 1.0, texture(depths, vUv).r * 2.0 - 1.0, 1.0);
-    vec3 here = at.xyz / at.w;
-    for (int i = 0; i < moverCount; i++) {
-      vec3 off = here - movers[i].xyz;
-      if (dot(off, off) < movers[i].w * movers[i].w && off.y > -movers[i].w * 0.62) { here -= moved[i]; break; }
-    }
-    vec4 then = wasProjected * vec4(here, 1.0);
-    vec2 uv = then.xy / then.w * 0.5 + 0.5;
-    if (then.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return;
+    vec4 come = texture(going, vUv);
+    vec2 uv = vUv - come.xy;
+    if (come.a < 0.5 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return;
     vec4 was = texture(oldShade, uv);
     // Somewhere else now, or it was hidden before: what was there is no use here.
-    if (abs(was.b - then.w) > 0.12 + then.w * 0.03) return;
+    if (abs(was.b - come.z) > 0.12 + come.z * 0.03) return;
     // And never further from what is here now than the neighbours are.
     vec4 low = shade, high = shade, lowL = light, highL = light, lowH = haze, highH = haze, lowG = gloss, highG = gloss;
-    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-      vec2 by = vUv + vec2(x, y) * texel;
+    const vec2 ROUND[4] = vec2[](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
+    for (int i = 0; i < 4; i++) {
+      vec2 by = vUv + ROUND[i] * texel * 1.4;
       vec4 s = texture(newShade, by), g = texture(newLight, by), h = texture(newHaze, by), m = texture(newGloss, by);
       low = min(low, s); high = max(high, s);
       lowL = min(lowL, g); highL = max(highL, g);
@@ -301,7 +395,7 @@ const SETTLE = /* glsl */ `
   }
 `;
 
-const HAZE_STEPS = 12;
+const HAZE_STEPS = 9;
 const BEAM_STEPS = 5;
 const HAZE = /* glsl */ `
   #include <packing>
@@ -398,28 +492,35 @@ const COMBINE = /* glsl */ `
   void main() {
     vec3 here = viewAt(vUv);
     float away = -here.z;
-    // The shade and the haze are half size. Read from the four nearest, but only
-    // those at about the same distance, or the shade of a kerb leaks onto the sky
-    // behind it.
-    vec2 open = vec2(0.0);
-    vec3 bounced = vec3(0.0);
-    vec4 air = vec4(0.0);
-    vec4 seen = vec4(0.0);
-    float total = 0.0;
-    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
-      vec2 at = vUv + (vec2(x, y) - 0.5) * halfTexel * 1.3;
-      vec3 s = texture2D(shade, at).rgb;
-      float w = 1.0 / (0.02 + abs(s.b - away) / max(1.0, away * 0.06));
-      open += s.rg * w;
-      bounced += texture2D(light, at).rgb * w;
-      air += texture2D(haze, at) * w;
-      if (wet > 0.0) seen += texture2D(gloss, at) * w;
-      total += w;
+    // The shade and the haze are half size. In the middle of a surface what the
+    // card makes of the four nearest will do.
+    vec4 four = texture2D(shade, vUv);
+    vec2 open = four.rg;
+    vec3 bounced = texture2D(light, vUv).rgb;
+    vec4 air = texture2D(haze, vUv);
+    vec4 seen = wet > 0.0 ? texture2D(gloss, vUv) : vec4(0.0);
+    // At the edge of one, only those at about the same distance count, or the shade
+    // of a kerb leaks onto the sky behind it.
+    if (abs(four.b - away) > 0.02 + away * 0.012) {
+      open = vec2(0.0);
+      bounced = vec3(0.0);
+      air = seen = vec4(0.0);
+      float total = 0.0;
+      for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+        vec2 at = vUv + (vec2(x, y) - 0.5) * halfTexel * 1.3;
+        vec3 s = texture2D(shade, at).rgb;
+        float w = 1.0 / (0.02 + abs(s.b - away) / max(1.0, away * 0.06));
+        open += s.rg * w;
+        bounced += texture2D(light, at).rgb * w;
+        air += texture2D(haze, at) * w;
+        if (wet > 0.0) seen += texture2D(gloss, at) * w;
+        total += w;
+      }
+      open /= total;
+      bounced /= total;
+      air /= total;
+      seen /= total;
     }
-    open /= total;
-    bounced /= total;
-    air /= total;
-    seen /= total;
     vec4 drawn = texture2D(scene, vUv);
     vec3 colour = drawn.rgb;
     float shine = clamp(1.0 - drawn.a, 0.0, 1.0);
@@ -444,27 +545,13 @@ const BLUR = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D picture;
   uniform sampler2D depths;
-  uniform mat4 unprojectWorld;
-  uniform mat4 wasProjected;
-  uniform vec4 movers[${MOVERS}];
-  uniform vec3 moved[${MOVERS}];
-  uniform int moverCount;
+  uniform sampler2D going;
   uniform float shutter;
   uniform vec2 texel;
   ${GRAIN}
   void main() {
     float depth = texture2D(depths, vUv).r;
-    vec4 at = unprojectWorld * vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-    vec3 here = at.xyz / at.w;
-    vec3 was = here;
-    for (int i = 0; i < moverCount; i++) {
-      vec3 off = here - movers[i].xyz;
-      // From the tyres up: the road under a bike does not go with it.
-      if (dot(off, off) < movers[i].w * movers[i].w && off.y > -movers[i].w * 0.62) was = here - moved[i];
-    }
-    vec4 then = wasProjected * vec4(was, 1.0);
-    vec2 step_ = vec2(0.0);
-    if (then.w > 0.0) step_ = (vUv - (then.xy / then.w * 0.5 + 0.5)) * shutter;
+    vec2 step_ = texture2D(going, vUv).xy * shutter;
     float far = length(step_);
     if (far < texel.x * 0.75) { gl_FragColor = texture2D(picture, vUv); return; }
     step_ *= min(far, 0.05) / far;
@@ -487,6 +574,8 @@ const BLUR = /* glsl */ `
 const FINISH = /* glsl */ `
   varying vec2 vUv;
   uniform sampler2D picture;
+  uniform sampler2D glow;
+  uniform bool glows;
   uniform vec2 texel;
   uniform float exposure;
   uniform float rush;
@@ -532,6 +621,8 @@ const FINISH = /* glsl */ `
     vec3 round = (texture2D(picture, at + vec2(texel.x, 0.0)).rgb + texture2D(picture, at - vec2(texel.x, 0.0)).rgb
       + texture2D(picture, at + vec2(0.0, texel.y)).rgb + texture2D(picture, at - vec2(0.0, texel.y)).rgb) * 0.25;
     c = max(c + clamp((c - round) * 0.45, -0.12 * c - 0.02, 0.12 * c + 0.02), 0.0);
+    // The glow goes on here rather than in a pass of its own over the whole picture.
+    if (glows) c += texture2D(glow, vUv).rgb;
     c = agx(c * exposure);
     // Shadows one way and highlights the other, which is most of what a grade is.
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -554,6 +645,8 @@ export interface PostFrame {
   beams: BeamList | null;
   /** Flames, which go on after the blur, and the hot air behind them. */
   fire: Exhausts | null;
+  /** Rain, sparks and names: whatever is too quick or too fine to be averaged. */
+  over: THREE.Scene | null;
   dt: number;
   time: number;
   /** Height of the road by the rider, which is where the mist lies. */
@@ -590,6 +683,11 @@ export class Post {
   private settled: THREE.WebGLRenderTarget;
   private wasSettled: THREE.WebGLRenderTarget;
   private frames = 0;
+  /** The world with its edges smoothed, this time and last. */
+  private steady: THREE.WebGLRenderTarget;
+  private wasSteady: THREE.WebGLRenderTarget;
+  /** Nothing to average with yet. */
+  private fresh = true;
   private readonly haze: THREE.WebGLRenderTarget;
   private readonly first: THREE.WebGLRenderTarget;
   private readonly second: THREE.WebGLRenderTarget;
@@ -599,12 +697,15 @@ export class Post {
     project: { value: new THREE.Matrix4() }, toSun: { value: new THREE.Vector3() },
     texel: { value: new THREE.Vector2() }, frame: { value: 0 }, toView: { value: new THREE.Matrix3() }, wet: { value: 0 },
   }, true);
+  private readonly steadyPass = pass(STEADY, {
+    scene: { value: null }, depths: { value: null }, before: { value: null }, texel: { value: new THREE.Vector2() },
+    unprojectWorld: { value: new THREE.Matrix4() }, wasProjected: { value: new THREE.Matrix4() }, fresh: { value: true },
+    movers: { value: this.movers.at }, moved: { value: this.movers.moved }, moverCount: { value: 0 },
+  }, true);
   private readonly settlePass = pass(SETTLE, {
     newLight: { value: null }, newShade: { value: null }, oldLight: { value: null }, oldShade: { value: null },
     newHaze: { value: null }, oldHaze: { value: null }, newGloss: { value: null }, oldGloss: { value: null },
-    depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() }, wasProjected: { value: new THREE.Matrix4() },
-    texel: { value: new THREE.Vector2() }, movers: { value: this.movers.at }, moved: { value: this.movers.moved },
-    moverCount: { value: 0 },
+    going: { value: null }, texel: { value: new THREE.Vector2() },
   }, true);
   private readonly hazePass = pass(HAZE, {
     depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() }, eye: { value: new THREE.Vector3() },
@@ -619,12 +720,11 @@ export class Post {
     toView: { value: new THREE.Matrix3() }, wet: { value: 0 },
   });
   private readonly blurPass = pass(BLUR, {
-    picture: { value: null }, depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() },
-    wasProjected: { value: new THREE.Matrix4() }, movers: { value: this.movers.at }, moved: { value: this.movers.moved },
-    moverCount: { value: 0 }, shutter: { value: 0 }, texel: { value: new THREE.Vector2() },
+    picture: { value: null }, depths: { value: null }, going: { value: null }, shutter: { value: 0 },
+    texel: { value: new THREE.Vector2() },
   });
   private readonly finishPass = pass(FINISH, {
-    picture: { value: null }, texel: { value: new THREE.Vector2() }, exposure: { value: 1 }, rush: { value: 0 }, rain: { value: 0 },
+    picture: { value: null }, glow: { value: null }, glows: { value: false }, texel: { value: new THREE.Vector2() }, exposure: { value: 1 }, rush: { value: 0 }, rain: { value: 0 },
     time: { value: 0 }, low: { value: new THREE.Vector3() }, high: { value: new THREE.Vector3() },
     heatCount: { value: 0 }, heat: { value: Array.from({ length: HOT_SPOTS }, () => new THREE.Vector4()) },
   });
@@ -636,21 +736,34 @@ export class Post {
   private full = true;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, preset: SkyPreset) {
-    this.world = this.worldTarget(4);
+    this.world = this.worldTarget();
+    this.keepGlowApart();
+    const several = (count: number) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, count });
     const plain = (type: THREE.TextureDataType = THREE.HalfFloatType) =>
       new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false });
-    const several = (count: number) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, count });
     this.traced = several(3);
     this.settled = several(4);
     this.wasSettled = several(4);
+    this.steady = several(2);
+    this.wasSteady = several(2);
     this.haze = plain();
     this.first = plain();
     this.second = plain();
     this.setSky(preset);
   }
 
-  private worldTarget(samples: number): THREE.WebGLRenderTarget {
-    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples });
+  /** The last thing the glow does is lay itself over the picture. The finish does that. */
+  private keepGlowApart(): void {
+    const { bloom } = this;
+    const quad = bloom.fsQuad;
+    const draw = quad.render.bind(quad);
+    quad.render = (renderer) => {
+      if (quad.material !== bloom.blendMaterial) draw(renderer);
+    };
+  }
+
+  private worldTarget(): THREE.WebGLRenderTarget {
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     target.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
     return target;
   }
@@ -670,13 +783,8 @@ export class Post {
 
   /** All of it, or only the drawing, the glow and the grade. */
   setFull(full: boolean): void {
-    if (full === this.full) return;
     this.full = full;
-    const { width, height } = this.world;
-    this.world.depthTexture?.dispose();
-    this.world.dispose();
-    this.world = this.worldTarget(full ? 4 : 0);
-    this.world.setSize(width, height);
+    this.fresh = true;
   }
 
   /** In real pixels. */
@@ -684,6 +792,10 @@ export class Post {
     const halfW = Math.max(1, Math.floor(width / 2));
     const halfH = Math.max(1, Math.floor(height / 2));
     this.world.setSize(width, height);
+    this.steady.setSize(width, height);
+    this.wasSteady.setSize(width, height);
+    this.fresh = true;
+    (uniformsOf(this.steadyPass).texel!.value as THREE.Vector2).set(1 / width, 1 / height);
     this.first.setSize(width, height);
     this.second.setSize(width, height);
     for (const t of [this.traced, this.settled, this.wasSettled]) t.setSize(halfW, halfH);
@@ -714,20 +826,45 @@ export class Post {
     const { scene, camera, sun, dt, time } = frame;
     renderer.setRenderTarget(this.world);
     renderer.clear();
+    const { elements } = camera.projectionMatrix;
+    const [x, y] = [elements[8]!, elements[9]!];
+    if (this.full) {
+      // A fraction of a dot to one side, a different one each time.
+      const [dx, dy] = NUDGES[this.frames % NUDGES.length]!;
+      elements[8] = x + (dx * 2) / this.world.width;
+      elements[9] = y + (dy * 2) / this.world.height;
+    }
     renderer.render(scene, camera);
+    elements[8] = x;
+    elements[9] = y;
 
     this.eye.setFromMatrixPosition(camera.matrixWorld);
     this.projected.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     // A cut is not a movement.
-    if (this.eye.distanceTo(this.wasEye) > JUMP) this.wasProjected.copy(this.projected);
+    if (this.eye.distanceTo(this.wasEye) > JUMP) {
+      this.wasProjected.copy(this.projected);
+      this.fresh = true;
+    }
 
     let picture = this.world;
     const depths = this.world.depthTexture;
     const sunMap = sun.shadow.map?.texture ?? null;
     if (this.full && sunMap) {
+      const steady = uniformsOf(this.steadyPass);
+      steady.scene!.value = this.world.texture;
+      steady.depths!.value = depths;
+      steady.before!.value = this.wasSteady.texture;
+      (steady.unprojectWorld!.value as THREE.Matrix4).copy(this.projected).invert();
+      (steady.wasProjected!.value as THREE.Matrix4).copy(this.wasProjected);
+      steady.moverCount!.value = this.movers.count;
+      steady.fresh!.value = this.fresh;
+      this.fresh = false;
+      this.draw(this.steadyPass, this.steady);
+      const going = this.steady.textures[1]!;
+
       const trace = uniformsOf(this.tracePass);
       trace.depths!.value = depths;
-      trace.scene!.value = this.world.texture;
+      trace.scene!.value = this.steady.texture;
       (trace.unproject!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
       (trace.project!.value as THREE.Matrix4).copy(camera.projectionMatrix);
       (trace.toSun!.value as THREE.Vector3).copy(sun.position).sub(sun.target.position)
@@ -760,14 +897,11 @@ export class Post {
       [settle.newLight!.value, settle.newShade!.value, settle.newGloss!.value] = this.traced.textures;
       settle.newHaze!.value = this.haze.texture;
       [settle.oldLight!.value, settle.oldShade!.value, settle.oldHaze!.value, settle.oldGloss!.value] = this.wasSettled.textures;
-      settle.depths!.value = depths;
-      (settle.unprojectWorld!.value as THREE.Matrix4).copy(this.projected).invert();
-      (settle.wasProjected!.value as THREE.Matrix4).copy(this.wasProjected);
-      settle.moverCount!.value = this.movers.count;
+      settle.going!.value = going;
       this.draw(this.settlePass, this.settled);
 
       const combine = uniformsOf(this.combinePass);
-      combine.scene!.value = this.world.texture;
+      combine.scene!.value = this.steady.texture;
       [combine.light!.value, combine.shade!.value, combine.haze!.value, combine.gloss!.value] = this.settled.textures;
       combine.depths!.value = depths;
       (combine.unproject!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
@@ -775,13 +909,12 @@ export class Post {
       combine.wet!.value = frame.wet;
       this.draw(this.combinePass, this.first);
       [this.settled, this.wasSettled] = [this.wasSettled, this.settled];
+      [this.steady, this.wasSteady] = [this.wasSteady, this.steady];
 
       const blur = uniformsOf(this.blurPass);
       blur.picture!.value = this.first.texture;
       blur.depths!.value = depths;
-      (blur.unprojectWorld!.value as THREE.Matrix4).copy(this.projected).invert();
-      (blur.wasProjected!.value as THREE.Matrix4).copy(this.wasProjected);
-      blur.moverCount!.value = this.movers.count;
+      blur.going!.value = going;
       // Half of a sixtieth of a second, whatever this frame took: at thirty a
       // second the streaks should be as long as at a hundred and twenty.
       blur.shutter!.value = dt > 0 ? Math.min(1.2, 0.5 / (dt * 60)) : 0;
@@ -790,10 +923,14 @@ export class Post {
     }
 
     // Before the glow, so that it glows.
-    frame.fire?.draw(renderer, picture, camera, picture === this.world ? null : depths);
+    const inTheWay = picture === this.world ? null : depths;
+    if (frame.over) overlay(renderer, frame.over, picture, camera, inTheWay);
+    frame.fire?.draw(renderer, picture, camera, inTheWay);
     if (this.bloom.enabled) this.bloom.render(renderer, this.first, picture, dt, false);
     const finish = uniformsOf(this.finishPass);
     finish.picture!.value = picture.texture;
+    finish.glows!.value = this.bloom.enabled;
+    finish.glow!.value = this.bloom.renderTargetsHorizontal[0]!.texture;
     finish.rush!.value = this.full ? frame.rush : 0;
     finish.time!.value = time;
     finish.rain!.value = frame.rain;
@@ -806,9 +943,9 @@ export class Post {
   }
 
   dispose(): void {
-    for (const t of [this.world, this.traced, this.settled, this.wasSettled, this.haze, this.first, this.second]) t.dispose();
+    for (const t of [this.world, this.steady, this.wasSteady, this.traced, this.settled, this.wasSettled, this.haze, this.first, this.second]) t.dispose();
     this.world.depthTexture?.dispose();
-    for (const p of [this.tracePass, this.settlePass, this.hazePass, this.combinePass, this.blurPass, this.finishPass]) {
+    for (const p of [this.steadyPass, this.tracePass, this.settlePass, this.hazePass, this.combinePass, this.blurPass, this.finishPass]) {
       (p.material as THREE.Material).dispose();
       p.dispose();
     }

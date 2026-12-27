@@ -40,6 +40,7 @@ import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
 import { LAMP_POWER, Lights } from './lights';
+import { installMatte } from './matte';
 import { installPacking, sendAhead } from './packing';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
@@ -62,7 +63,7 @@ import { loadModels, type ModelLibrary } from './models';
 import {
   buildTreeVariants, buildTurf, loadTreeLeaves, loadTurfLeaves, type TreeVariant, type TurfKit,
 } from './foliage';
-import { type NameTag, makeNameTag, updateNameTag } from './nametag';
+import { type NameTag, makeNameTag, TAG_HEIGHT, updateNameTag } from './nametag';
 
 export type QualityLevel = 'low' | 'high';
 
@@ -228,6 +229,8 @@ export class GameView {
   private readonly particles = new ParticleField();
   /** Read by the sound, so that what is heard is what is seen. */
   readonly exhausts = new Exhausts();
+  /** What goes over the finished world: see overlay.ts. */
+  private readonly over = new THREE.Scene();
   /** Real physics for everything that hits anything. Null where it will not run. */
   private crashes: Crashes | null = null;
   private readonly shake = new CameraShake(
@@ -290,7 +293,9 @@ export class GameView {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      // The world is smoothed on its way through the post chain. All the canvas
+      // itself is ever given is one flat picture.
+      antialias: false,
       powerPreference: 'high-performance',
       stencil: false,
     });
@@ -301,6 +306,7 @@ export class GameView {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     installSoftShadows();
     installHeadlamps();
+    installMatte();
     installPacking(this.renderer);
 
     this.camera = new THREE.PerspectiveCamera(CAM.baseFov, 16 / 9, 0.3, 5000);
@@ -379,13 +385,14 @@ export class GameView {
     this.scene.add(this.models.fleet.group);
     for (const h of [this.models.bike, this.models.rider]) if (h) hideFromMirror(h.group);
     hideFromMirror(this.particles.points);
-    this.scene.add(this.particles.points, this.line.mesh);
+    this.over.add(this.particles.points);
+    this.scene.add(this.line.mesh);
     this.air = new Air(p);
     hideFromMirror(this.air.group);
-    this.scene.add(this.air.group);
+    this.over.add(this.air.group);
     if (this.crashes) this.scene.add(this.crashes.group);
     hideFromMirror(this.rain.group);
-    this.scene.add(this.rain.group);
+    this.over.add(this.rain.group);
     hideFromMirror(this.exhausts.group);
     this.scene.add(this.exhausts.group);
     this.lightParticles();
@@ -807,6 +814,7 @@ export class GameView {
       sun: this.sun,
       beams: this.lights?.beams ?? null,
       fire: this.exhausts,
+      over: this.over,
       toSun: this.tmpVec2.set(...this.preset.sunDir).normalize(),
       dt,
       time: this.time,
@@ -845,7 +853,7 @@ export class GameView {
         const tag = makeNameTag(r.name);
         this.nameTags.set(r.id, tag);
         this.taggedNames.set(r.id, r.name);
-        bike.root.add(tag.sprite);
+        this.over.add(tag.sprite);
         hideFromMirror(bike.root);
       }
       this.poseRacer(bike, r, dt);
@@ -861,7 +869,7 @@ export class GameView {
         const fresh = makeNameTag(r.name);
         this.nameTags.set(r.id, fresh);
         this.taggedNames.set(r.id, r.name);
-        bike.root.add(fresh.sprite);
+        this.over.add(fresh.sprite);
       }
 
       const tag = this.nameTags.get(r.id);
@@ -874,6 +882,8 @@ export class GameView {
           Math.abs(r.s - this.world.localRacer.s),
           !isMe && r.state !== 'down',
         );
+        tag.sprite.position.copy(bike.root.position);
+        tag.sprite.position.y += TAG_HEIGHT;
       }
     }
 

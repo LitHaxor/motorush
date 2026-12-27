@@ -5,6 +5,7 @@
 // from the time alone, so none of them is ever touched once it is made.
 
 import * as THREE from 'three';
+import { behindThings } from './overlay';
 import { makeRng } from '../sim/mathx';
 import type { SkyPreset } from './palette';
 
@@ -106,12 +107,12 @@ export class Air {
     const placed = seeds(1500);
     motes.setAttribute('seed', new THREE.BufferAttribute(placed.array, 4));
     motes.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1500 * 3), 3));
-    const moteLook = new THREE.ShaderMaterial({
+    const moteLook = behindThings(new THREE.ShaderMaterial({
       vertexShader: MOTE.vertex, fragmentShader: MOTE.fragment,
       uniforms: { ...this.shared, box: { value: new THREE.Vector3(44, 14, 44) }, tint: this.tint },
       transparent: true, depthWrite: false, blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    });
+    }));
     const dust = new THREE.Points(motes, moteLook);
 
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -120,10 +121,10 @@ export class Air {
     leaves.setAttribute('position', quad.getAttribute('position'));
     leaves.setAttribute('seed', seeds(420));
     leaves.instanceCount = 420;
-    const leafLook = new THREE.ShaderMaterial({
+    const leafLook = behindThings(new THREE.ShaderMaterial({
       vertexShader: LEAF.vertex, fragmentShader: LEAF.fragment, side: THREE.DoubleSide,
       uniforms: { ...this.shared, box: { value: new THREE.Vector3(56, 16, 56) }, falling: this.falling },
-    });
+    }));
     const flying = new THREE.Mesh(leaves, leafLook);
 
     for (const o of [dust, flying]) {

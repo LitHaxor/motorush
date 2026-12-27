@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { graded, MoverList, MOVERS } from '../../src/render/post';
+import { graded, MoverList, MOVERS, NUDGES } from '../../src/render/post';
 
 describe('what moves with the camera and what does not', () => {
   const at = (x: number, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -68,5 +68,20 @@ describe('the grade', () => {
     expect(r).toBeGreaterThan(0.95);
     expect(g).toBeGreaterThan(0.4);
     expect(b).toBeGreaterThan(0.15);
+  });
+});
+
+describe('smoothing edges over several pictures', () => {
+  it('looks from all round the middle of a dot, and not on the whole from one side', () => {
+    // A lean to one side would be the whole picture sitting a little off.
+    for (const axis of [0, 1] as const) {
+      const along = NUDGES.map((n) => n[axis]);
+      expect(Math.abs(along.reduce((a, b) => a + b, 0) / along.length)).toBeLessThan(0.07);
+      expect(Math.min(...along)).toBeGreaterThanOrEqual(-0.5);
+      expect(Math.max(...along)).toBeLessThanOrEqual(0.5);
+      // One in each eighth of it, near enough.
+      const apart = [...along].sort((a, b) => a - b).map((v, i, all) => (i ? v - all[i - 1]! : 0));
+      expect(Math.max(...apart)).toBeLessThan(0.27);
+    }
   });
 });

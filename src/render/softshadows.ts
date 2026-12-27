@@ -26,17 +26,37 @@ export const SHADOW = {
 export const penumbraScale = (camera: THREE.OrthographicCamera): number =>
   ((camera.far - camera.near) * SHADOW.spread) / (camera.right - camera.left);
 
+/** So many points spread evenly over a disc, as a constant for the shader. */
+const spiral = (name: string, count: number): string => {
+  const points = Array.from({ length: count }, (_, i) => {
+    const r = Math.sqrt((i + 0.5) / count);
+    const a = i * 2.3999632;
+    return `vec2( ${(Math.cos(a) * r).toFixed(6)}, ${(Math.sin(a) * r).toFixed(6)} )`;
+  });
+  return `const vec2 ${name}[ ${count} ] = vec2[]( ${points.join(', ')} );\n`;
+};
+
+/** Nobody can tell whether the shadow across a leaf is grainy: it gets a third. */
+const COARSER = `
+#ifdef MATTE
+	#define SHADOW_STEP 3
+#else
+	#define SHADOW_STEP 1
+#endif
+`;
+
+const SPIRALS = spiral('SEARCH_SPIRAL', SHADOW.search) + spiral('BLUR_SPIRAL', SHADOW.taps);
+
 const FILTER = `
 			// A different turn of the same spiral at every pixel, so what would be
 			// rings round the edge is a fine grain instead.
 			float turn = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+			mat2 turned = mat2( cos( turn ), sin( turn ), - sin( turn ), cos( turn ) );
 			float widest = 14.0 / shadowMapSize.x;
 			float blockerDepth = 0.0;
 			float blockers = 0.0;
-			for ( int i = 0; i < ${SHADOW.search}; i ++ ) {
-				float r = sqrt( ( float( i ) + 0.5 ) / ${SHADOW.search}.0 ) * widest;
-				float a = float( i ) * 2.3999632 + turn;
-				float depth = unpackRGBAToDepth( texture2D( shadowMap, shadowCoord.xy + vec2( cos( a ), sin( a ) ) * r ) );
+			for ( int i = 0; i < ${SHADOW.search}; i += SHADOW_STEP ) {
+				float depth = unpackRGBAToDepth( texture2D( shadowMap, shadowCoord.xy + turned * SEARCH_SPIRAL[ i ] * widest ) );
 				float hit = step( depth, shadowCoord.z );
 				blockerDepth += depth * hit;
 				blockers += hit;
@@ -45,12 +65,10 @@ const FILTER = `
 				float gap = max( 0.0, shadowCoord.z - blockerDepth / blockers );
 				float blur = clamp( gap * shadowRadius, 0.9 / shadowMapSize.x, widest );
 				float lit = 0.0;
-				for ( int i = 0; i < ${SHADOW.taps}; i ++ ) {
-					float r = sqrt( ( float( i ) + 0.5 ) / ${SHADOW.taps}.0 ) * blur;
-					float a = float( i ) * 2.3999632 + turn;
-					lit += texture2DCompare( shadowMap, shadowCoord.xy + vec2( cos( a ), sin( a ) ) * r, shadowCoord.z );
+				for ( int i = 0; i < ${SHADOW.taps}; i += SHADOW_STEP ) {
+					lit += texture2DCompare( shadowMap, shadowCoord.xy + turned * BLUR_SPIRAL[ i ] * blur, shadowCoord.z );
 				}
-				shadow = lit / ${SHADOW.taps}.0;
+				shadow = lit / ceil( ${SHADOW.taps}.0 / float( SHADOW_STEP ) );
 			}
 			// Fades out at the limit of the map, rather than a tree's shadow
 			// switching on as you ride up to it.
@@ -67,12 +85,23 @@ export function softened(chunk: string): string {
   const start = chunk.indexOf(from);
   const end = chunk.indexOf(to, start);
   if (start < 0 || end < 0) return chunk;
-  return chunk.slice(0, start + from.length) + FILTER + chunk.slice(end);
+  return COARSER + SPIRALS + chunk.slice(0, start + from.length) + FILTER + chunk.slice(end);
+}
+
+/**
+ * Three looks up the sun's shadow everywhere, and then multiplies it by how much
+ * the surface faces the sun. Where that is not at all, it need not have looked:
+ * half of what is in sight, with the sun low.
+ */
+export function facing(chunk: string): string {
+  const asked = '( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]';
+  return chunk.replace(asked, asked.replace('receiveShadow )', 'receiveShadow && dot( geometryNormal, directLight.direction ) > 0.0 )'));
 }
 
 /** Has to happen before the first material is compiled. */
 export function installSoftShadows(): void {
   THREE.ShaderChunk.shadowmap_pars_fragment = softened(THREE.ShaderChunk.shadowmap_pars_fragment);
+  THREE.ShaderChunk.lights_fragment_begin = facing(THREE.ShaderChunk.lights_fragment_begin);
 }
 
 const across = new THREE.Vector3();

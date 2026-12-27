@@ -13,6 +13,7 @@ import { clamp } from '../sim/mathx';
 import { makeNoise } from '../sim/noise';
 import type { Rng } from '../sim/types';
 import { download, HASTY, openImage } from './download';
+import { matte } from './matte';
 
 export interface FoliageAtlas {
   conifer: HTMLCanvasElement | null;
@@ -567,9 +568,9 @@ export function leafLight(shader: { fragmentShader: string }, open = 'vColor.g *
  * into the ground at that distance instead of switching them off.
  */
 export function leafMaterial(map: THREE.Texture, { fadeAt = 0 } = {}): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({
+  const material = matte(new THREE.MeshStandardMaterial({
     map, alphaTest: CUT, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85, metalness: 0,
-  });
+  }));
   if (fadeAt) material.defines = { ...material.defines, FADE_AT: fadeAt.toFixed(1) };
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
