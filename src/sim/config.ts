@@ -448,6 +448,14 @@ export const RIVALS = {
   catchupGain: 0.1,
   catchupRange: 260,
   attackRange: 3.2,
+  /**
+   * Seconds somebody rides beside you before they swing, and again before the next.
+   * Their temper is up long before you get there, so without this the punch landed a
+   * quarter of a second after you drew level.
+   */
+  sizeUp: [1, 2] as [number, number],
+  /** And seconds after a blow from anybody before the next of them may try. */
+  mercy: 1,
 };
 
 export const PICKUPS = {

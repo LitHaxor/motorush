@@ -13,6 +13,10 @@ import type { TrafficSystem } from './traffic';
 import type { AiState, Racer, RacerInput, Rng } from './types';
 import type { Track } from './track';
 
+/** How far to one side of somebody you ride to hit them, in metres. */
+const ARM = 2.2;
+/** Metres past them before it is no longer worth dropping back. */
+const STATION = 9;
 /** The two at the ends are the third lane of an expressway, and elsewhere the second. */
 const LANE_CANDIDATES = [-11.25, -7.2, -4.6, -2.1, 0, 2.1, 4.6, 7.2, 11.25];
 const PLAN_INTERVAL = 0.22;
@@ -84,6 +88,9 @@ export function createAiState(rng: Rng): AiState {
     braking: 0,
     nitrous: false,
     attackUrge: 0,
+    beside: null,
+    besideFor: 0,
+    patience: rng.range(...RIVALS.sizeUp),
     giveUpTimer: 0,
     bustProgress: 0,
     escapeTimer: 0,
@@ -149,7 +156,8 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
     } else if (ai.attackUrge > 0.5) {
       const target = world.chased;
       if (isRiding(target) && Math.abs(target.s - r.s) < 26) {
-        score -= Math.abs(cand - target.lateral) * 3.2;
+        // Next to them, at arm's length. Not where they are.
+        score -= Math.abs(Math.abs(cand - target.lateral) - ARM) * 3.2;
       }
     }
     if (score > bestScore) {
@@ -217,6 +225,8 @@ function nearestVictim(r: Racer, world: AiWorldView): Racer | null {
     if (ds > RIVALS.attackRange) continue;
     const dx = Math.abs(other.lateral - r.lateral);
     if (dx > 3.4) continue;
+    // Whoever they have been riding beside, rather than whoever is an inch nearer now.
+    if (other.id === r.ai?.beside) return other;
     const d = ds + dx;
     if (d < bestDist) {
       bestDist = d;
@@ -224,6 +234,32 @@ function nearestVictim(r: Racer, world: AiWorldView): Racer | null {
     }
   }
   return best;
+}
+
+/**
+ * Count how long they have been riding beside whoever it is. Falling back for a moment
+ * loses them that moment and no more; getting clean away, or somebody else coming
+ * between, and it starts again.
+ */
+function sizeUp(ai: AiState, victim: Racer | null, world: AiWorldView, dt: number): void {
+  if (victim && victim.id === ai.beside) {
+    ai.besideFor += dt;
+    return;
+  }
+  if (!victim) {
+    ai.besideFor -= dt;
+    if (ai.besideFor > 0) return;
+  }
+  ai.beside = victim?.id ?? null;
+  ai.besideFor = 0;
+  ai.patience = world.rng.range(...RIVALS.sizeUp);
+}
+
+/** Not while they are getting over the last one, nor when somebody else's is on its way. */
+function isFair(r: Racer, victim: Racer, world: AiWorldView): boolean {
+  if (victim.sinceDamage < RIVALS.mercy) return false;
+  return !world.racers.some((o) =>
+    o !== r && o !== victim && o.attackTimer > 0 && Math.abs(o.s - victim.s) <= RIVALS.attackRange);
 }
 
 export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
@@ -259,6 +295,16 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
     }
   } else {
     targetSpeed = cap * clamp(catchupScale(r, world.chased), 0.82, 1.12);
+    // Somebody spoiling for it does not go by. They ride level until they have had
+    // their swing, and can be seen to.
+    const { chased } = world;
+    const ahead = r.s - chased.s;
+    if (r !== chased && ai.attackUrge > 0.55 && isRiding(chased) && ahead > -STATION && ahead < STATION
+      && Math.abs(r.lateral - chased.lateral) < 5) {
+      const level = chased.speed - ahead * 1.6;
+      ai.braking = Math.max(ai.braking, r.speed > level + 5 ? 1 : 0);
+      targetSpeed = Math.min(targetSpeed, Math.max(level, 20));
+    }
   }
   // Nobody goes into a corner faster than it can be ridden. The quicker the
   // rider the nearer they cut it.
@@ -290,11 +336,14 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
   const aggression = r.kind === 'cop' ? 1.4 : r.aggression * world.aggressionScale;
   ai.attackUrge = clamp(ai.attackUrge + dt * aggression * 0.9, 0, 1.2);
   const victim = nearestVictim(r, world);
-  if (victim && canAttack(r) && ai.attackUrge > 0.55) {
+  sizeUp(ai, victim, world, dt);
+  if (victim && canAttack(r) && ai.attackUrge > 0.55 && ai.besideFor >= ai.patience && isFair(r, victim, world)) {
     const dir = victim.lateral >= r.lateral ? 1 : -1;
     if (world.rng() < aggression * 0.35) {
       startAttack(r, dir);
       ai.attackUrge = 0;
+      ai.besideFor = 0;
+      ai.patience = world.rng.range(...RIVALS.sizeUp);
       if (dir > 0) input.attackRight = true;
       else input.attackLeft = true;
     }

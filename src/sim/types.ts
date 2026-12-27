@@ -57,6 +57,10 @@ export interface AiState {
   /** Whether the last plan wanted the nitrous lit. */
   nitrous: boolean;
   attackUrge: number;
+  /** Who they are riding beside, for how long, and how long they will leave it. */
+  beside: number | null;
+  besideFor: number;
+  patience: number;
   giveUpTimer: number;
   bustProgress: number;
   escapeTimer: number;
