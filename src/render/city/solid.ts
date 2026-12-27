@@ -9,11 +9,14 @@ import { GLOW_GLSL, type GlowField } from './glow';
 import { FIRST_PROP, SKIN_MEANS } from './skins';
 
 export interface SkinTextures {
-  colour: THREE.DataArrayTexture;
-  /** Which way it faces in red and green, how rough it is in blue. */
-  bumps: THREE.DataArrayTexture;
-  propColour: THREE.DataArrayTexture;
-  propBumps: THREE.DataArrayTexture;
+  colour: THREE.Texture;
+  /** Which way it faces, in red and green. */
+  bumps: THREE.Texture;
+  /** How rough it is. Read it with `blueOf`: held in full it is the blue of `bumps`. */
+  rough: THREE.Texture;
+  propColour: THREE.Texture;
+  propBumps: THREE.Texture;
+  propRough: THREE.Texture;
 }
 
 const VERTEX = /* glsl */ `
@@ -29,8 +32,10 @@ varying float vLevel;
 const FRAGMENT = /* glsl */ `
 uniform sampler2DArray skinColour;
 uniform sampler2DArray skinBumps;
+uniform sampler2DArray skinRough;
 uniform sampler2DArray propColour;
 uniform sampler2DArray propBumps;
+uniform sampler2DArray propRough;
 uniform vec3 skinMean[${SKIN_MEANS.length}];
 uniform float nightLevel;
 uniform vec3 streetLight;
@@ -63,10 +68,12 @@ if (layer >= ${FIRST_PROP}) {
   vec4 picture = textureGrad(propColour, vec3(vSkinUv, float(layer - ${FIRST_PROP})), skinDx, skinDy);
   if (picture.a < 0.45) discard;
   diffuseColor.rgb = picture.rgb * vTint;
-  skinBump = textureGrad(propBumps, vec3(vSkinUv, float(layer - ${FIRST_PROP})), skinDx, skinDy).xyz;
+  skinBump.xy = textureGrad(propBumps, vec3(vSkinUv, float(layer - ${FIRST_PROP})), skinDx, skinDy).xy;
+  skinBump.z = blueOf(textureGrad(propRough, vec3(vSkinUv, float(layer - ${FIRST_PROP})), skinDx, skinDy));
 } else {
   diffuseColor.rgb = textureGrad(skinColour, vec3(vSkinUv, float(layer)), skinDx, skinDy).rgb / skinMean[layer] * vTint;
-  skinBump = textureGrad(skinBumps, vec3(vSkinUv, float(layer)), skinDx, skinDy).xyz;
+  skinBump.xy = textureGrad(skinBumps, vec3(vSkinUv, float(layer)), skinDx, skinDy).xy;
+  skinBump.z = blueOf(textureGrad(skinRough, vec3(vSkinUv, float(layer)), skinDx, skinDy));
 }
 diffuseColor.rgb = min(diffuseColor.rgb, vec3(0.92));
 `;
@@ -90,8 +97,10 @@ export function solidMaterial({ skins, glow, night, street, soaking, hollows }: 
     Object.assign(shader.uniforms, glow.uniforms, {
       skinColour: { value: skins.colour },
       skinBumps: { value: skins.bumps },
+      skinRough: { value: skins.rough },
       propColour: { value: skins.propColour },
       propBumps: { value: skins.propBumps },
+      propRough: { value: skins.propRough },
       skinMean: { value: SKIN_MEANS.map((m) => new THREE.Vector3(m[0], m[1], m[2])) },
       nightLevel: night,
       streetLight: street,

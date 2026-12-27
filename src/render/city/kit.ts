@@ -8,6 +8,7 @@ import { coarser, simplifierReady } from './coarse';
 import { loadCars, type CarKit } from './cars';
 import { loadPeople, type PeopleKit } from './crowd';
 import type { Thing } from './field';
+import { download, HASTY } from '../download';
 import { blankLayers, loadLayers, type LayerOptions, type Sheet } from './layers';
 import { Shape } from './shape';
 import { drawSigns } from './signs';
@@ -17,7 +18,7 @@ import town from './town.json';
 
 export interface TownKit {
   skins: SkinTextures;
-  rooms: THREE.DataArrayTexture;
+  rooms: THREE.Texture;
   signs: THREE.Texture;
   people: PeopleKit | null;
   cars: CarKit;
@@ -30,7 +31,7 @@ const BASE = '/town';
 
 async function orBlank(
   renderer: THREE.WebGLRenderer, sheets: Sheet[], count: number, options: LayerOptions,
-): Promise<THREE.DataArrayTexture> {
+): Promise<THREE.Texture[]> {
   try {
     return await loadLayers(renderer, sheets, options);
   } catch (err) {
@@ -43,10 +44,7 @@ async function orBlank(
 async function loadProps(): Promise<Map<string, Shape>> {
   const props = new Map<string, Shape>();
   try {
-    const got = await fetch(`${BASE}/props.bin`).then((r) => {
-      if (!r.ok) throw new Error('no props');
-      return r.arrayBuffer();
-    });
+    const got = await (await download(`${BASE}/props.bin`, HASTY)).arrayBuffer();
     const { table, items } = town.props;
     const read = <T>(Kind: { new(b: ArrayBuffer, at: number, n: number): T }, [at, n]: number[]): T => new Kind(got, at!, n!);
     const position = read(Float32Array, table.position);
@@ -87,12 +85,13 @@ export async function loadTownKit(renderer: THREE.WebGLRenderer, models: Promise
   const names = town.skins.map((s) => s.name);
   const { layers, cols } = town.props;
   const sheet = { cols, rows: Math.ceil(layers / cols), count: layers };
-  const [colour, bumps, propColour, propBumps, rooms, people, cars, props] = await Promise.all([
-    orBlank(renderer, names.map((n) => ({ url: `${BASE}/${n}_c.webp` })), names.length, { width: 1024, height: 1024, srgb: true, blank: [150, 150, 150, 255] }),
-    orBlank(renderer, names.map((n) => ({ url: `${BASE}/${n}_n.jpg` })), names.length, { width: 512, height: 512, srgb: false, blank: [128, 128, 200, 255] }),
-    orBlank(renderer, [{ url: `${BASE}/props_c.webp`, ...sheet }], layers, { width: 512, height: 512, srgb: true, blank: [130, 110, 90, 255] }),
-    orBlank(renderer, [{ url: `${BASE}/props_n.jpg`, ...sheet }], layers, { width: 512, height: 512, srgb: false, blank: [128, 128, 160, 255] }),
-    orBlank(renderer, town.rooms.map((_, i) => ({ url: `${BASE}/room_${String(i).padStart(2, '0')}.webp` })), town.rooms.length, { width: 1024, height: 512, srgb: true, blank: [120, 100, 80, 255] }),
+  const facing = ['pair', 'cutout'] as const;
+  const [[colour], [bumps, rough], [propColour], [propBumps, propRough], [rooms], people, cars, props] = await Promise.all([
+    orBlank(renderer, names.map((n) => ({ url: `${BASE}/${n}_c.webp` })), names.length, { width: 1024, height: 1024, kinds: ['colour'], blank: [150, 150, 150, 255] }),
+    orBlank(renderer, names.map((n) => ({ url: `${BASE}/${n}_n.jpg` })), names.length, { width: 512, height: 512, kinds: facing, blank: [128, 128, 200, 255] }),
+    orBlank(renderer, [{ url: `${BASE}/props_c.webp`, ...sheet }], layers, { width: 512, height: 512, kinds: ['colour'], blank: [130, 110, 90, 255] }),
+    orBlank(renderer, [{ url: `${BASE}/props_n.jpg`, ...sheet }], layers, { width: 512, height: 512, kinds: facing, blank: [128, 128, 160, 255] }),
+    orBlank(renderer, town.rooms.map((_, i) => ({ url: `${BASE}/room_${String(i).padStart(2, '0')}.webp` })), town.rooms.length, { width: 1024, height: 512, kinds: ['colour'], blank: [120, 100, 80, 255] }),
     loadPeople(renderer),
     loadCars(models),
     loadProps(),
@@ -101,8 +100,10 @@ export async function loadTownKit(renderer: THREE.WebGLRenderer, models: Promise
   const signs = drawSigns();
   const made = new Map<string, ReturnType<TownKit['shape']>>();
   return {
-    skins: { colour, bumps, propColour, propBumps },
-    rooms,
+    skins: {
+      colour: colour!, bumps: bumps!, rough: rough!, propColour: propColour!, propBumps: propBumps!, propRough: propRough!,
+    },
+    rooms: rooms!,
     signs,
     people,
     cars,
@@ -115,7 +116,7 @@ export async function loadTownKit(renderer: THREE.WebGLRenderer, models: Promise
       return found;
     },
     dispose() {
-      for (const t of [colour, bumps, propColour, propBumps, rooms, signs]) t.dispose();
+      for (const t of [colour, bumps, rough, propColour, propBumps, propRough, rooms, signs]) t!.dispose();
       people?.dispose();
       cars.dispose();
       for (const m of made.values()) {

@@ -150,6 +150,7 @@ flat varying vec3 vOut;
 const FRAGMENT = /* glsl */ `
 uniform sampler2DArray skinColour;
 uniform sampler2DArray skinBumps;
+uniform sampler2DArray skinRough;
 uniform sampler2DArray rooms;
 uniform vec3 skinMean[${SKIN_MEANS.length}];
 uniform float skinTile[${SKIN_TILES.length}];
@@ -204,7 +205,7 @@ float tile = skinTile[layer];
 vec2 skinUv = p / tile;
 vec2 dux = dFdx(skinUv), duy = dFdy(skinUv);
 vec3 wallColour = textureGrad(skinColour, vec3(skinUv, float(layer)), dux, duy).rgb / skinMean[layer] * base;
-vec3 wallBump = textureGrad(skinBumps, vec3(skinUv, float(layer)), dux, duy).xyz;
+vec2 wallBump = textureGrad(skinBumps, vec3(skinUv, float(layer)), dux, duy).xy;
 float lift = p.y;
 // Rain runs down, and the street splashes up.
 float weather = textureGrad(skinColour, vec3(p * vec2(0.031, 0.009) + seed * 0.13, ${SKIN.plaster.toFixed(1)}), dux * 0.06, duy * 0.02).r / skinMean[${SKIN.plaster}].r;
@@ -213,8 +214,8 @@ wallColour *= mix(1.0, clamp(weather, 0.6, 1.08), 0.26) * mix(0.76, 1.0, smooths
 
 Pane pane;
 pane.colour = wallColour;
-pane.rough = clamp(wallBump.z, 0.2, 1.0);
-pane.facing = normalize(vec3((wallBump.xy * 2.0 - 1.0) * vec2(1.0, 1.0), 1.0));
+pane.rough = clamp(blueOf(textureGrad(skinRough, vec3(skinUv, float(layer)), dux, duy)), 0.2, 1.0);
+pane.facing = normalize(vec3((wallBump * 2.0 - 1.0) * vec2(1.0, 1.0), 1.0));
 pane.sun = 1.0;
 pane.open = 1.0;
 pane.shine = vec3(0.0);
@@ -428,7 +429,7 @@ if (kind > 0 && up > 0.0 && p.y < vGrid.w) {
 `;
 
 export interface FacadeUniforms extends TownUniforms {
-  rooms: THREE.DataArrayTexture;
+  rooms: THREE.Texture;
   /** Toward the sun, in the world. */
   sun: { value: THREE.Vector3 };
   clock: { value: number };
@@ -440,6 +441,7 @@ export function facadeMaterial({ skins, rooms, glow, night, street, sun, clock }
     Object.assign(shader.uniforms, glow.uniforms, {
       skinColour: { value: skins.colour },
       skinBumps: { value: skins.bumps },
+      skinRough: { value: skins.rough },
       rooms: { value: rooms },
       skinMean: { value: SKIN_MEANS.map((m) => new THREE.Vector3(m[0], m[1], m[2])) },
       skinTile: { value: [...SKIN_TILES] },

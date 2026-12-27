@@ -26,8 +26,8 @@ import { COMPARE, EVERYWHERE, PACK, SPOT_LEVELS, SPOTS } from './packshaders';
  * - `data`: up to four numbers to a pixel, such as roughness and metal.
  * - `directions`: a normal map. Read it with `directionAt`.
  * - `pair`: the red and green of a picture, as they are.
- * - `cutout`: only the blue, which is where the plants keep their outlines. It
- *   comes back as red.
+ * - `cutout`: only the blue, which is where the plants keep their outlines and
+ *   the towns how rough a wall is. It comes back as red.
  */
 export type Kind = 'colour' | 'data' | 'directions' | 'pair' | 'cutout';
 
@@ -87,11 +87,30 @@ export const fits = (width: number, height: number): boolean =>
 
 const blocks = (pixels: number): number => Math.ceil(pixels / 4);
 
-/** The worst channel's error, root mean square, from the differences the card wrote down. */
-export function howFarOff(differences: Uint8Array): number {
-  const sums = [0, 0, 0, 0];
-  differences.forEach((d, i) => { sums[i % 4]! += d * d; });
-  return Math.sqrt(Math.max(...sums) / (differences.length / 4));
+/**
+ * How far off a copy is, root mean square, from the differences the card wrote
+ * down, in the worst of its layers if it has layers. Something looked at is off by
+ * as much as its colour is, taken as a whole; something worked with, by as much as
+ * the worst of the numbers in it.
+ */
+export function howFarOff(differences: Uint8Array, { weigh, layers = 1, levels = 1 }: {
+  weigh?: Weights | undefined; layers?: number | undefined; levels?: number;
+} = {}): number {
+  const sums = new Float64Array(layers * 4);
+  const seen = new Uint32Array(layers);
+  for (let spot = 0; spot * 4 < differences.length; spot++) {
+    // Dealt out the way COMPARE deals them.
+    const layer = Math.floor(spot / levels) % layers;
+    seen[layer]!++;
+    for (let c = 0; c < 4; c++) sums[layer * 4 + c]! += differences[spot * 4 + c]! ** 2;
+  }
+  let worst = 0;
+  for (let layer = 0; layer < layers; layer++) {
+    const [r, g, b, a] = [0, 1, 2, 3].map((c) => sums[layer * 4 + c]! / (seen[layer]! || 1)) as Weights;
+    const colour = weigh ? (r * weigh[0] + g * weigh[1] + b * weigh[2]) / (weigh[0] + weigh[1] + weigh[2]) : Math.max(r, g, b);
+    worst = Math.max(worst, colour, a);
+  }
+  return Math.sqrt(worst);
 }
 
 const DIRECTION_AT = `
@@ -102,6 +121,8 @@ vec3 directionAt(vec3 texel) {
   if (texel.z == 0.0) n.z = sqrt(max(0.0, 1.0 - dot(n.xy, n.xy)));
   return n;
 }
+// And the blue of one, if it was packed by itself, is the red of another picture.
+float blueOf(vec4 texel) { return texel.g + texel.b > 0.0 ? texel.b : texel.r; }
 `;
 
 /** Three's code for reading a normal map, made to read a packed one too. */
@@ -123,15 +144,13 @@ const nap = (ms: number): Promise<void> => new Promise((done) => {
 // ----------------------------------------------------------------- the press
 
 /** A picture ready to go on the card. */
-interface Source {
+export interface Source {
   width: number;
   height: number;
   /** For a stack of pictures in one texture, how many. */
   layers?: number;
-  /** Put it there in full, every size of it. */
+  /** Put it there in full, every size of it. It is thrown away once it has been packed. */
   open(gl: WebGL2RenderingContext): WebGLTexture;
-  /** What to do with that afterwards. */
-  close(gl: WebGL2RenderingContext, texture: WebGLTexture): void;
 }
 
 class Press {
@@ -270,8 +289,7 @@ class Press {
     return texture;
   }
 
-  /** Where three keeps it on the card. */
-  held(texture: THREE.Texture): WebGLTexture {
+  private held(texture: THREE.Texture): WebGLTexture {
     const { __webglTexture: held } = this.renderer.properties.get(texture) as { __webglTexture?: WebGLTexture };
     if (!held) throw new Error('no room was made for it');
     return held;
@@ -308,7 +326,7 @@ class Press {
       gl.bindVertexArray(corners);
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
       const picture = from.open(gl);
-      tidy.push(() => from.close(gl, picture));
+      tidy.push(() => gl.deleteTexture(picture));
 
       const tray = this.scratch(gl.RGBA32UI, blocks(from.width), blocks(from.height));
       const card = this.scratch(gl.RGBA8, SPOTS, SPOTS);
@@ -349,7 +367,10 @@ class Press {
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, seen);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     gl.deleteBuffer(notes);
-    return made.map((_, i) => howFarOff(seen.subarray(i * each, (i + 1) * each)));
+    const levels = Math.min(SPOT_LEVELS, sizes(from.width, from.height).length);
+    return made.map((_, i) => howFarOff(seen.subarray(i * each, (i + 1) * each), {
+      weigh: kinds[i] === 'colour' ? FORMS.colour.weigh : undefined, layers: from.layers, levels,
+    }));
   }
 
   private packInto(into: WebGLTexture, kind: Kind, from: Source, picture: WebGLTexture, parcel: WebGLBuffer | null): void {
@@ -500,7 +521,6 @@ const fromBitmap = (bitmap: ImageBitmap, kinds: readonly Kind[]): Source => ({
     bitmap.close();
     return texture;
   },
-  close: (gl, texture) => gl.deleteTexture(texture),
 });
 
 /** Held in full, but put on the card now rather than when it first comes into view. */
@@ -586,17 +606,14 @@ export async function packPicture(texture: THREE.Texture, kind: Kind): Promise<T
   return texture;
 }
 
-/** Pack a stack of pictures that is already on the card, and let the full one go. */
-export async function packLayers(texture: THREE.DataArrayTexture, kind: Kind): Promise<THREE.Texture> {
-  if (!press) return texture;
-  const { width, height, depth } = texture.image;
-  const { wrapS, wrapT, minFilter, magFilter, anisotropy, name } = texture;
-  const packed = await press.pack([kind], { wrapS, wrapT, minFilter, magFilter, anisotropy, name }, async () => ({
-    width, height, layers: depth, open: () => press!.held(texture), close: () => {},
-  }));
-  if (!packed) return texture;
-  texture.dispose();
-  return packed[0]!;
+/**
+ * Pack a stack of pictures into textures of as many layers, or null if they must
+ * be held in full. `source` is asked again if the card is ever lost.
+ */
+export async function packStack(
+  kinds: readonly Kind[], settings: Settings, source: () => Promise<Source>,
+): Promise<THREE.Texture[] | null> {
+  return press?.open ? press.pack(kinds, settings, source) : null;
 }
 
 // --------------------------------------------------------------- being ready

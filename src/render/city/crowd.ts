@@ -11,6 +11,7 @@ import people from './people.json';
 import type { GlowField } from './glow';
 import { GLOW_GLSL } from './glow';
 import { copies } from './coarse';
+import { download, HASTY } from '../download';
 import { loadLayers } from './layers';
 
 export type Pose =
@@ -47,21 +48,18 @@ export interface PeopleKit {
   attributes: Record<string, THREE.BufferAttribute>;
   index: Uint32Array;
   poses: THREE.DataTexture;
-  pictures: THREE.DataArrayTexture;
+  pictures: THREE.Texture;
   dispose(): void;
 }
 
 export async function loadPeople(renderer: THREE.WebGLRenderer): Promise<PeopleKit | null> {
   try {
-    const [got, pictures] = await Promise.all([
-      fetch('/people/people.bin').then((r) => {
-        if (!r.ok) throw new Error('no people');
-        return r.arrayBuffer();
-      }),
+    const [got, [pictures]] = await Promise.all([
+      download('/people/people.bin', HASTY).then((file) => file.arrayBuffer()),
       loadLayers(renderer, [
         { url: '/people/people_0.webp', cols: 4, rows: 5 },
         { url: '/people/people_1.webp', cols: 4, rows: 4, count: FIGURES.length - 20 },
-      ], { width: 512, height: 512, srgb: true, blank: [120, 110, 100, 255], repeat: false }),
+      ], { width: 512, height: 512, kinds: ['colour'], blank: [120, 110, 100, 255], repeat: false }),
     ]);
     const at = (name: keyof typeof people.table): [number, number] => people.table[name] as [number, number];
     const poses = new THREE.DataTexture(
@@ -80,10 +78,10 @@ export async function loadPeople(renderer: THREE.WebGLRenderer): Promise<PeopleK
       },
       index: new Uint32Array(got, ...at('index')),
       poses,
-      pictures,
+      pictures: pictures!,
       dispose() {
         poses.dispose();
-        pictures.dispose();
+        pictures!.dispose();
       },
     };
   } catch (err) {
