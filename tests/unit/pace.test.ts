@@ -121,16 +121,41 @@ describe('arriving too fast', () => {
   });
 
   it('runs you wide before it runs you out of road', () => {
-    // A bit too fast is a mistake that costs a few metres, not the race.
+    // Far too fast is a mistake that costs a couple of metres, not the race.
     const track = road(26, 1);
     const tidy = ride(track, 1);
-    const hasty = ride(track, 1.2);
+    const hasty = ride(track, 1.4);
     expect(hasty.widest).toBeGreaterThan(tidy.widest);
     expect(hasty.r.state).toBe('ride');
   });
 });
 
 describe('the grip there is', () => {
+  it('holds a bike in a street corner without most of the lock there is', () => {
+    // At the most the tyres will take, or a little under. With three quarters of the
+    // bars gone on staying where you were, a corner on keys was a fight with the rail.
+    for (const radius of [18, 20, 23]) {
+      const speed = Math.sqrt(BIKE.grip * 0.8 * radius);
+      const lock = BIKE.steerSpeed * steerAuthority(speed);
+      expect(corneringDrift(1 / radius, speed)).toBeLessThan(lock * 0.45);
+      // But it is a corner, and does push.
+      expect(corneringDrift(1 / radius, speed)).toBeGreaterThan(lock * 0.2);
+      // Past that they let go, and no amount of bars will do.
+      expect(corneringDrift(1 / radius, speed * 1.5)).toBeGreaterThan(BIKE.steerSpeed);
+    }
+  });
+
+  it('never asks for more of the tyres than they have', () => {
+    for (const seed of [4, 12, 43]) {
+      const { track } = new World({ seed });
+      for (let s = 0; s < track.length - 10; s += 4) {
+        const v = track.pace.cornerAt(s);
+        const bend = Math.abs(track.curvatureAt(s)) / track.stretch(s, track.pace.lineAt(s));
+        if (bend > 1 / 60) expect(bend * v * v, `${seed} at ${s}`).toBeLessThan(BIKE.grip * 0.9);
+      }
+    }
+  });
+
   it('is more than any sweeper asks for, so those ride as they always have', () => {
     const plain = (curvature: number, speed: number) => curvature * speed * speed * 0.23 * BIKE.driftFactor;
     expect(corneringDrift(1 / TRACK.minRadius, BIKE.maxSpeed)).toBeCloseTo(

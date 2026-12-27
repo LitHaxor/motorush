@@ -106,12 +106,20 @@ export const BIKE = {
   steerLowSpeed: 0.34, // fraction of steering authority at a standstill
   driftFactor: 0.75, // how hard corners push you toward the outside
   /**
+   * And how much of that is left in a street corner, from the first of these bends to
+   * the second, per metre. A sweeper is meant to be leaned on all the way round; in a
+   * quarter turn the same push took three quarters of the bars only to stand still.
+   */
+  tightHold: 0.55,
+  tightFrom: 1 / 120,
+  tightTo: 1 / 40,
+  /**
    * The cornering, in m/s^2, that the tyres will take. The road's own sweepers
    * never ask for it, flat out or not; a street corner does at 110 km/h.
    */
   grip: 50,
   /** Metres a second further wide for each m/s^2 asked for past that. */
-  washOut: 0.35,
+  washOut: 0.45,
   /**
    * How fast speed comes off when the surface will no longer carry it, m/s^2.
    * All at once, running onto the gravel was the best brake on the bike.
