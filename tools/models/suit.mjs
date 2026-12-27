@@ -28,15 +28,8 @@ const STUFF = {
 };
 const DUST = [0.2, 0.168, 0.13];
 
-/** Lettering for the back, as a mask read by position. */
-async function lettering(text, width, height) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#000"/>
-    <text x="50%" y="${height * 0.8}" font-family="Helvetica,Arial" font-weight="900" font-style="italic" font-size="${height}" text-anchor="middle" fill="#fff" textLength="${width * 0.94}" lengthAdjust="spacingAndGlyphs">${text}</text></svg>`;
-  return sharp(Buffer.from(svg)).greyscale().raw().toBuffer();
-}
-
 /** What the suit is made of at a place on it. */
-function cut(x, y, z, nx, nz, word) {
+function cut(x, y, z, nx, nz) {
   const ax = Math.abs(x);
   const out = nx * Math.sign(x);
   const arm = ax > 0.215 + Math.max(0, y - 1.3) * 0.2;
@@ -64,9 +57,8 @@ function cut(x, y, z, nx, nz, word) {
     return HIDE;
   }
   if (nz > 0.05) {
-    // The back. The name goes on a black yoke; under it a broad chevron of
-    // colour, and then the ribs that let a rider sit folded up.
-    if (word) return TRIM;
+    // The back. A black yoke, which the game letters; under it a broad chevron
+    // of colour, and then the ribs that let a rider sit folded up.
     const point = 1.222 - ax * 0.32;
     if (y > point) return HIDE;
     if (y > point - 0.012) return TRIM;
@@ -82,7 +74,7 @@ function cut(x, y, z, nx, nz, word) {
 }
 
 /** Paint the suit. Answers with the same three pictures as everything else. */
-export async function dress(material, mesh, name) {
+export async function dress(material, mesh) {
   const size = DRAWN;
   const raw = (t) => sharp(t.getImage()).removeAlpha().resize(size, size).raw().toBuffer();
   const src = await raw(material.getBaseColorTexture());
@@ -93,8 +85,6 @@ export async function dress(material, mesh, name) {
   const place = survey(mesh, size);
   const { at, facing, set, vertex } = place;
   const helmet = mesh.extra._HELMET.array;
-  const [TW, TH] = [1024, 144];
-  const words = await lettering(name, TW, TH);
 
   const stuff = new Uint8Array(size * size).fill(HIDE);
   for (let i = 0; i < stuff.length; i++) {
@@ -110,10 +100,7 @@ export async function dress(material, mesh, name) {
       else stuff[i] = y < 1.6 + z * 0.45 ? HIDE : SHELL;
       continue;
     }
-    const u = (x + 0.14) / 0.28;
-    const w = (1.318 - y) / 0.052;
-    const word = u > 0 && u < 1 && w > 0 && w < 1 && nz > 0.3 && words[Math.floor(w * TH) * TW + Math.floor(u * TW)] > 110;
-    stuff[i] = cut(x, y, z, nx, nz, word);
+    stuff[i] = cut(x, y, z, nx, nz);
   }
 
   const heights = new Float32Array(size * size);
@@ -137,8 +124,6 @@ export async function dress(material, mesh, name) {
         if (q >= 0 && q < stuff.length && set[q] && stuff[q] !== what) seam = Math.max(seam, near);
       }
     }
-    // Lettering is printed on, not sewn in.
-    if (nz > 0.3 && y > 1.262 && y < 1.322 && ax < 0.142) seam = 0;
 
     // Hide creases where it bends: at the elbow and the knee, the hip and the waist.
     const arm = ax > 0.215;

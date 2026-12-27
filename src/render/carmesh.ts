@@ -5,16 +5,18 @@ import * as THREE from 'three';
 import { makeGlowTexture } from './textures';
 import type { CarType } from '../sim/types';
 import { createCarFromModel } from './carmodel';
-import type { Body } from './bodywork';
+import type { Herd } from './fleet';
 
 export interface CarRig {
   root: THREE.Group;
-  /** Kept so a recycled car can change colour without rebuilding meshes. */
+  /** What a plain car is painted with. A real one has no material of its own. */
   bodyMat: THREE.MeshStandardMaterial | null;
   type: CarType;
   headlights: THREE.Sprite[];
   /** How hard it is braking, 0 to 1, for the glow behind it. */
   braking: number;
+  /** Give a recycled car another colour. */
+  paint(colour: number): void;
   /** Told every frame how far it has rolled, in metres, and how hard it is braking. */
   drive(rolled: number, brake: number): void;
   dispose(): void;
@@ -57,7 +59,7 @@ const getGlow = (): THREE.Texture => (glowTex ??= makeGlowTexture({ color: '255,
  * Build a vehicle for the given type. Authored facing -Z, same as the bikes,
  * so oncoming cars just get rotated 180 degrees.
  */
-export function createCarMesh(type: CarType, color: number, model?: Body): CarRig {
+export function createCarMesh(type: CarType, color: number, model?: Herd): CarRig {
   if (model) return createCarFromModel(model, type, color);
   const root = new THREE.Group();
   root.name = `car-${type.key}`;
@@ -162,6 +164,7 @@ export function createCarMesh(type: CarType, color: number, model?: Body): CarRi
     type,
     headlights,
     braking: 0,
+    paint: (colour) => void bodyMat.color.setHex(colour),
     // Its lamps are one material shared by every plain car, and its wheels are
     // featureless, so there is nothing to show for either but the glow.
     drive(_rolled, brake) {

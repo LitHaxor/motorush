@@ -11,8 +11,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeBikePaintTexture, makeTyreTexture, makeGlowTexture, makeContactShadowTexture } from './textures';
 import { GRIP, PEG, SEAT } from './fit';
-import { createBikeFromModel, disposeBikeModelExtras } from './bikemodel';
-import type { Body } from './bodywork';
+import { createBikeFromModel } from './bikemodel';
+import type { BikeHerd } from './fleet';
 import type { RacerKind } from '../sim/types';
 
 type MatKey = 'paint' | 'dark' | 'chrome' | 'rim' | 'accentPlastic';
@@ -93,7 +93,7 @@ const R_FRONT = 0.31;
 const R_REAR = 0.31;
 const FORK_ANGLE = 0.42; // rake, radians
 
-export function createBikeRig(colour: number, kind: RacerKind = 'rival', model: Body | null = null): BikeRig {
+export function createBikeRig(colour: number, kind: RacerKind = 'rival', model: BikeHerd | null = null): BikeRig {
   if (model) return createBikeFromModel(model, colour, kind);
   const root = new THREE.Group();
   const chassis = new THREE.Group();
@@ -385,9 +385,4 @@ export function createBikeRig(colour: number, kind: RacerKind = 'rival', model: 
       for (const d of disposables) d.dispose();
     },
   };
-}
-
-/** Let go of what the bikes share between them. */
-export function disposeBikeGeometry(): void {
-  disposeBikeModelExtras();
 }

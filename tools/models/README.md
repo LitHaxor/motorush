@@ -24,9 +24,13 @@ What every model goes through, in `lib/`:
   thing each pixel of its picture is, so that scuffs can go on knees and heat
   colours along an exhaust. The rider's leathers are `suit.mjs`, all of it placed
   that way. Road dirt is laid on in the game instead, by the shader.
+- **A few meshes, whatever it is.** `paint`, which is what is lacquered; `rest`;
+  `glass`; and `far`, one light mesh of the whole thing, for a distance and for the
+  shadow. `src/render/fleet.ts` draws every copy of each of those at once.
 - **Attributes the shader reads** (`src/render/bodywork.ts`): `_LAMP`, which lamp
-  a vertex belongs to; `_AXLE`, the height and place of the axle a wheel turns
-  about; `_HELMET`, the part of a rider that can be another colour.
+  a vertex belongs to; `_PART`, which moving part of a bike it is on; `_AXLE`, the
+  height and place of the axle a car's wheel turns about; `_HELMET`, the part of a
+  rider that can be another colour.
 
 `detail.mjs` needs no download: it draws the one small picture of leather grain and
 dust that is repeated over everything.

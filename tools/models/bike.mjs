@@ -2,12 +2,10 @@
 //
 // The download is a statue. Its wheels are one mesh and nothing steers, so the
 // front end - forks, bars, mudguard, wheel - is sorted out from the rest by
-// which joined pieces sit where, and written as separate nodes:
-//   body     everything bolted to the frame, with the head and tail lamps in it
-//   glass    the windscreen
-//   steering forks, yoke, bars and mirrors, about the steering head
-//   lower    mudguard and axle, which ride up the forks with the wheel
-//   front, rear  the wheels, each about its own axle
+// which joined pieces sit where. It goes out as one mesh even so, since a grid of
+// them has to be drawn at once: every vertex is told which moving part it is on,
+// and the game's shader does the moving. What is lacquered is kept apart from what
+// is not, because lacquer costs more to light.
 import * as THREE from 'three';
 import { bounds, filter, io, merge, readParts, simplify, sortPieces, tag, transform, visible, weld } from './lib/mesh.mjs';
 import { bake, plate, toSrgb } from './lib/atlas.mjs';
@@ -111,6 +109,8 @@ export async function build(from, to) {
       return 'body';
     }))) {
       tag(piece, '_LAMP', [where === 'head' ? HEAD : where === 'tail' ? TAIL : 0]);
+      tag(piece, '_PART', [Math.max(0, PARTS.indexOf(where))]);
+      tag(piece, '_PAINTED', [mat === 'Main2' ? 1 : 0]);
       (bin[where] ?? bin.body).push(piece);
     }
   }
@@ -132,17 +132,18 @@ export async function build(from, to) {
   const black = [(pictures.slots.Black_props.x + 60) / 2048, (pictures.slots.Black_props.y + 700) / 2048];
   for (const side of [-1, 1]) {
     const peg = new THREE.CylinderGeometry(0.013, 0.015, 0.105, 10);
+    const bare = (mesh) => tag(tag(tag(mesh, '_LAMP', [0]), '_PART', [0]), '_PAINTED', [0]);
     made.body = merge([
       made.body,
-      tag(solid(peg, new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(side * 0.195, PEG.y, PEG.z), black), '_LAMP', [0]),
-      tag(solid(new THREE.BoxGeometry(0.018, 0.12, 0.03), new THREE.Matrix4().makeRotationX(0.5).setPosition(side * 0.142, PEG.y + 0.045, PEG.z + 0.02), black), '_LAMP', [0]),
+      bare(solid(peg, new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(side * 0.195, PEG.y, PEG.z), black)),
+      bare(solid(new THREE.BoxGeometry(0.018, 0.12, 0.03), new THREE.Matrix4().makeRotationX(0.5).setPosition(side * 0.142, PEG.y + 0.045, PEG.z + 0.02), black)),
     ]);
   }
 
   const before = Object.values(made).reduce((n, m) => n + m.idx.length / 3, 0);
   const seen = visible(made.body);
   made.body = weld(filter(made.body, (t) => seen[t]));
-  const budget = { body: 14500, glass: 500, steering: 3600, lower: 900, front: 2400, rear: 2400 };
+  const budget = { body: 11000, glass: 300, steering: 2300, lower: 800, front: 1700, rear: 1700 };
   const report = [];
   for (const k of Object.keys(made)) {
     const { mesh } = simplify(weld(made[k]), budget[k], 0.004);
@@ -155,12 +156,18 @@ export async function build(from, to) {
   const out = start({ ...pictures, copyright: 'Motorcycle by Silas6, CC-BY 4.0, https://sketchfab.com/3d-models/693e83d86e1e4e5b95e4314dbdd95d40' });
   const glass = out.doc.createMaterial('glass').setBaseColorFactor([0.02, 0.025, 0.03, 0.45]).setRoughnessFactor(0.06)
     .setMetallicFactor(0).setAlphaMode('BLEND').setDoubleSided(true);
-  addMesh(out, 'body', made.body);
-  addMesh(out, 'glass', made.glass, { mat: glass });
-  addMesh(out, 'steering', made.steering);
-  addMesh(out, 'lower', made.lower);
-  addMesh(out, 'front', made.front, { at: axle(made.front) });
-  addMesh(out, 'rear', made.rear, { at: axle(made.rear) });
+  const solidParts = merge(PARTS.map((k) => made[k]));
+  const lacquered = (t) => solidParts.extra._PAINTED.array[solidParts.idx[t * 3]] > 0.5;
+  // Seen from further off the screen is a dark shape, and the same shape does for
+  // the shadow at any distance.
+  const screen = { ...made.glass, uv: new Float32Array(made.glass.uv.length).map((_, i) => black[i % 2]) };
+  for (const e of ['_LAMP', '_PART']) solidParts.extra[e].weight = 1;
+  const far = simplify(weld(merge([solidParts, screen])), 3000, 0.05, { uvs: 0.25 }).mesh;
+  addMesh(out, 'paint', shipped(filter(solidParts, lacquered)));
+  addMesh(out, 'rest', shipped(filter(solidParts, (t) => !lacquered(t))));
+  addMesh(out, 'glass', shipped(made.glass), { mat: glass });
+  addMesh(out, 'far', shipped(far));
+  console.log(`  ${solidParts.idx.length / 3} near, ${far.idx.length / 3} far`);
   console.log(`  ${await save(out, `${to}/bike/bike.glb`)}`);
 
   // Where everything is, for src/render/bikemodel.ts to be written against.
@@ -187,6 +194,16 @@ export async function build(from, to) {
     return x > 0.25 && y < barTop && y > barLow;
   }));
   console.log('  grip', r(grip.min), '|', r(grip.max));
+}
+
+/** The parts that move apart from one another, by the number the shader knows them by. */
+const PARTS = ['body', 'steering', 'lower', 'front', 'rear'];
+
+/** As it goes in the file: small whole numbers, and nothing only the tools needed. */
+function shipped(mesh) {
+  const { _LAMP, _PART } = mesh.extra;
+  const small = ({ array }) => ({ size: 1, array: Uint8Array.from(array, Math.round) });
+  return { ...mesh, extra: { _LAMP: small(_LAMP), _PART: small(_PART) } };
 }
 
 /** What each material is really like, and what the road has done to it. */

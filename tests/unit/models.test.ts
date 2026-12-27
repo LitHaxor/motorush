@@ -15,6 +15,7 @@ interface Gltf {
   meshes: { name: string; primitives: { attributes: Record<string, number>; indices: number }[] }[];
   accessors: { min?: number[]; max?: number[]; count: number }[];
   materials: unknown[];
+  skins: { joints: number[] }[];
   scenes: { extras: { head: number[][]; axles: number[] } }[];
   extensionsRequired?: string[];
 }
@@ -37,11 +38,19 @@ function mesh(gltf: Gltf, name: string) {
   };
 }
 
+/** Paint and the rest of it, which are the same car kept apart. */
+function whole(gltf: Gltf) {
+  const [a, b] = [mesh(gltf, 'paint'), mesh(gltf, 'rest')];
+  const min = a.min.map((v, i) => Math.min(v, b.min[i]));
+  const max = a.max.map((v, i) => Math.max(v, b.max[i]));
+  return { min, max, size: max.map((v, i) => v - min[i]), triangles: a.triangles + b.triangles };
+}
+
 describe('traffic', () => {
   for (const type of CAR_TYPES) {
     for (const name of new Set(CAR_MODELS[type.key])) {
       it(`${name} fills the box a ${type.key} is hit by`, () => {
-        const body = mesh(read(`traffic/${name}.glb`), 'body');
+        const body = whole(read(`traffic/${name}.glb`));
         const [width, height, length] = body.size;
         expect(Math.abs(length - type.length)).toBeLessThan(0.1);
         // Wing mirrors reach out past it, and so they should.
@@ -71,9 +80,10 @@ describe('traffic', () => {
   it('has a file for everything a car can turn out to be, and knows its lamps and axles', () => {
     for (const name of new Set(Object.values(CAR_MODELS).flat())) {
       expect(existsSync(new URL(`../../public/models/traffic/${name}.glb`, import.meta.url)), name).toBe(true);
-      const { attributes, triangles } = mesh(read(`traffic/${name}.glb`), 'body');
-      expect(attributes).toEqual(expect.arrayContaining(['_LAMP', '_AXLE']));
-      expect(triangles).toBeLessThan(10_000);
+      const car = read(`traffic/${name}.glb`);
+      for (const m of ['paint', 'rest', 'far']) expect(mesh(car, m).attributes, name).toEqual(expect.arrayContaining(['_LAMP', '_AXLE']));
+      expect(whole(car).triangles).toBeLessThan(8_000);
+      expect(mesh(car, 'far').triangles, name).toBeLessThan(3_500);
     }
   });
 });
@@ -81,30 +91,32 @@ describe('traffic', () => {
 describe('the bike', () => {
   const bike = read('bike/bike.glb');
 
-  it('has every part that has to move on its own', () => {
-    for (const part of ['body', 'glass', 'steering', 'lower', 'front', 'rear']) mesh(bike, part);
-  });
-
-  it('turns its wheels about the axles the game hangs them on', () => {
-    for (const [name, axle] of [['front', FRONT_AXLE], ['rear', REAR_AXLE]] as const) {
-      const at = bike.nodes.find((n) => n.name === name)!.translation!;
-      at.forEach((v, i) => expect(v).toBeCloseTo(axle.getComponent(i), 2));
-      const { min, max } = mesh(bike, name);
-      // Round about the axle, and touching the road.
-      for (const i of [1, 2]) expect(min[i] + max[i]).toBeCloseTo(0, 2);
-      expect(axle.y + min[1]).toBeCloseTo(0, 2);
+  it('is drawn as paint, the rest of it and glass, or all in one from far off', () => {
+    for (const m of ['paint', 'rest', 'far']) {
+      expect(mesh(bike, m).attributes).toEqual(expect.arrayContaining(['_LAMP', '_PART']));
     }
+    mesh(bike, 'glass');
   });
 
-  it('is light enough to have eight of', () => {
-    const triangles = bike.meshes.reduce((n, m) => n + mesh(bike, m.name).triangles, 0);
-    expect(triangles).toBeLessThan(26_000);
+  it('stands on the road, with its axles where the game turns the wheels', () => {
+    const { min, max } = whole(bike);
+    expect(min[1]).toBeCloseTo(0, 2);
+    // Tyres are the furthest forward, and as far in front of the axle as below it.
+    expect(FRONT_AXLE.z - min[2]).toBeCloseTo(FRONT_AXLE.y, 1);
+    expect(max[2]).toBeGreaterThan(REAR_AXLE.z + REAR_AXLE.y * 0.8);
+  });
+
+  it('is light enough to have a grid of, and very light from far off', () => {
+    expect(whole(bike).triangles).toBeLessThan(20_000);
+    expect(mesh(bike, 'far').triangles).toBeLessThan(5_500);
   });
 });
 
 describe('the rider', () => {
   it('is skinned to the bones that get solved, where the solver thinks they are', () => {
     const rider = read('people/rider.glb');
+    // In this order, which is the order the skin counts them in.
+    expect(rider.skins[0].joints.map((j) => rider.nodes[j].name)).toEqual([...BODY_BONES]);
     for (const bone of BODY_BONES) {
       const at = rider.nodes.find((n) => n.name === bone)!.translation!;
       at.forEach((v, i) => expect(v, bone).toBeCloseTo(PLACES[bone].getComponent(i), 3));

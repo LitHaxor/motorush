@@ -147,20 +147,20 @@ export async function build(from, to) {
   mesh.extra._HELMET = { size: 1, array: helmet };
 
   const cloth = doc.getRoot().listMaterials()[0];
-  const suit = await dress(cloth, mesh, 'MOTORUSH');
-  // The same suit with another word on the back, for whoever is chasing you.
-  writeFileSync(`${to}/people/police_suit.webp`, (await dress(cloth, mesh, 'POLICE')).base);
-  const body = simplify(weld(mesh), 12000, 0.004).mesh;
+  const suit = await dress(cloth, mesh);
+  const body = simplify(weld(mesh), 9000, 0.006).mesh;
+  const far = simplify(body, 1700, 0.05, { uvs: 0.25 }).mesh;
 
   const shell = [new THREE.Vector3(9, 9, 9), new THREE.Vector3(-9, -9, -9)];
   for (let i = 0; i < helmet.length; i++) if (helmet[i] && pos[i * 3 + 1] > 1.54) { shell[0].min(v.fromArray(pos, i * 3)); shell[1].max(v); }
   place.helmet = shell[0].add(shell[1]).multiplyScalar(0.5).setX(0);
 
   const out = start({ ...suit, copyright: 'Racer Girl by Peter_D, CC-BY 4.0, https://sketchfab.com/3d-models/c64ba6f76a804c7f99563bfcef225f06' });
-  const node = addMesh(out, 'rider', body);
+  const node = addMesh(out, 'near', body);
+  const farNode = addMesh(out, 'far', far);
   const places = Object.fromEntries(Object.entries(place).map(([k, p]) => [k, p.toArray().map((x) => +x.toFixed(4))]));
-  addSkin(out, node, BONES, places);
-  console.log(`  ${mesh.idx.length / 3} -> ${body.idx.length / 3} triangles, ${await save(out, `${to}/people/rider.glb`)}`);
+  farNode.setSkin(addSkin(out, node, BONES, places));
+  console.log(`  ${mesh.idx.length / 3} -> ${body.idx.length / 3} triangles, ${far.idx.length / 3} far, ${await save(out, `${to}/people/rider.glb`)}`);
   // The game poses a rider from these whether or not the model has loaded.
   const lines = Object.entries(places).map(([k, p]) => `  ${JSON.stringify(k)}: ${JSON.stringify(p)}`);
   writeFileSync(new URL('../../src/render/riderbody.json', import.meta.url), `{\n${lines.join(',\n')}\n}\n`);

@@ -21,3 +21,7 @@ export const REAR_AXLE = new THREE.Vector3(0, 0.302, 0.768);
 
 /** The line steered about, pointing up. */
 export const STEER_AXIS = new THREE.Vector3(0, Math.cos(RAKE), Math.sin(RAKE));
+
+/** Metres the forks give, and how far the frame tips over the back wheel as they do. */
+export const FORK_TRAVEL = 0.06;
+export const NOSE_DOWN = FORK_TRAVEL / (REAR_AXLE.z - FRONT_AXLE.z);

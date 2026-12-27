@@ -21,9 +21,8 @@ import {
   type SceneryHandle, type PickupRig, type PedestrianRig,
   cullRadius,
 } from './scenery';
-import { createBikeRig, disposeBikeGeometry, type BikeRig } from './bikemesh';
+import { createBikeRig, type BikeRig } from './bikemesh';
 import { createRiderRig, poseRiding, poseRunning, type RiderRig } from './rider';
-import { disposeRiderExtras } from './ridermodel';
 import { PED } from '../sim/pedestrians';
 import { STANDING, walkPose, type WalkPose } from './walk';
 import { Crowd } from './crowd';
@@ -355,6 +354,8 @@ export class GameView {
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
+    this.scene.add(this.models.fleet.group);
+    for (const h of [this.models.bike, this.models.rider]) if (h) hideFromMirror(h.group);
     hideFromMirror(this.particles.points);
     this.scene.add(this.particles.points, this.line.mesh);
     this.air = new Air(p);
@@ -468,9 +469,19 @@ export class GameView {
     this.syncPedestrians(0);
     this.updateCamera(0);
     this.updateSun();
+    const everybody = (): void => {
+      this.models.fleet.prime();
+      this.crowd?.prime();
+    };
+    everybody();
     this.post.prepare(this.scene, this.camera);
     this.water?.prepare(this.renderer, this.scene, this.camera);
     this.features?.prepare(this.renderer);
+    // Twice, because three draws the shadows before it has counted the lights. A
+    // scene's first frame compiles every shadow as if there were no lamps in it,
+    // and the second compiles them all again: the player's first, if not ours.
+    this.render(0);
+    everybody();
     this.render(0);
   }
 
@@ -720,6 +731,7 @@ export class GameView {
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
 
+    this.models.fleet.update(this.camera);
     this.water?.reflect(this.renderer, this.scene, this.camera);
     const rider = this.world.localRacer;
     this.listMovers();
@@ -1077,7 +1089,7 @@ export class GameView {
     const pool = this.carPool.get(car.type.key);
     const reused = pool?.pop();
     if (reused) {
-      if (reused.bodyMat) reused.bodyMat.color.setHex(carColour(car.id, car.color));
+      reused.paint(carColour(car.id, car.color));
       return reused;
     }
     const options = CAR_MODELS[car.type.key];
@@ -1409,8 +1421,6 @@ export class GameView {
       facing.dispose();
     }
     this.post.dispose();
-    disposeBikeGeometry();
-    disposeRiderExtras();
     disposeCarGeometry();
     this.renderer.dispose();
   }

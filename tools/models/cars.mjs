@@ -30,19 +30,19 @@ const DARK = { UCB_BOTTOM: 512, GEN4DR_INTERIOR: 256, Material_31: 256, Numberpl
 
 export const CARS = {
   sedan: {
-    file: '7fd6e15785fa4aa9bfd6e31eb7c97ba6', by, box: BOX.sedan, triangles: 8200,
+    file: '7fd6e15785fa4aa9bfd6e31eb7c97ba6', by, box: BOX.sedan, triangles: 7000,
     paint: 'solar_body', wheels: /^wheels_/, rims: 'solar_bottom', drop: /_solar_glass_0$/, glass: /^glass_solar_glass/,
     lamps: (p, front) => (p.mat === 'solar_headlights' ? (front ? HEAD : TAIL) : 0),
     sizes: { solar_bottom: 512, solar_headlights: 512, solar_tier: 256 },
   },
   suv: {
-    file: '2866efdfa943484391ef8313768e074d', by, box: { ...BOX.sedan, height: 1.62 }, triangles: 9000,
+    file: '2866efdfa943484391ef8313768e074d', by, box: { ...BOX.sedan, height: 1.62 }, triangles: 7500,
     paint: 'dust_body', wheels: /^wheels_/, rims: 'dust_bottom', glass: /^glass_dust_glass/,
     lamps: (p, front) => (p.mat === 'dust_headlights' ? (front ? HEAD : TAIL) : 0),
     sizes: { dust_bottom: 512, dust_headlights: 512, WX220_tier_1t: 256 },
   },
   hatch: {
-    file: '055ff8a21b8d4d279debca089e2fafcd', by, box: BOX.hatch, triangles: 8200,
+    file: '055ff8a21b8d4d279debca089e2fafcd', by, box: BOX.hatch, triangles: 7000,
     paint: 'MODERNHATCH_body', wheels: /^wheel_/, drop: /^headlights_GLASS/, glass: /GLASS/,
     lamps: (p, front) => (/^headlights_/.test(p.name) ? HEAD : 0), redIsTail: 'MODERNHATCH_body',
     // One picture for the whole car. The paint in it is the pale part that is
@@ -51,25 +51,25 @@ export const CARS = {
     sizes: { MODERNHATCH_body: 1024, MODERNHATCH_INTERIOR: 256 }, atlas: [2048, 1024],
   },
   hatch_small: {
-    file: '122a22d210234596ad23623588d0d166', by, box: BOX.hatch, triangles: 9000,
+    file: '122a22d210234596ad23623588d0d166', by, box: BOX.hatch, triangles: 7500,
     paint: 'body', wheels: /^Wheel_/, glass: /GLASS_CLEAN/,
     lamps: (p) => (/^Headlights_glass_krml/.test(p.name) ? HEAD : /Brakelights/.test(p.name) ? TAIL : 0),
     sizes: { ...DARK, RB3_StampedEuro_chrome: 512, krmlgtbdy85_headlights: 256 },
   },
   pickup: {
-    file: '6c48c94be8974dc7a5932f697c0ba68f', by, box: { ...BOX.van, height: 2.1 }, triangles: 9500,
+    file: '6c48c94be8974dc7a5932f697c0ba68f', by, box: { ...BOX.van, height: 2.1 }, triangles: 7500,
     paint: 'body', wheels: /^Wheel_/, glass: /GLASS_CLEAN/,
     lamps: (p) => (/^Headlights_Riverside/.test(p.name) ? HEAD : /^Stioplights/.test(p.name) ? TAIL : 0),
     sizes: { ...DARK, RB4_StampedEuro_black: 512, Riverside88_lights: 256 },
   },
   van: {
-    file: '09d718c9cf72401b8534d265a06a803f', by, box: BOX.van, triangles: 9500,
+    file: '09d718c9cf72401b8534d265a06a803f', by, box: BOX.van, triangles: 7500,
     paint: 'Body', wheels: /^Wheel_/, glass: /GLASS_CLEAN/,
     lamps: (p) => (/^Headlight_glass/.test(p.name) ? HEAD : /^Stoplights/.test(p.name) ? TAIL : 0),
     sizes: { ...DARK, RIMSTOCK_01: 512, SHVAN95_HEADLIGHTS: 256 },
   },
   truck: {
-    file: '3be03b6a43aa41898c9ca806b8787052', by, box: BOX.truck, triangles: 8500,
+    file: '3be03b6a43aa41898c9ca806b8787052', by, box: BOX.truck, triangles: 7000,
     // The lenses go, so that what they are in front of can be seen.
     paint: 'BODY', wheels: /^wheel_/, drop: /LIGHTS_GLASS/, glass: /^GLASS_/,
     lamps: (p, front) => (/^LIGHT/.test(p.mat) ? (front ? HEAD : TAIL) : 0),
@@ -81,7 +81,7 @@ export const CARS = {
     sizes: { BOTTOM: 512, material: 512, PLASTIC: 32, METALL: 32, TIRE: 256, LIGHT: 512 },
   },
   bus: {
-    file: '21262813724e401b88333d381c4626f7', by: 'Jan Blaha', box: BOX.bus, triangles: 8000,
+    file: '21262813724e401b88333d381c4626f7', by: 'Jan Blaha', box: BOX.bus, triangles: 6500,
     paint: 'bake_outside', wheels: /^Wheels/, opaque: true,
     // Its lamps are odds and ends in a box of odds and ends, so go by where they are.
     lamps: (p, front, b) => {
@@ -100,7 +100,7 @@ export const CARS = {
     sizes: { bake_outside: 1024, bake_misc: 512, bake_wheels: 512, bake_inside: 256, bake_seats: 256 }, atlas: [2048, 1024],
   },
   police: {
-    file: '61766c1e6e1e4b2b803c174f33433a74', by, box: BOX.sedan, triangles: 9000,
+    file: '61766c1e6e1e4b2b803c174f33433a74', by, box: BOX.sedan, triangles: 7500,
     paint: null, wheels: /^Wheel_/, glass: /GLASS_CLEAN/,
     lamps: (p, front, b) => (/^Headlights_Glass/.test(p.name) ? HEAD : /^Stoplights/.test(p.name) ? TAIL
       : /^Lightbar_glass/.test(p.name) ? (b.min.x + b.max.x < 0 ? BLUE : RED) : 0),
@@ -278,10 +278,12 @@ async function one(from, to, name, car) {
     doc.createMaterial('RIM').setBaseColorFactor([0.3, 0.31, 0.32, 1]).setRoughnessFactor(0.42).setMetallicFactor(0.85);
     for (const p of parts) if (p.wheel && p.mat === car.rims) p.mat = 'RIM';
   }
+  doc.createMaterial('PANE').setBaseColorFactor([0.008, 0.01, 0.012, 1]).setRoughnessFactor(0.08).setMetallicFactor(0);
   if (car.recolour) doc.createMaterial('BOX').setBaseColorFactor([0.62, 0.63, 0.64, 1]).setRoughnessFactor(0.45).setMetallicFactor(0);
   const glassy = (p) => !car.opaque && car.glass.test(p.name);
   const solids = parts.filter((p) => !glassy(p));
-  const panes = parts.filter(glassy);
+  const panes = parts.filter(glassy).map((p) => ({ ...p, mat: 'PANE' }));
+  for (const p of [...solids, ...panes]) tag(p.mesh, '_PAINTED', [paintOf(p) ? 1 : 0]);
   const [width, height] = car.atlas ?? [1024, 1024];
   const number = car.sizes.Numberplates ? await plate(car.sizes.Numberplates, car.sizes.Numberplates, PLATES[name] ?? 'MR 1138').raw().toBuffer() : null;
   // Plates share a sheet of dozens; ours has the one, so theirs is spread over it.
@@ -293,7 +295,7 @@ async function one(from, to, name, car) {
     for (let i = 0; i < p.mesh.uv.length; i++) p.mesh.uv[i] = (p.mesh.uv[i] - lo[i % 2]) / (hi[i % 2] - lo[i % 2]);
   }
 
-  const pictures = await bake(doc, solids, {
+  const pictures = await bake(doc, [...solids, ...panes], {
     width, height, sizes: car.sizes,
     paint: (mat, c, rough, metal, u, v) => (mat !== car.paint ? 0 : car.painted ? car.painted(c, rough, metal, u, v) : 1),
     async edit(mat, tile) {
@@ -331,16 +333,25 @@ async function one(from, to, name, car) {
   const kept = weld(filter(opaque, (t) => seen[t]));
   kept.extra._LAMP.weight = 1;
   kept.extra._AXLE.weight = 0;
+  kept.extra._PAINTED.weight = 1;
   const body = simplify(kept, car.triangles, 0.006).mesh;
-  body.extra._LAMP = { size: 1, array: Uint8Array.from(body.extra._LAMP.array) };
 
   const out = start({ ...pictures, copyright: `By ${car.by}, CC-BY 4.0, https://sketchfab.com/3d-models/${car.file}` });
-  addMesh(out, 'body', body);
+  // Lacquer costs more to light than anything else on a car, so what has it is kept
+  // apart. Further off the whole thing is one light mesh, windows and all, and the
+  // same one does for the shadow at any distance.
+  const lacquered = (t) => body.extra._PAINTED.array[body.idx[t * 3]] > 0.5;
+  addMesh(out, 'paint', shipped(filter(body, lacquered)));
+  addMesh(out, 'rest', shipped(filter(body, (t) => !lacquered(t))));
+  const whole = weld(pane ? merge([body, pane]) : body);
+  whole.extra._LAMP.weight = 1;
+  whole.extra._AXLE.weight = 0.2;
+  const far = simplify(whole, 1600, 0.05, { uvs: 0.25 }).mesh;
+  addMesh(out, 'far', shipped(far));
   if (pane) {
     const glass = out.doc.createMaterial('glass').setBaseColorFactor([0.012, 0.016, 0.018, 0.62]).setRoughnessFactor(0.04)
       .setMetallicFactor(0).setAlphaMode('BLEND').setDoubleSided(true);
-    const mesh = simplify(weld({ ...pane, uv: new Float32Array(pane.uv.length), extra: {} }), 700, 0.004).mesh;
-    addMesh(out, 'glass', mesh, { mat: glass });
+    addMesh(out, 'glass', shipped(simplify(weld(pane), 600, 0.004).mesh), { mat: glass });
   }
   // Where to hang a glow. One either side of the middle.
   const places = (kind) => [-1, 1].map((side) => {
@@ -352,8 +363,14 @@ async function one(from, to, name, car) {
   }).filter(Boolean);
   all = bounds(body);
   const s = all.getSize(new THREE.Vector3());
-  const bytes = await save(out, `${to}/traffic/${name}.glb`, { head: places(HEAD), tail: places(TAIL), axles });
-  console.log(`  ${name.padEnd(12)} ${opaque.idx.length / 3} -> ${count && kept.idx.length / 3} seen -> ${body.idx.length / 3}, ${s.toArray().map((x) => x.toFixed(2)).join(' x ')} m (body x${broad.toFixed(2)}), ${bytes}, lamps ${JSON.stringify(places(HEAD))} ${JSON.stringify(places(TAIL))}`);
+  const bytes = await save(out, `${to}/traffic/${name}.glb`, { head: places(HEAD), tail: places(TAIL), axles, length: car.box.length });
+  console.log(`  ${name.padEnd(12)} ${opaque.idx.length / 3} -> ${count && kept.idx.length / 3} seen -> ${body.idx.length / 3} near, ${far.idx.length / 3} far, ${s.toArray().map((x) => x.toFixed(2)).join(' x ')} m (body x${broad.toFixed(2)}), ${bytes}, lamps ${JSON.stringify(places(HEAD))} ${JSON.stringify(places(TAIL))}`);
+}
+
+/** As it goes in the file: a lamp is a small whole number, and the tools' own marks stay here. */
+function shipped(mesh) {
+  const { _LAMP, _AXLE } = mesh.extra;
+  return { ...mesh, extra: { _LAMP: { size: 1, array: Uint8Array.from(_LAMP.array, Math.round) }, _AXLE } };
 }
 
 const PLATES = { hatch_small: 'JK 804', pickup: 'RT 2210', van: 'HV 675', police: 'PD 1138', bus: 'CB 4410' };

@@ -1,10 +1,11 @@
 // Real vehicles, out of files, as CarRigs like any other.
 //
-// Each is a body and, if you can see into it, a pane of glass. The wheels are in
-// the body and are turned by its shader; so is the paint, and so are the lamps.
+// The rig is only where the car is. Everything there is to see of it is drawn by
+// fleet.ts, along with every other car of the same model.
 
 import * as THREE from 'three';
-import { finish, glazing, part, type Body } from './bodywork';
+import type { Body } from './bodywork';
+import { Herd } from './fleet';
 import type { CarType } from '../sim/types';
 import type { CarRig } from './carmesh';
 
@@ -40,62 +41,47 @@ const TAIL_ON = 0.8;
 const TAIL_BRAKING = 4.5;
 const HEAD_ON = 6;
 
-const UNSEEN = new THREE.SpriteMaterial();
-
-const windows = new WeakMap<THREE.Mesh, THREE.Material>();
-/** One kind of glass to a model, however many of it are about. */
-function windowOf(glass: THREE.Mesh): THREE.Material {
-  let made = windows.get(glass);
-  if (!made) {
-    made = glazing(glass.material as THREE.MeshStandardMaterial);
-    windows.set(glass, made);
-  }
-  return made;
+/** Every car there is of one model. */
+export function carHerd(model: Body): Herd {
+  const { axles, length } = model.scene.userData as { axles: [number, number, number]; length: number };
+  return new Herd(model, { kind: 'car', axles }, length * 0.6);
 }
 
-export function createCarFromModel(model: Body, type: CarType, colour: number): CarRig {
+export function createCarFromModel(herd: Herd, type: CarType, colour: number): CarRig {
   const root = new THREE.Group();
   root.name = `car-${type.key}`;
-  const [front, back, radius] = model.scene.userData.axles as [number, number, number];
-  const material = finish(model.material, {
-    colour: new THREE.Color(colour), kind: 'car', axles: [front, back, radius],
+  const member = herd.add(root);
+  member.glow.set(TAIL_ON, HEAD_ON, 0, 0);
+  const tint = new THREE.Color();
+  const paint = (hex: number): void => {
+    tint.setHex(hex);
     // Some get washed. Vans and trucks do not.
-    dirt: type.length > 5 ? 1.5 : 0.7 + (colour % 7) / 8,
-  });
-  material.emissive.setHex(0xff2a18);
-  material.emissiveIntensity = TAIL_ON;
-  const { head, roll } = material.userData.finish;
-  head.value = HEAD_ON;
-
-  const body = new THREE.Mesh(part(model, 'body').geometry, material);
-  body.castShadow = true;
-  body.receiveShadow = true;
-  root.add(body);
-  const glass = model.meshes.get('glass');
-  if (glass) root.add(new THREE.Mesh(glass.geometry, windowOf(glass)));
+    member.paint.set(tint.r, tint.g, tint.b, type.length > 5 ? 1.5 : 0.7 + (hex % 7) / 8);
+  };
+  paint(colour);
 
   // Nothing to look at: the lenses are lit and bloom does the rest. They say where
   // the lamps are, which is where lights.ts throws the beams from.
-  const headlights = (model.scene.userData.head as [number, number, number][]).map((at) => {
-    const spot = new THREE.Sprite(UNSEEN);
-    spot.visible = false;
+  const headlights = (herd.model.scene.userData.head as [number, number, number][]).map((at) => {
+    const spot = new THREE.Sprite();
     spot.position.fromArray(at);
     return spot;
   });
 
   return {
     root,
-    bodyMat: material,
+    bodyMat: null,
     type,
     headlights,
     braking: 0,
+    paint,
     drive(rolled, brake) {
       this.braking = brake;
-      roll.value = rolled;
-      material.emissiveIntensity = brake > 0.05 ? TAIL_BRAKING : TAIL_ON;
+      member.motion.x = rolled;
+      member.glow.x = brake > 0.05 ? TAIL_BRAKING : TAIL_ON;
     },
     dispose() {
-      material.dispose();
+      herd.remove(member);
     },
   };
 }

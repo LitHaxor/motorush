@@ -18,7 +18,7 @@ import { GRIP, HEADSTOCK, PEG, SEAT, STEER_AXIS } from './fit';
 import { J, makeSkeleton, type JointName, type Skeleton } from './joints';
 import { STANDING_JOINTS as BODY } from './riderbody';
 import { createRiderFromModel } from './ridermodel';
-import type { Body } from './bodywork';
+import type { RiderHerd } from './fleet';
 
 export { J, JOINTS, makeSkeleton, type JointName, type Skeleton } from './joints';
 
@@ -227,7 +227,7 @@ const tmpDir = new THREE.Vector3();
 const tmpMid = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
 
-export function createRiderRig(colour: number, accent = 0xf0f0ea, kind = 'rival', model: Body | null = null): RiderRig {
+export function createRiderRig(colour: number, accent = 0xf0f0ea, kind = 'rival', model: RiderHerd | null = null): RiderRig {
   if (model) return createRiderFromModel(model, colour, kind, restSkeleton());
   const root = new THREE.Group();
   root.name = 'rider';

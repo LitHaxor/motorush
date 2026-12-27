@@ -8,7 +8,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBody, loadDetail, type Body } from './bodywork';
-import { CAR_MODELS } from './carmodel';
+import { bikeHerd } from './bikemodel';
+import { CAR_MODELS, carHerd } from './carmodel';
+import { type BikeHerd, Fleet, type Herd, RiderHerd } from './fleet';
 import { loadCrowd, type CrowdKit } from './crowd';
 
 /**
@@ -57,13 +59,15 @@ export interface LoadedModel {
 export interface ModelLibrary {
   trees: LoadedModel[];
   rocks: LoadedModel[];
-  /** The real bike and rider, or null for the built ones. */
-  bike: Body | null;
-  rider: Body | null;
+  /** The real bikes and riders, or null for the built ones. */
+  bike: BikeHerd | null;
+  rider: RiderHerd | null;
   /** Everybody on the pavement, or null for the plain figures. */
   crowd: CrowdKit | null;
   /** Whichever of the vehicles loaded, by the names in CAR_MODELS. */
-  cars: Map<string, Body>;
+  cars: Map<string, Herd>;
+  /** All of those, for drawing. */
+  fleet: Fleet;
   ok: boolean;
   dispose(): void;
 }
@@ -162,15 +166,19 @@ export async function loadModels(): Promise<ModelLibrary> {
     Promise.all(names.map((n) => optional(`/models/traffic/${n}.glb`))),
     loadDetail(),
   ]);
-  const cars = new Map(names.flatMap((n, i): [string, Body][] => (vehicles[i] ? [[n, vehicles[i]]] : [])));
+  const cars = new Map(names.flatMap((n, i): [string, Herd][] => (vehicles[i] ? [[n, carHerd(vehicles[i])]] : [])));
+  const bikes = bike && bikeHerd(bike);
+  const riders = rider && new RiderHerd(rider);
+  const fleet = new Fleet([bikes, riders, ...cars.values()].filter((h) => h !== null));
   const { trees, rocks } = roadside ?? { trees: [], rocks: [] };
   return {
     trees,
     rocks,
-    bike,
-    rider,
+    bike: bikes,
+    rider: riders,
     crowd,
     cars,
+    fleet,
     ok: roadside !== null,
     dispose() {
       for (const m of [...trees, ...rocks]) {
@@ -179,7 +187,8 @@ export async function loadModels(): Promise<ModelLibrary> {
           p.material.dispose();
         }
       }
-      for (const b of [bike, rider, ...cars.values()]) b?.dispose();
+      fleet.dispose();
+      for (const b of [bike, rider, ...vehicles]) b?.dispose();
       crowd?.dispose();
     },
   };

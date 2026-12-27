@@ -266,6 +266,7 @@ export class Crowd {
   private readonly hand = new THREE.Matrix4();
   private readonly frustum = new THREE.Frustum();
   private readonly ball = new THREE.Sphere(new THREE.Vector3(), 4);
+  private fresh = true;
 
   /** `floor` is how far above the road the ground is at a place: a kerb's height, in town. */
   constructor(
@@ -324,11 +325,16 @@ export class Crowd {
       // They are culled one by one, below; the ball round all of them is the city.
       mesh.frustumCulled = false;
       mesh.count = 0;
-      mesh.visible = false;
       this.group.add(mesh);
       return { mesh, pose, count: 0 };
     };
     return { person, near: rank('person'), far: rank('person_far1') };
+  }
+
+  /** Leave everybody to be drawn, about or not, until the frame after the next update. */
+  prime(): void {
+    this.fresh = true;
+    for (const { near, far } of this.casts.values()) near.mesh.visible = far.mesh.visible = true;
   }
 
   /** Move everybody on by `dt`. Draws those between `behind` and `ahead` metres of `s`. */
@@ -375,11 +381,12 @@ export class Crowd {
     for (const { near, far } of this.casts.values()) {
       for (const r of [near, far]) {
         r.mesh.count = r.count;
-        r.mesh.visible = r.count > 0;
+        r.mesh.visible = this.fresh || r.count > 0;
         r.mesh.instanceMatrix.needsUpdate = true;
         r.pose.needsUpdate = true;
       }
     }
+    this.fresh = false;
   }
 
   /** Get on with whatever they are doing, or start on something else. */
