@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { SKY_PRESETS } from '../../src/render/palette';
-import { pickWeather, soak, underWeather, WEATHERS, type WeatherKind } from '../../src/render/weather';
+import { pickWeather, Rain, soak, underWeather, WEATHERS, type WeatherKind } from '../../src/render/weather';
 
 describe('the weather', () => {
   it('is the same for everybody in a room', () => {
@@ -44,6 +44,18 @@ describe('the weather', () => {
 
   it('leaves a clear day exactly as it was', () => {
     for (const hour of SKY_PRESETS) expect(underWeather(hour, 'clear')).toEqual(hour);
+  });
+});
+
+describe('a drop of rain', () => {
+  it('never takes light away, even read from off its own edge', () => {
+    // With several samples to a pixel, `vAcross` is worked out at the middle of a
+    // pixel the drop only clips: well past the 1 it reaches at its edge.
+    const [drops] = new Rain().group.children as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[];
+    const falloff = /float a = (.*?) \* smoothstep/.exec(drops!.material.fragmentShader)![1]!;
+    const at = new Function('vAcross', 'max', `return ${falloff}`) as (across: number, max: typeof Math.max) => number;
+    for (let across = -4; across <= 4; across += 0.25) expect(at(across, Math.max)).toBeGreaterThanOrEqual(0);
+    expect(at(0, Math.max)).toBe(1);
   });
 });
 

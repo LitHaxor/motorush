@@ -557,6 +557,7 @@ export class GameView {
       this.post.prepare(this.scene, all, true);
       this.water?.prepare(this.renderer, this.scene, reflected);
     });
+    rehearse(this.over, (all) => this.post.prepareOver(this.over, all));
     // And the plain picture's, if this machine might yet be given it. Everything lit
     // is built differently without shadows, and the moment for finding that out is
     // not mid-race on a machine that cannot keep up as it is. Nothing here uses them,
@@ -1512,15 +1513,18 @@ export class GameView {
   private listMovers(): void {
     const { movers } = this.post;
     movers.begin();
-    for (const [id, bike] of this.bikeRigs) {
-      if (bike.root.visible) movers.add(id, this.tmpVec.copy(bike.root.position).setY(bike.root.position.y + 0.95), 1.5);
-    }
     for (const r of this.world.field) {
+      const { position, rotation, visible } = this.bikeRigs.get(r.id)!.root;
+      const slope = Math.tan(pitchAt(this.world.track, r.s));
+      if (visible) movers.add(r.id, this.tmpVec.copy(position).setY(position.y + 0.95), 1.5, 0.95, slope, rotation.y);
       const at = this.crashes?.thrown(r, this.tmpVec);
-      if (at) movers.add(20_000 + r.id, at, 1.1);
+      if (at) movers.add(20_000 + r.id, at, 1.1, 0.7);
     }
     for (const [id, car] of this.carRigs) {
-      if (car.root.visible) movers.add(10_000 + id, this.tmpVec.copy(car.root.position).setY(car.root.position.y + 1.2), 3);
+      const { position, rotation, visible } = car.root;
+      // Room for the ends of a truck, which is twice as long as most of them.
+      const radius = Math.hypot(car.type.length / 2, 2.25);
+      if (visible) movers.add(10_000 + id, this.tmpVec.copy(position).setY(position.y + 1.2), radius, 1.2, Math.tan(rotation.x), rotation.y);
     }
     movers.end();
   }

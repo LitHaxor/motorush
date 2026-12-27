@@ -224,7 +224,9 @@ const DROP_FRAGMENT = /* glsl */ `
   varying float vAcross;
   varying float vShow;
   void main() {
-    float a = (1.0 - vAcross * vAcross) * smoothstep(0.0, 0.25, vAlong) * smoothstep(1.0, 0.6, vAlong) * vShow;
+    // A drop is thinner than a pixel, and with several samples to a pixel this is
+    // read off its edge as well as on it. Less than none is a black fleck.
+    float a = max(0.0, 1.0 - vAcross * vAcross) * smoothstep(0.0, 0.25, vAlong) * smoothstep(1.0, 0.6, vAlong) * vShow;
     gl_FragColor = vec4(tint * a * 0.36, a * 0.12);
   }
 `;

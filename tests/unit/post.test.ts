@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { graded, MoverList, MOVERS, NUDGES } from '../../src/render/post';
+import { SKY_PRESETS } from '../../src/render/palette';
+import { graded, MoverList, MOVERS, NUDGES, Post } from '../../src/render/post';
 
 describe('what moves with the camera and what does not', () => {
   const at = (x: number, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -41,6 +42,50 @@ describe('what moves with the camera and what does not', () => {
       expect(list.count).toBeLessThanOrEqual(MOVERS);
       expect(list.remembered).toBeLessThanOrEqual(60);
     }
+  });
+});
+
+describe('the road under what moves', () => {
+  // A bike at the origin, on a road that climbs by `slope` toward `heading`.
+  const ride = (slope: number, heading: number) => {
+    const list = new MoverList();
+    list.begin();
+    list.add(1, new THREE.Vector3(0, 0.95, 0), 1.5, 0.95, slope, heading);
+    list.end();
+    /** What the shader asks of a point `along` the road, `aside` of it and `up` off it. */
+    return (along: number, aside: number, up: number): boolean => {
+      const [ahead, right] = [new THREE.Vector2(-Math.sin(heading), -Math.cos(heading)), new THREE.Vector2(Math.cos(heading), -Math.sin(heading))];
+      const { x, y: z } = ahead.multiplyScalar(along).addScaledVector(right, aside);
+      const off = new THREE.Vector3(x, along * slope + up, z).sub(new THREE.Vector3().copy(list.at[0]));
+      const road = list.road[0];
+      return off.length() < list.at[0].w && off.y - (road.x * off.x + road.y * off.z) > -road.z;
+    };
+  };
+
+  it('stays where it is, up hill and down', () => {
+    // It used to be cut off level, so on the way down the road behind the back wheel
+    // rode along with the bike and stayed sharp.
+    for (const slope of [0, 0.03, -0.03, 0.08, -0.08]) {
+      for (const heading of [0, 0.7, 2.4, -1.9]) {
+        const goes = ride(slope, heading);
+        for (let along = -1.4; along <= 1.4; along += 0.1) {
+          for (const aside of [-0.6, 0, 0.6]) expect(goes(along, aside, 0), `${slope} ${heading} ${along}`).toBe(false);
+        }
+        // And the tyres do go, front and back, from an inch off the ground.
+        for (const along of [-0.75, 0.75]) expect(goes(along, 0, 0.03), `${slope} ${heading} ${along}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe('the glow', () => {
+  it('comes on gradually, or a sky that fades through where it starts has a line across it', () => {
+    const { bloom } = new Post(null as never, SKY_PRESETS[0]!);
+    const { luminosityThreshold, smoothWidth } = bloom.highPassUniforms as Record<string, THREE.IUniform<number>>;
+    const passed = (v: number) => v * THREE.MathUtils.smoothstep(v, luminosityThreshold.value, luminosityThreshold.value + smoothWidth.value);
+    for (let v = 0; v < 6; v += 0.02) expect(passed(v + 0.02) - passed(v)).toBeLessThan(0.1);
+    // A lamp still glows with all it has.
+    expect(passed(9)).toBe(9);
   });
 });
 

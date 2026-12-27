@@ -22,17 +22,22 @@ import type { SkyPreset } from './palette';
 export const MOVERS = 24;
 /** Further than this in a frame and it was put there, it did not travel. */
 const JUMP = 12;
+/** How much of the bottom of a tyre is given to the road, in metres. */
+const TYRE = 0.02;
 
 /**
  * Where each bike and car is and how far it came since the last frame.
  *
  * The blur works out how far a pixel moved from where the camera went, which is
  * right for the road and wrong for the rider the camera is following. A sphere
- * round each thing that moves by itself says which pixels are whose.
+ * round each thing that moves by itself says which pixels are whose, down to the
+ * road it stands on, which climbs and falls and does not go with it.
  */
 export class MoverList {
   readonly at = Array.from({ length: MOVERS }, () => new THREE.Vector4());
   readonly moved = Array.from({ length: MOVERS }, () => new THREE.Vector3());
+  /** The road under each: how much it climbs a metre east and south, and how far down it is. */
+  readonly road = Array.from({ length: MOVERS }, () => new THREE.Vector3());
   count = 0;
   private before = new Map<number, THREE.Vector3>();
   private now = new Map<number, THREE.Vector3>();
@@ -46,10 +51,12 @@ export class MoverList {
     this.now.clear();
   }
 
-  add(id: number, at: THREE.Vector3, radius: number): void {
+  /** `up` is how far `at` is above the road, which climbs by `slope` the way `heading` faces. */
+  add(id: number, at: THREE.Vector3, radius: number, up = radius, slope = 0, heading = 0): void {
     this.now.set(id, at.clone());
     if (this.count >= MOVERS) return;
     this.at[this.count]!.set(at.x, at.y, at.z, radius);
+    this.road[this.count]!.set(-Math.sin(heading) * slope, -Math.cos(heading) * slope, up - TYRE);
     const moved = this.moved[this.count]!;
     const was = this.before.get(id);
     if (was) moved.subVectors(at, was);
@@ -124,6 +131,18 @@ const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(pos
 const GRAIN = /* glsl */ `
   // Even noise that is different at every pixel, so what would be bands is dust.
   float grain(vec2 at) { return fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715)))); }
+`;
+
+const CARRIED = /* glsl */ `
+  uniform vec4 movers[${MOVERS}];
+  uniform vec3 moved[${MOVERS}];
+  uniform vec3 road[${MOVERS}];
+  uniform int moverCount;
+  /** Whether what is here is part of something that moves, and not the road under it. */
+  bool carried(vec3 here, int i) {
+    vec3 off = here - movers[i].xyz;
+    return dot(off, off) < movers[i].w * movers[i].w && off.y - dot(road[i].xy, off.xz) > -road[i].z;
+  }
 `;
 
 const VIEW_AT = /* glsl */ `
@@ -281,9 +300,7 @@ const STEADY = /* glsl */ `
   uniform mat4 wasProjected;
   uniform vec2 texel;
   uniform bool fresh;
-  uniform vec4 movers[${MOVERS}];
-  uniform vec3 moved[${MOVERS}];
-  uniform int moverCount;
+  ${CARRIED}
   // Averaged as the eye would see them, or one lamp outweighs seven darks.
   vec3 tame(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
   vec3 wild(vec3 c) { return c / max(0.002, 1.0 - max(c.r, max(c.g, c.b))); }
@@ -326,10 +343,7 @@ const STEADY = /* glsl */ `
     vec2 from = vUv + vec2(nearest) * texel;
     vec4 world = unprojectWorld * vec4(from * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec3 spot = world.xyz / world.w;
-    for (int i = 0; i < moverCount; i++) {
-      vec3 off = spot - movers[i].xyz;
-      if (dot(off, off) < movers[i].w * movers[i].w && off.y > -movers[i].w * 0.62) { spot -= moved[i]; break; }
-    }
+    for (int i = 0; i < moverCount; i++) if (carried(spot, i)) { spot -= moved[i]; break; }
     vec4 then = wasProjected * vec4(spot, 1.0);
     if (then.w <= 0.0) return;
     vec2 uv = then.xy / then.w * 0.5 + 0.5 + (vUv - from);
@@ -548,6 +562,7 @@ const BLUR = /* glsl */ `
   uniform sampler2D going;
   uniform float shutter;
   uniform vec2 texel;
+  ${CARRIED}
   ${GRAIN}
   void main() {
     float depth = texture2D(depths, vUv).r;
@@ -675,7 +690,7 @@ const uniformsOf = (quad: FullScreenQuad): Record<string, THREE.IUniform> =>
 
 export class Post {
   readonly movers = new MoverList();
-  readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.5, 1.5);
+  readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.5, 1);
 
   private world: THREE.WebGLRenderTarget;
   /** Traced light and shade, and with the haze the running average of both, turn about. */
@@ -700,7 +715,7 @@ export class Post {
   private readonly steadyPass = pass(STEADY, {
     scene: { value: null }, depths: { value: null }, before: { value: null }, texel: { value: new THREE.Vector2() },
     unprojectWorld: { value: new THREE.Matrix4() }, wasProjected: { value: new THREE.Matrix4() }, fresh: { value: true },
-    movers: { value: this.movers.at }, moved: { value: this.movers.moved }, moverCount: { value: 0 },
+    movers: { value: this.movers.at }, moved: { value: this.movers.moved }, road: { value: this.movers.road }, moverCount: { value: 0 },
   }, true);
   private readonly settlePass = pass(SETTLE, {
     newLight: { value: null }, newShade: { value: null }, oldLight: { value: null }, oldShade: { value: null },
@@ -736,6 +751,10 @@ export class Post {
   private full = true;
 
   constructor(private readonly renderer: THREE.WebGLRenderer, preset: SkyPreset) {
+    // Three gives this pass a step instead: all of the glow a hair above where it
+    // starts and none a hair below, which is a line across any sky that fades
+    // through it. This lets as much through in all, but comes on by degrees.
+    (this.bloom.highPassUniforms as Record<string, THREE.IUniform>).smoothWidth!.value = 1;
     this.world = this.worldTarget();
     this.keepGlowApart();
     const several = (count: number) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, count });
@@ -818,6 +837,12 @@ export class Post {
     this.renderer.setRenderTarget(this.world);
     this.renderer.compile(scene, camera);
     if (draw) this.renderer.render(scene, camera);
+    this.renderer.setRenderTarget(null);
+  }
+
+  /** Draw what goes over the picture onto what it goes over, which is not the same to the driver. */
+  prepareOver(over: THREE.Scene, camera: THREE.Camera): void {
+    overlay(this.renderer, over, this.full ? this.second : this.world, camera, null);
     this.renderer.setRenderTarget(null);
   }
 
