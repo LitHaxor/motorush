@@ -470,16 +470,22 @@ describe('nitrous in a room', () => {
     await waitFor(linked('host', 'lit'));
     await waitFor(linked('host', 'watching'));
 
-    // The host's world, running for real on what comes down the wire.
-    const world = new World({ seed: host.seed });
+    // The host's world, running for real on what comes down the wire. Not on the
+    // room's own seed, which is a different road every time, and with the rest
+    // of the grid out of the way: this is about the flame, not who gets bumped.
+    const world = new World({ seed: 4 });
     world.localRacer = world.racers[host.seat]!;
-    const theirs = new World({ seed: watching.seed });
+    const theirs = new World({ seed: 4 });
     while (world.state === 'countdown') world.step(1 / 60);
     for (const car of world.traffic.cars) car.active = false;
 
     const bike = world.racers[lit.seat]!;
+    for (const r of world.racers) if (r !== bike) r.s = 3000 + r.id * 60;
     const flatOut = BIKE.maxSpeed * BIKE.boostMultiplier;
     let believed = 0;
+    // Two clocks. How often frames may be sent goes by this one, which runs as
+    // fast as the test does. How old they are goes by the real one, because that
+    // is what they are stamped with when they land.
     let ms = 1000;
     const ride = (seconds: number, nitrous: boolean, speed: number): void => {
       for (let i = 0; i < seconds * 60; i++) {
@@ -488,7 +494,8 @@ describe('nitrous in a room', () => {
         lit.sendInput({ ...INPUT, steer: 0, nitrous }, ms, {
           s, lateral: bike.lateral, speed, lean: 0, state: 'ride', riderPhase: 'tumble',
         });
-        world.step(1 / 60, undefined, host.inputs(ms), host.claims(ms));
+        const real = performance.now();
+        world.step(1 / 60, undefined, host.inputs(real), host.claims(real));
         if (bike.speed === speed) believed++;
         host.broadcast({
           racers: world.racers, cops: [], cars: [], peds: [], pickups: world.pickups,
@@ -498,7 +505,7 @@ describe('nitrous in a room', () => {
     };
     /** What the third rider would draw, once their buffer has caught up. */
     const seen = () => {
-      applyRacers(theirs.racers, watching.sample(ms + 500)!.racers, watching.seat);
+      applyRacers(theirs.racers, watching.sample(performance.now() + 1000)!.racers, watching.seat);
       return theirs.racers[lit.seat]!;
     };
 
