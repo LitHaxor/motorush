@@ -4,13 +4,14 @@
 import './style.css';
 
 import { World } from './sim/world';
+import type { Bang } from './render/exhaust';
 import { GameView } from './render/view';
 import { GameAudio } from './audio/audio';
 import { InputManager, type AttackSide } from './input/input';
 import { Hud } from './ui/hud';
 import { Screens, type LinkTrouble, type StartOptions } from './ui/screens';
 import { LineSetting } from './ui/linesetting';
-import { isRiding } from './sim/racer';
+import { isBoosting, isRiding } from './sim/racer';
 import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
 import { GRID_SLOTS, VersionMismatch } from './net/lobby';
@@ -163,6 +164,7 @@ class Game {
   private world: World;
   private view: GameView | null = null;
   private readonly audio = new GameAudio();
+  private readonly onBang = (bang: Bang): void => this.audio.bang(bang);
   private readonly input = new InputManager();
   private readonly hud = new Hud();
   private readonly screens: Screens;
@@ -793,7 +795,9 @@ class Game {
       input.throttle,
       isRiding(me),
       cop ? Math.abs(me.s - cop.s) : null,
+      isBoosting(me) && this.mode !== 'paused',
     );
+    this.view?.exhausts.hear(this.onBang);
   };
 
   /**

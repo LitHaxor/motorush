@@ -5,9 +5,8 @@
 
 import { clamp } from '../sim/mathx';
 import { BIKE } from '../sim/config';
+import { revsAt } from '../sim/engine';
 import type { SimEvent } from '../sim/types';
-
-const GEARS = 6;
 
 function noiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
   const len = Math.floor(ctx.sampleRate * seconds);
@@ -68,6 +67,13 @@ export class GameAudio {
   private osc1: OscillatorNode | null = null;
   private osc2: OscillatorNode | null = null;
   private sub: OscillatorNode | null = null;
+
+  /** Everything out of the exhaust goes through here; see `start`. */
+  private pipe: DynamicsCompressorNode | null = null;
+  private hiss: GainNode | null = null;
+  private hissFilter: BiquadFilterNode | null = null;
+  private roar: GainNode | null = null;
+  private burning = false;
 
   private windGain: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
@@ -157,6 +163,38 @@ export class GameAudio {
     rain.start();
     this.rainGain = rainGain;
 
+    // --- nitrous (silent until it is lit) -----------------------------------
+    // Bangs arrive in bunches on top of the roar. The compressor is what keeps
+    // a handful of them at once from being a slap in the ear.
+    const pipe = ctx.createDynamicsCompressor();
+    pipe.threshold.value = -20;
+    pipe.knee.value = 14;
+    pipe.ratio.value = 7;
+    pipe.attack.value = 0.002;
+    pipe.release.value = 0.14;
+    pipe.connect(master);
+    this.pipe = pipe;
+    // The same noise twice: gas through a small hole, and fire in a big one.
+    const layer = (type: BiquadFilterType, frequency: number, q: number, rate: number): [GainNode, BiquadFilterNode] => {
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      source.loop = true;
+      source.playbackRate.value = rate;
+      const shape = ctx.createBiquadFilter();
+      shape.type = type;
+      shape.frequency.value = frequency;
+      shape.Q.value = q;
+      const level = ctx.createGain();
+      level.gain.value = 0;
+      source.connect(shape);
+      shape.connect(level);
+      level.connect(pipe);
+      source.start();
+      return [level, shape];
+    };
+    [this.hiss, this.hissFilter] = layer('bandpass', 3200, 0.6, 1);
+    [this.roar] = layer('lowpass', 210, 1.4, 0.5);
+
     // --- police siren (idle until a cop shows up) -------------------------
     const siren = ctx.createOscillator();
     siren.type = 'sine';
@@ -223,27 +261,28 @@ export class GameAudio {
 
   /**
    * Per-frame engine state.
-   * `throttle` 0..1, `speed` in m/s, `riding` false while crashed.
+   * `throttle` 0..1, `speed` in m/s, `riding` false while crashed, `lit` while
+   * nitrous is burning.
    */
-  update(speed: number, throttle: number, riding: boolean, copDistance: number | null): void {
+  update(
+    speed: number, throttle: number, riding: boolean, copDistance: number | null, lit = false,
+  ): void {
     const ctx = this.ctx;
     if (!ctx || !this.engineGain || !this.engineFilter) return;
     const now = ctx.currentTime;
     const t = 0.05;
 
     const norm = clamp(speed / BIKE.maxSpeed, 0, 1);
-    // Fake a gearbox so acceleration sounds like it is shifting up.
-    const geared = norm * GEARS;
-    const inGear = geared - Math.floor(geared);
-    const revs = 0.25 + inGear * 0.75;
+    const revs = revsAt(speed, riding ? throttle : 0);
     const base = 58 + revs * 132 + norm * 26;
+    this.burn(lit && riding, now);
 
     this.osc1?.frequency.setTargetAtTime(base, now, t);
     this.osc2?.frequency.setTargetAtTime(base * 1.005, now, t);
     this.sub?.frequency.setTargetAtTime(base * 0.5, now, t);
 
     this.engineFilter.frequency.setTargetAtTime(
-      420 + revs * 1500 + throttle * 700,
+      420 + revs * 1500 + throttle * 700 + (lit ? 900 : 0),
       now,
       t,
     );
@@ -264,19 +303,57 @@ export class GameAudio {
     }
   }
 
+  /** The roar of it, and the sigh of the line emptying when it is let go. */
+  private burn(lit: boolean, now: number): void {
+    // In quick, or the push comes before the noise of it. Out quicker.
+    const ease = lit ? 0.05 : 0.03;
+    this.hiss?.gain.setTargetAtTime(lit ? 0.11 : 0, now, ease);
+    this.roar?.gain.setTargetAtTime(lit ? 0.62 : 0, now, ease);
+    // Wandering a little. Held perfectly steady it is a radio off its station.
+    if (lit) this.hissFilter?.frequency.setTargetAtTime(2900 + Math.random() * 900, now, 0.08);
+    if (this.burning && !lit) {
+      this.burst({ type: 'noise', dur: 0.42, gain: 0.13, filter: 5200, sweep: -4300, q: 0.8, into: this.pipe });
+    }
+    this.burning = lit;
+  }
+
+  /**
+   * Fuel going off in the exhaust. The same list the flames are drawn from, so
+   * every flash has its noise. `distance` is metres to whoever's exhaust it was.
+   */
+  bang({ strength, distance }: { strength: number; distance: number }): void {
+    const near = 1 / (1 + (distance / 9) ** 2);
+    if (near * strength < 0.02) return;
+    const vary = (): number => 0.75 + Math.random() * 0.5;
+    const into = this.pipe;
+    // The crack is in all of them; the thump only comes with size.
+    this.burst({
+      type: 'noise', dur: (0.035 + strength * 0.13) * vary(), gain: (0.1 + strength * 0.34) * near,
+      filter: (1500 + (1 - strength) * 1900) * vary(), sweep: -1300, q: 1.2, into,
+    });
+    if (strength < 0.3) return;
+    this.burst({
+      type: 'sine', freq: (165 - strength * 60) * vary(), sweep: -95, dur: 0.09 + strength * 0.13,
+      gain: strength * 0.5 * near, into,
+    });
+  }
+
   // ------------------------------------------------------------- one-shots
   private burst(
-    { freq = 200, dur = 0.2, type = 'noise', gain = 0.3, sweep = 0, filter = 1200, q = 1 }:
-    { freq?: number; dur?: number; type?: 'noise' | OscillatorType; gain?: number; sweep?: number; filter?: number; q?: number },
+    { freq = 200, dur = 0.2, type = 'noise', gain = 0.3, sweep = 0, filter = 1200, q = 1, into = this.master }:
+    {
+      freq?: number; dur?: number; type?: 'noise' | OscillatorType; gain?: number; sweep?: number;
+      filter?: number; q?: number; into?: AudioNode | null;
+    },
   ): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master) return;
+    if (!ctx || !into) return;
     const now = ctx.currentTime;
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(gain, now);
     env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    env.connect(this.master);
+    env.connect(into);
 
     if (type === 'noise') {
       const src = ctx.createBufferSource();
@@ -288,7 +365,8 @@ export class GameAudio {
       if (sweep) bq.frequency.exponentialRampToValueAtTime(Math.max(60, filter + sweep), now + dur);
       src.connect(bq);
       bq.connect(env);
-      src.start(now);
+      // From anywhere in it, or every bang in a string of them is the same bang.
+      src.start(now, Math.random() * 1.2);
       src.stop(now + dur);
     } else {
       const osc = ctx.createOscillator();
