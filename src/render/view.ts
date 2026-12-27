@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 
+import type { Track } from '../sim/track';
 import type { World } from '../sim/world';
 import type { Car, Racer, RacerInput, SimEvent } from '../sim/types';
 import { clamp, damp, makeRng } from '../sim/mathx';
@@ -52,7 +53,7 @@ import { lampsOnto } from './city/glow';
 import { loadTownKit, type TownKit } from './city/kit';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
-import { Post } from './post';
+import { Post, type MoverList } from './post';
 import { rehearse } from './rehearsal';
 import { Struggling } from './struggling';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
@@ -1513,19 +1514,22 @@ export class GameView {
   /** Tell the blur about everything that is moving on its own account. */
   private listMovers(): void {
     const { movers } = this.post;
+    const { track, field, traffic } = this.world;
     movers.begin();
-    for (const r of this.world.field) {
-      const { position, rotation, visible } = this.bikeRigs.get(r.id)!.root;
-      const slope = Math.tan(pitchAt(this.world.track, r.s));
-      if (visible) movers.add(r.id, this.tmpVec.copy(position).setY(position.y + 0.95), 1.5, 0.95, slope, rotation.y);
+    for (const r of field) {
+      const root = this.bikeRigs.get(r.id)?.root;
+      if (root?.visible) addMover(movers, r.id, root.position, 0.95, 1.5, track, r.s);
       const at = this.crashes?.thrown(r, this.tmpVec);
       if (at) movers.add(20_000 + r.id, at, 1.1, 0.7);
     }
-    for (const [id, car] of this.carRigs) {
-      const { position, rotation, visible } = car.root;
+    for (const car of traffic.cars) {
+      const rig = this.carRigs.get(car.id);
+      if (!rig?.root.visible) continue;
+      // Round the far side of a roundabout, which is level, there is no road of ours under it.
+      const far = car.dir === -1 && track.oncoming(car.s, car.lateral, this.tmpSample);
       // Room for the ends of a truck, which is twice as long as most of them.
-      const radius = Math.hypot(car.type.length / 2, 2.25);
-      if (visible) movers.add(10_000 + id, this.tmpVec.copy(position).setY(position.y + 1.2), radius, 1.2, Math.tan(rotation.x), rotation.y);
+      const radius = Math.hypot(rig.type.length / 2, 2.25);
+      addMover(movers, 10_000 + car.id, rig.root.position, 1.2, radius, track, far ? null : car.s);
     }
     movers.end();
   }
@@ -1572,6 +1576,30 @@ export class GameView {
     disposeCarGeometry();
     this.renderer.dispose();
   }
+}
+
+const middle = new THREE.Vector3();
+const under = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+
+/**
+ * Tell the blur of something whose feet are at `at` and whose middle is `high` above
+ * them, somewhere near `s` on the road if it is on ours. It is cut from the road and
+ * not from its own underside, since in a crash that points any way at all.
+ */
+export function addMover(
+  movers: MoverList, id: number, at: THREE.Vector3, high: number, radius: number, track: Track, s: number | null,
+): void {
+  middle.copy(at).setY(at.y + high);
+  if (s === null) {
+    movers.add(id, middle, radius, high);
+    return;
+  }
+  const { x, z, heading } = track.sampleAt(s, under);
+  // Knocked on up the road, or back down it, from where the race has it.
+  const here = s + Math.sin(heading) * (x - at.x) + Math.cos(heading) * (z - at.z);
+  // On the verge it may be lower than the road, and its feet are where it ends.
+  const off = Math.max(0, at.y - track.sampleAt(here, under).y);
+  movers.add(id, middle, radius, high + off, Math.tan(pitchAt(track, here)), heading);
 }
 
 /**
