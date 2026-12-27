@@ -4,6 +4,7 @@
 import './style.css';
 
 import { Between, STEP } from './between';
+import { AFTERMATH } from './render/aftermath';
 import { clamp } from './sim/mathx';
 import { World } from './sim/world';
 import type { Bang } from './render/exhaust';
@@ -25,7 +26,7 @@ import {
   applyCars, applyPeds, applyPickups, applyRacers, reconcileLocalRacer,
 } from './net/snapshot';
 import type { RacerSnapshot } from './net/protocol';
-import type { DifficultyKey, Racer, RacerInput, SimEvent } from './sim/types';
+import type { DifficultyKey, Racer, RacerInput, RaceResult, SimEvent } from './sim/types';
 
 const NEUTRAL: RacerInput = {
   throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, nitrous: false,
@@ -184,6 +185,8 @@ class Game {
   private mode: Mode = 'boot';
   private readonly between = new Between();
   private readonly forecast = new Forecast();
+  /** The film of being beaten, while it is on. */
+  private epitaph: { result: RaceResult; said: boolean; stop(): void } | null = null;
   private lastFrame = 0;
   private rafId = 0;
   private lastInput: RacerInput;
@@ -792,6 +795,7 @@ class Game {
 
   /** Film a ride behind the menu, starting with whatever race was left there. */
   private raiseCurtain(): void {
+    this.endMourning();
     if (!this.films || !this.view) return;
     this.view.setFilming(true);
     this.screens.setFilm(true);
@@ -805,6 +809,7 @@ class Game {
   }
 
   private dropCurtain(): void {
+    this.endMourning();
     this.intro = null;
     this.view?.setFilming(false);
     this.screens.setFilm(false);
@@ -838,8 +843,10 @@ class Game {
     this.rafId = requestAnimationFrame(this.frame);
     // `now` is when the frame was asked for. After a long load that is before the
     // clock was last read, by as long as the load took.
-    const dt = clamp((now - this.lastFrame) / 1000, 0, 0.25);
+    const real = clamp((now - this.lastFrame) / 1000, 0, 0.25);
     this.lastFrame = now;
+    // Nobody else in the room is watching it slowly.
+    const dt = this.online ? real : real * (this.view?.pace ?? 1);
 
     const input = this.input.sample();
     this.lastInput = input;
@@ -870,11 +877,12 @@ class Game {
 
       if (this.view) this.view.riding = this.mode === 'racing';
       if (this.mode !== 'paused') {
-        this.view?.render(dt, input, this.intro?.between ?? this.between);
+        this.view?.render(dt, input, this.intro?.between ?? this.between, real);
       }
       if (this.mode === 'racing') {
         this.hud.update(this.world, dt);
       } else if (this.mode === 'over') {
+        this.readEpitaph();
         this.refreshResults();
       }
       this.frameFaults = 0;
@@ -1288,9 +1296,75 @@ class Game {
         // In a room the way out is about the room: wait for the next race, or
         // give the seat up. Racing again on your own is not a thing you can do
         // without walking out on the people you are racing.
-        this.screens.showResult(e.result, { inRoom: this.online !== null });
+        if (e.reason === 'wasted' && this.films && this.view && !this.view.blind) this.mourn(e.result);
+        else this.screens.showResult(e.result, { inRoom: this.online !== null });
       }
     }
+  }
+
+  // ----------------------------------------------------------- being beaten
+  /**
+   * One last look, from the road and then from the air, and then the board.
+   *
+   * The film says when it is over, but not only the film: if anything at all goes wrong
+   * with the picture there is still a way on from here.
+   */
+  private mourn(result: RaceResult): void {
+    this.view!.setMourning(true);
+    this.screens.setMourning(true);
+    // They are not getting up from this one. Unless somebody else is still racing
+    // round them, when lying there for good is a thing in the road.
+    this.world.localRacer.downTimer = this.online ? 12 : 3600;
+    const sound = window.setTimeout(() => this.audio.blast(), AFTERMATH.blast * 1000);
+    const over = window.setTimeout(() => this.bury(), (AFTERMATH.latest + AFTERMATH.seconds + 1) * 1000);
+    const from = performance.now();
+    // Not whatever they were still holding on to when it happened.
+    const skip = (e: Event): void => {
+      if (performance.now() - from < 1200) return;
+      if (e instanceof KeyboardEvent && (e.repeat || !['Enter', 'Escape', 'Space'].includes(e.code))) return;
+      this.bury();
+    };
+    window.addEventListener('keydown', skip);
+    window.addEventListener('pointerdown', skip);
+    this.epitaph = {
+      result,
+      said: false,
+      stop: () => {
+        window.clearTimeout(sound);
+        window.clearTimeout(over);
+        window.removeEventListener('keydown', skip);
+        window.removeEventListener('pointerdown', skip);
+      },
+    };
+  }
+
+  /** Say so when the film gets there, and move on when it is done. */
+  private readEpitaph(): void {
+    const { epitaph } = this;
+    if (!epitaph) return;
+    const stage = this.view?.mourning;
+    if (stage === 'said' && !epitaph.said) {
+      epitaph.said = true;
+      this.screens.sayWasted();
+      this.audio.slam();
+    } else if (stage === 'over' || stage === null) this.bury();
+  }
+
+  /** Up with the board, over the end of the film. */
+  private bury(): void {
+    const { epitaph } = this;
+    if (!epitaph) return;
+    epitaph.stop();
+    this.epitaph = null;
+    this.screens.showResult(epitaph.result, { inRoom: this.online !== null });
+  }
+
+  /** On to something else, wherever it had got to. */
+  private endMourning(): void {
+    this.epitaph?.stop();
+    this.epitaph = null;
+    this.view?.setMourning(false);
+    this.screens.setMourning(false);
   }
 
   // ------------------------------------------------------------- test hooks

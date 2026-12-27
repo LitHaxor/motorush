@@ -697,6 +697,29 @@ body.is-film .screen--splash .logo { display: flex; font-size: clamp(28px, 9.4vm
 }
 .panel__title { font-family: var(--display); margin: 0 0 8px; font-size: 34px; letter-spacing: 0.06em; }
 
+/* The last look at yourself. The race is what is behind it, and stays there under the
+   board, so nothing here is painted over it. */
+body.is-wasted #stage { filter: saturate(0.12) contrast(1.1) brightness(0.96); transition: filter 2.2s ease 0.5s; }
+.epitaph {
+  position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
+  /* Under them, not over: they are in the middle of the picture. */
+  padding-bottom: 13vh; overflow: hidden;
+  background: linear-gradient(180deg, transparent 58%, rgba(0,0,0,0.55) 86%);
+  animation: fadeIn 0.4s ease both;
+}
+.epitaph[hidden] { display: none; }
+.epitaph__word {
+  font-family: var(--display); font-size: clamp(56px, 13vw, 170px); line-height: 1; letter-spacing: 0.02em;
+  color: var(--danger); text-shadow: 0 0 60px rgba(255,45,61,0.55), 0 5px 0 rgba(0,0,0,0.5);
+  animation: slam 0.45s cubic-bezier(0.2, 1.2, 0.3, 1) both;
+}
+@keyframes slam { from { transform: scale(2.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+body.is-wasted .art--wasted {
+  background-image: radial-gradient(ellipse at center, rgba(8,6,12,0.82) 0%, rgba(8,6,12,0.62) 55%, rgba(8,6,12,0.78) 100%);
+  background-color: transparent;
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+}
+
 .verdict { width: min(520px, 100%); text-align: center; }
 .verdict__stamp {
   font-family: var(--display);
@@ -736,7 +759,7 @@ body.is-film .screen--splash .logo { display: flex; font-size: clamp(28px, 9.4vm
   padding: 10px 6px; border-radius: 9px; background: rgba(255,255,255,0.05); border: 1px solid var(--edge);
 }
 .stats dt { font-size: 9px; letter-spacing: 0.18em; color: var(--muted); margin-bottom: 4px; }
-.stats dd { margin: 0; font-family: var(--display); font-size: 19px; }
+.stats dd { margin: 0; font-family: var(--display); font-size: 17px; white-space: nowrap; letter-spacing: -0.01em; }
 
 .verdict__actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 .verdict__actions .btn { flex: 1 1 150px; }

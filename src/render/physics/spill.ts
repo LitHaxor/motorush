@@ -136,9 +136,12 @@ export class Spill {
 
   /** Has something other than this crash moved the rider? A desync, or a test. */
   lost(r: Racer): boolean {
+    if (this.person.active && !this.person.sane) return true;
+    // Not getting up again, so there is nothing to have parted company with: wherever
+    // the two of them have come down is where they are.
+    if (r.state === 'down' && r.health <= 0) return false;
     const p = this.lie.track.toWorld(r.s, r.lateral);
-    return Math.hypot(p.x - this.wreck.at.x, p.z - this.wreck.at.z) > LOST
-      || (this.person.active && !this.person.sane);
+    return Math.hypot(p.x - this.wreck.at.x, p.z - this.wreck.at.z) > LOST;
   }
 
   // --------------------------------------------------------------- physics

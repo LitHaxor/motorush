@@ -342,6 +342,8 @@ export class Exhausts {
     spark: false, age: 0, lasts: 1, size: 1, power: 1, seed: 0,
   }));
   private flying = 0;
+  /** A bike that is on fire, and how fiercely. */
+  private readonly blaze = { at: new THREE.Vector3(), going: new THREE.Vector3(), heat: 0, next: 0 };
   /** Nothing has been drawn yet, so nothing has been handed to the graphics card. */
   private unseen = true;
 
@@ -425,6 +427,7 @@ export class Exhausts {
     this.pipes.clear();
     this.flying = 0;
     this.unheard = 0;
+    this.blaze.heat = 0;
     for (const flame of SHINE.flame) flame.w = 0;
   }
 
@@ -440,6 +443,7 @@ export class Exhausts {
     this.gaps.fill(Infinity);
     for (let i = 0; i < FLAMES; i++) SHINE.flame[i]!.w = 0;
     this.stepPuffs(dt);
+    this.burn(dt, particles);
     camera.updateMatrixWorld();
 
     const { racers, cop, localRacer } = world;
@@ -454,6 +458,55 @@ export class Exhausts {
     if (this.unseen) this.hot.count = Math.max(1, this.hot.count);
     if (this.jets.count) this.burning.needsUpdate = this.jets.instanceMatrix.needsUpdate = true;
     if (this.hot.count) this.glowing.needsUpdate = this.hot.instanceMatrix.needsUpdate = true;
+  }
+
+  /** A tank goes up here, and what is left burns. */
+  blast(at: THREE.Vector3, particles: ParticleField): void {
+    const { blaze } = this;
+    blaze.heat = 2.4;
+    blaze.next = 0;
+    for (let i = 0; i < 40; i++) {
+      this.tip.copy(at).add(this.spot.set(about(), about() * 0.6 + 0.2, about()).multiplyScalar(1.7));
+      const ball = this.puff(0.5 + Math.random() * 0.6, 1.3 + Math.random() * 1.5, 0.7 + Math.random() * 0.4);
+      ball.spark = false;
+      ball.going.copy(blaze.going).multiplyScalar(0.85)
+        .add(this.spot.set(about() * 7, 1 + Math.random() * 5, about() * 7));
+    }
+    particles.sparks(this.tip.copy(at), 70, 0xffa040);
+    for (let i = 0; i < 16; i++) {
+      this.tip.copy(at).add(this.spot.set(about() * 2, Math.random() * 1.2, about() * 2));
+      particles.smoke(this.tip, 1, 0x26221f, this.spot.set(about() * 5, 2.5 + Math.random() * 3, about() * 5).add(blaze.going));
+    }
+  }
+
+  /** Where the bike has got to, and the fire with it, before and after there is one. */
+  followBlaze(at: THREE.Vector3, dt: number): void {
+    const { blaze } = this;
+    if (dt > 0) blaze.going.subVectors(at, blaze.at).divideScalar(dt).clampLength(0, 60);
+    blaze.at.copy(at);
+  }
+
+  private burn(dt: number, particles: ParticleField): void {
+    const { blaze } = this;
+    if (blaze.heat <= 0) return;
+    // Down to a fire that will be there all night.
+    blaze.heat = damp(blaze.heat, 0.55, 1.5, dt);
+    this.carried.set(0, 0, 0);
+    this.out.set(about() * 0.5, 1, about() * 0.5).normalize();
+    // Close enough together to be one fire, however long the picture took.
+    for (blaze.next -= dt; blaze.next <= 0; blaze.next += 0.013) {
+      this.tip.copy(blaze.at).add(this.spot.set(about() * 1.1, about() * 0.3 + 0.1, about() * 1.1));
+      const flame = this.puff(0.4 + Math.random() * 0.5, 0.7 + blaze.heat * 0.45 + Math.random() * 0.5, 0.4 + blaze.heat * 0.15);
+      flame.spark = false;
+      flame.going.copy(blaze.going).multiplyScalar(0.8)
+        .add(this.spot.set(about() * 0.9, 1.2 + Math.random() * 2.2, about() * 0.9));
+      if (Math.random() < 0.75) continue;
+      if (Math.random() < 0.6) {
+        particles.smoke(this.tip, 1, 0x1d1b1a, this.spot.set(about() * 0.8, 2 + Math.random() * 1.4, about() * 0.8).addScaledVector(blaze.going, 0.7));
+      }
+    }
+    this.tip.copy(blaze.at);
+    this.lightUp(blaze.heat * (0.8 + 0.4 * Math.random()), 0);
   }
 
   /** One bike, a frame on. */

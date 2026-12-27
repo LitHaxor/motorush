@@ -48,10 +48,56 @@ test.describe('end screens', () => {
     });
     await page.evaluate(() => window.motorush!.fastForward(0.5, { throttle: 1 }));
 
+    // One last look first, with nothing in the way of it.
+    await expect(page.locator('body')).toHaveClass(/is-wasted/);
+    await expect(page.locator('#hud')).toBeHidden();
+    expect(await page.locator('#screen-wasted').isHidden()).toBe(true);
+    await expect(page.locator('#epitaph')).toBeVisible();
+    // And then the board, without anybody having to ask for it.
     await expect(page.locator('#screen-wasted')).toBeVisible();
+    await expect(page.locator('#epitaph')).toBeHidden();
     await expect(page.locator('#screen-wasted .verdict__stamp')).toHaveText('WASTED');
     await expect(page.locator('#wasted-stats > div')).toHaveCount(5);
     expect((await worldState(page)).state).toBe('wasted');
+  });
+
+  test('the last look can be skipped, but not by whoever was still riding', async ({ page }) => {
+    await gotoGame(page);
+    await startRace(page, { seed: 557 });
+    await page.keyboard.down('ArrowUp');
+    await page.evaluate(() => { window.motorush!.world()!.player.health = 0; });
+    await page.evaluate(() => window.motorush!.fastForward(0.1, { throttle: 1 }));
+    await expect(page.locator('body')).toHaveClass(/is-wasted/);
+    await page.waitForTimeout(1400);
+    await page.keyboard.press('ArrowLeft');
+    expect(await page.locator('#screen-wasted').isHidden()).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#screen-wasted')).toBeVisible({ timeout: 1000 });
+    await page.keyboard.up('ArrowUp');
+  });
+
+  test('somebody who asks for less motion goes straight to the board', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await gotoGame(page);
+    await startRace(page, { seed: 557 });
+    await page.evaluate(() => { window.motorush!.world()!.player.health = 0; });
+    await page.evaluate(() => window.motorush!.fastForward(0.1, { throttle: 1 }));
+    await expect(page.locator('#screen-wasted')).toBeVisible({ timeout: 1000 });
+  });
+
+  test('leaving part way through the last look leaves nothing of it behind', async ({ page }) => {
+    await gotoGame(page);
+    await startRace(page, { seed: 557 });
+    await page.evaluate(() => { window.motorush!.world()!.player.health = 0; });
+    await page.evaluate(() => window.motorush!.fastForward(0.1, { throttle: 1 }));
+    await expect(page.locator('body')).toHaveClass(/is-wasted/);
+    await page.evaluate(() => window.motorush!.quit());
+    await expect(page.locator('#screen-splash')).toBeVisible();
+    await expect(page.locator('body')).not.toHaveClass(/is-wasted/);
+    // Longer than all of it would have taken: no board turns up over the menu.
+    await page.waitForTimeout(10_500);
+    await expect(page.locator('#screen-splash')).toBeVisible();
+    expect(await page.locator('#screen-wasted').isHidden()).toBe(true);
   });
 
   test('going down with a patrol on you shows BUSTED', async ({ page }) => {
