@@ -84,6 +84,17 @@ function regenerate(r: Racer, dt: number): void {
   }
 }
 
+/** Straight up, then gravity takes it back. Whoever is, or is not, on it. */
+function stepHop(r: Racer, dt: number): void {
+  if (r.hop <= 0 && r.hopVel <= 0) return;
+  r.hopVel -= HOP.gravity * dt;
+  r.hop += r.hopVel * dt;
+  if (r.hop <= 0) {
+    r.hop = 0;
+    r.hopVel = 0;
+  }
+}
+
 /**
  * Everything about a rider that runs on the clock rather than on the road.
  *
@@ -116,6 +127,7 @@ export function stepRacer(
   if (r.state === 'down') {
     // The bike carries its speed down the road and bleeds it off slowly, so a
     // fast get-off scatters bike and rider a long way.
+    stepHop(r, dt);
     r.speed = damp(r.speed, 0, CRASH.slideDrag, dt);
     // Even sliding on your back, a hill still has an opinion.
     r.speed = Math.max(0, r.speed - GRAVITY * track.slopeAt(r.s) * BIKE.slopeFactor * dt);
@@ -241,17 +253,10 @@ export function stepRacer(
     r.s, r.s + (r.speed * dt) / track.stretch(r.s, r.lateral), r.lateral,
   );
 
-  // The hop from clipping somebody: straight up, then gravity takes it back.
-  // Purely vertical - it does not steer the bike, it just makes the moment
-  // read as running a person over rather than driving through a ghost.
-  if (r.hop > 0 || r.hopVel > 0) {
-    r.hopVel -= HOP.gravity * dt;
-    r.hop += r.hopVel * dt;
-    if (r.hop <= 0) {
-      r.hop = 0;
-      r.hopVel = 0;
-    }
-  }
+  // The hop from clipping somebody. Purely vertical - it does not steer the
+  // bike, it just makes the moment read as running a person over rather than
+  // driving through a ghost.
+  stepHop(r, dt);
 
   // The bend as it is out here rather than in the middle of the road: gentler
   // round the outside, tighter round the inside, and that much further or

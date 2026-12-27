@@ -7,7 +7,7 @@ import type { RacerInput } from '../../../src/sim/types';
 import { DT, Stage } from './stage';
 
 const input = (over: Partial<RacerInput> = {}): RacerInput =>
-  ({ throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...over });
+  ({ throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false, nitrous: false, ...over });
 
 let stage: Stage;
 beforeAll(async () => { stage = await Stage.open(); });

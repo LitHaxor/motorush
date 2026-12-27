@@ -194,38 +194,32 @@ function lowerBound(obstacles: readonly Obstacle[], target: number): number {
   return lo;
 }
 
+/** Reach of the widest trunk along the road, with half a bike on top. */
+const LONGEST_REACH = 2.5;
+
 /**
  * Ride into a tree and you stop being on the motorcycle.
  *
  * Checked against every rider, not just the player: a rival that could drive
- * through a trunk the player has to go round is a rival with a shortcut.
+ * through a trunk the player has to go round is a rival with a shortcut. And
+ * looked for around each of them rather than around the player, because online
+ * the player is only the host. Everybody more than a couple of hundred metres
+ * from the host used to have a wood they could ride straight through.
  */
 export function collideObstacles(
   racers: readonly Racer[],
   obstacles: readonly Obstacle[],
-  /** Only what is near the action, so this stays cheap at 60Hz. */
-  aroundS: number,
-  window = 220,
 ): SimEvent[] {
   const events: SimEvent[] = [];
   if (!obstacles.length) return events;
 
-  /*
-   * Only the stretch of road the riders are actually on.
-   *
-   * Walking every trunk on a seven-kilometre course for every rider, sixty
-   * times a second, is two thousand-odd checks per rider per frame to discover
-   * that almost all of them are a mile away. The list is built once in `s`
-   * order, so the span in range can be found by bisection and the rest never
-   * looked at - which is most of them.
-   */
-  const first = lowerBound(obstacles, aroundS - window);
-  const last = lowerBound(obstacles, aroundS + window);
-
   for (const r of racers) {
     if (!isRiding(r)) continue;
-    for (let i = first; i < last; i++) {
+    // Only the few beside them. The list is built once, in order along the
+    // road, so they are found by bisection and the rest never looked at.
+    for (let i = lowerBound(obstacles, r.s - LONGEST_REACH); i < obstacles.length; i++) {
       const o = obstacles[i];
+      if (o.s > r.s + LONGEST_REACH) break;
       // A bike is longer than it is wide, so the two axes are tested apart
       // rather than as a circle: clipping a trunk with your shoulder counts.
       if (Math.abs(o.s - r.s) > o.radius + 1.1) continue;

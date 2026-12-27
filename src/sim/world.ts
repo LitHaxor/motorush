@@ -931,7 +931,7 @@ export class World implements AiWorldView {
     // arrive. Crashes are the host's to call, like every other outcome; a
     // guest learns about them the same way it learns it was punched.
     if (this.authority) {
-      events.push(...collideObstacles(field, this.obstacles, this.localRacer.s));
+      events.push(...collideObstacles(field, this.obstacles));
     }
     // Taken by whoever the host says took it. A guest that decided for itself
     // could pocket a box the host had already given to somebody else.

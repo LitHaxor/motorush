@@ -2,7 +2,7 @@
 
 import { BIKE, NITROUS } from '../sim/config';
 import { fillNitrous } from '../sim/nitrous';
-import { isBoosting } from '../sim/racer';
+import { isBoosting, knockDown } from '../sim/racer';
 import { CAR_TYPES } from '../sim/traffic';
 import type { Pedestrian } from '../sim/pedestrians';
 import type { Car, Pickup, Racer } from '../sim/types';
@@ -214,6 +214,8 @@ export function applyRacers(
   }
 }
 
+/** How bad a crash was, when all that is known is that there was one. */
+const HEARD_SEVERITY = 0.9;
 /**
  * Seconds of round trip the position of a self-ridden bike is allowed to lag
  * by. Generous: a link this slow is already being reported as poor on the HUD,
@@ -324,6 +326,9 @@ export function reconcileLocalRacer(
   racer.finishTime = snapshot.finishTime;
 
   const wasRiding = racer.state === 'ride';
+  // Told that we are down, go down properly. How far we are thrown and how long we
+  // lie there are not in a frame, and without them the tumble is over as it begins.
+  if (wasRiding && snapshot.state === 'down') knockDown(racer, HEARD_SEVERITY);
   racer.state = snapshot.state;
   racer.riderPhase = snapshot.riderPhase;
 

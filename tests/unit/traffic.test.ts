@@ -46,7 +46,7 @@ describe('the car at the front of a lane', () => {
     let parked = 0;
     let seen = 0;
     for (let i = 0; i < 60 * 40; i++) {
-      w.step(1 / 60, { throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false });
+      w.step(1 / 60, { throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false, nitrous: false });
       if (i < 600 || i % 30) continue;
       for (const c of w.traffic.cars) {
         if (!c.active) continue;

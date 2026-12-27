@@ -20,7 +20,8 @@ export function fakeBike(): BikeRig {
     root, chassis,
     steering: new THREE.Group(), frontWheel: new THREE.Group(), rearWheel: new THREE.Group(),
     setDive() {}, contactShadows: [], brakeLight: new THREE.MeshStandardMaterial(),
-    headlight: new THREE.Sprite(), lightBar: null,
+    headlight: new THREE.Sprite(), lightBar: null, exhausts: [],
+    lamps: { head: new THREE.Vector3(0, 0.84, -0.86), tail: new THREE.Vector3(0, 0.92, 0.88) },
     seatOffset: new THREE.Vector3(0, 0.83, 0.3), dispose() {},
   };
 }

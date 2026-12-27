@@ -59,7 +59,7 @@ describe('hitting a tree', () => {
     r.speed = 50;
     r.s = 100;
     r.lateral = 14;
-    const events = collideObstacles([r], treeAt(100, 14), 100);
+    const events = collideObstacles([r], treeAt(100, 14));
     expect(events).toHaveLength(1);
     expect(r.state).toBe('down');
     expect(r.health).toBeLessThan(r.maxHealth);
@@ -72,7 +72,7 @@ describe('hitting a tree', () => {
     r.speed = 50;
     r.s = 100;
     r.lateral = 20;
-    expect(collideObstacles([r], treeAt(100, 14), 100)).toHaveLength(0);
+    expect(collideObstacles([r], treeAt(100, 14))).toHaveLength(0);
     expect(r.state).toBe('ride');
   });
 
@@ -82,18 +82,19 @@ describe('hitting a tree', () => {
     r.state = 'down';
     r.s = 100;
     r.lateral = 14;
-    expect(collideObstacles([r], treeAt(100, 14), 100)).toHaveLength(0);
+    expect(collideObstacles([r], treeAt(100, 14))).toHaveLength(0);
   });
 
-  it('ignores trees far from the action', () => {
+  it('is as solid for a rider a long way from the host as for one beside them', () => {
     const w = new World({ seed: 9 });
     const r = w.player;
     r.state = 'ride';
     r.speed = 50;
     r.s = 4000;
     r.lateral = 14;
-    // The rider is on it, but the window is centred a kilometre away.
-    expect(collideObstacles([r], treeAt(4000, 14), 100)).toHaveLength(0);
+    expect(collideObstacles([r], treeAt(4000, 14))).toHaveLength(1);
+    r.state = 'ride';
+    expect(collideObstacles([r], treeAt(4006, 14))).toHaveLength(0);
   });
 
   it('applies to rivals too, so nobody gets a shortcut', () => {
@@ -103,7 +104,7 @@ describe('hitting a tree', () => {
     rival.speed = 50;
     rival.s = 200;
     rival.lateral = -14;
-    const events = collideObstacles([rival], treeAt(200, -14), 200);
+    const events = collideObstacles([rival], treeAt(200, -14));
     expect(events).toHaveLength(1);
     expect(rival.state).toBe('down');
   });
@@ -199,18 +200,20 @@ describe('the obstacle list is ordered', () => {
     r.speed = 50;
     r.s = target.s;
     r.lateral = target.lateral;
-    expect(collideObstacles([r], w.obstacles, target.s)).toHaveLength(1);
+    expect(collideObstacles([r], w.obstacles)).toHaveLength(1);
   });
 
-  it('ignores everything outside the window, cheaply', () => {
+  it('misses nothing by looking only beside each rider', () => {
     const w = new World({ seed: 13 });
-    const target = w.obstacles.filter((o) => o.s > 3000)[0];
     const r = w.player;
-    r.state = 'ride';
-    r.speed = 50;
-    r.s = target.s;
-    r.lateral = target.lateral;
-    // Same rider, same tree, but the window is centred far away.
-    expect(collideObstacles([r], w.obstacles, target.s + 5000)).toHaveLength(0);
+    for (const o of w.obstacles) {
+      if (o.s < 0) continue;
+      // Right at the edge of the reach of each, where a window cut too fine
+      // would let them through.
+      for (const ds of [-(o.radius + 1.05), o.radius + 1.05]) {
+        Object.assign(r, { state: 'ride', speed: 50, health: 100, s: o.s + ds, lateral: o.lateral });
+        expect(collideObstacles([r], w.obstacles).length, `tree ${o.id}`).toBe(1);
+      }
+    }
   });
 });
