@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { Track } from '../../src/sim/track';
 import { buildBiomes, buildRoadLayout } from '../../src/sim/biomes';
 import { makeRng } from '../../src/sim/mathx';
-import { createRacer, speedCap, knockDown } from '../../src/sim/racer';
+import { createRacer, speedCap, knockDown, remount } from '../../src/sim/racer';
+import { World } from '../../src/sim/world';
+import { CAR_TYPES } from '../../src/sim/traffic';
 import { stepRacer, corneringDrift, steerAuthority, NEUTRAL_INPUT } from '../../src/sim/physics';
 import { BIKE, CRASH, HEALTH, TRACK } from '../../src/sim/config';
-import type { RacerInput } from '../../src/sim/types';
+import type { Car, RacerInput } from '../../src/sim/types';
 
 const track = new Track({ seed: 4, length: 3000 });
 const input = (over: Partial<RacerInput> = {}): RacerInput => ({ ...NEUTRAL_INPUT, ...over });
@@ -450,5 +452,79 @@ describe('physics: getting going again', () => {
     const r = createRacer({ id: 1, speed: 4, lateral: edge + 0.4, s: 400 });
     run(r, input({ throttle: 1 }), 2);
     expect(Math.abs(r.lateral)).toBeLessThan(edge + 0.1);
+  });
+});
+
+describe('getting back on', () => {
+  const car = (over: Partial<Car>): Car => ({
+    id: 0, s: 0, lateral: 0, speed: 0, dir: 1, type: CAR_TYPES[0], color: 0, laneIndex: 2,
+    active: true, swerve: 0, swervePhase: 0, cruise: 0, brake: 0, ...over,
+  });
+
+  it('is on their own half of the road, on the tarmac, wherever they came off', () => {
+    const kinds = new Set<string>();
+    for (const seed of [1, 9, 13, 20, 31]) {
+      const { track: road, divided, features, raceDistance } = new World({ seed });
+      for (const d of divided) kinds.add(d.expressway ? 'expressway' : d.fork ? 'fork' : 'split');
+      for (const f of features) kinds.add(f.kind);
+      for (let s = 20; s < raceDistance; s += 11) {
+        for (const lateral of [-road.limitAt(s, -1), -4, 0, 3, road.limitAt(s, 1)]) {
+          const r = createRacer({ id: 1, s, lateral });
+          knockDown(r, 1);
+          remount(r, road);
+          const where = `seed ${seed}, ${lateral.toFixed(1)} at ${s}, put at ${r.lateral.toFixed(1)}`;
+          expect(r.lateral, where).toBeGreaterThan(road.innerAt(r.s) + 1);
+          expect(road.isOffRoad(r.lateral, r.s) || road.isBlocked(r.lateral, r.s), where).toBe(false);
+          expect(road.isOutOfBounds(r.lateral, r.s), where).toBe(false);
+        }
+      }
+    }
+    // Otherwise it proves less than it says.
+    for (const kind of ['expressway', 'fork', 'turn', 'junction', 'roundabout', 'bridge']) expect(kinds).toContain(kind);
+  });
+
+  it('is not in front of whoever is coming the other way', () => {
+    // Off the left-hand barrier used to mean back into the oncoming lane, and
+    // down again before anybody could have steered.
+    const w = new World({ seed: 4 });
+    w.countdown = 0;
+    w.step(1 / 60, input());
+    const r = w.localRacer;
+    for (const other of w.rivals) other.s = 3000;
+    Object.assign(r, { s: 600, lateral: -w.track.limitAt(600, -1), speed: 30 });
+    knockDown(r, 0.85);
+    let crashes = 0;
+    let up = 0;
+    for (let i = 0; i < 60 * 20 && up < 4 * 60; i++) {
+      if (r.state === 'down') {
+        // Nose to tail in both of the lanes going the other way.
+        w.traffic.cars.forEach((c, k) => Object.assign(c, {
+          active: true, dir: -1, laneIndex: k % 2, s: r.s + 30 + k * 12, speed: 25, cruise: 25, type: CAR_TYPES[0],
+        }));
+      } else up++;
+      crashes += w.step(1 / 60, input()).filter((e) => e.type === 'crash' && e.racer === r).length;
+    }
+    expect(up).toBe(4 * 60);
+    expect(crashes).toBe(0);
+  });
+
+  it('is in the lane that has room, when a car has stopped in the other', () => {
+    const [, , near, far] = TRACK.laneCentres;
+    for (const [at, other] of [[near, far], [far, near]] as const) {
+      // Pulled up a little behind where they lie, which is where they set off from.
+      const r = createRacer({ id: 1, s: 500, lateral: at });
+      knockDown(r, 0.6);
+      remount(r, track, [car({ s: 492, lateral: at }), car({ s: 800, lateral: other })]);
+      expect(Math.abs(r.lateral - other)).toBeLessThan(1);
+    }
+  });
+
+  it('still happens when there is a car in every lane, with the most room there is', () => {
+    const [, , near, far] = TRACK.laneCentres;
+    const r = createRacer({ id: 1, s: 500, lateral: near });
+    knockDown(r, 0.6);
+    remount(r, track, [car({ s: 503, lateral: near }), car({ s: 515, lateral: far })]);
+    expect(r.state).toBe('ride');
+    expect(r.lateral).toBeGreaterThan(near + 2.5);
   });
 });

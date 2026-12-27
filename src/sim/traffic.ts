@@ -362,8 +362,12 @@ export class TrafficSystem {
         for (const r of racers) {
           if (!isRiding(r) && r.state !== 'down') continue;
           if (Math.abs(r.lateral - car.lateral) > TRAFFIC.avoidWidth) continue;
-          const gap = (r.s - car.s) * this.track.stretch(car.s, car.lateral);
-          if (gap < 0 || gap > TRAFFIC.lookAhead) continue;
+          const ahead = (r.s - car.s) * this.track.stretch(car.s, car.lateral);
+          if (ahead < 0) continue;
+          // From the front bumper, as it is behind another car. From the middle, a
+          // truck pulled up with its bonnet in the back of them.
+          const gap = ahead - car.type.length / 2 - BIKE_HALF.length;
+          if (gap > TRAFFIC.lookAhead) continue;
           car.brake = Math.max(car.brake, brakeDemand(gap, car.speed - r.speed));
         }
       }
@@ -401,9 +405,10 @@ export class TrafficSystem {
         this.track.pace.speedAt(car.s, car.dir) * TRAFFIC.corner,
       );
       if (car.brake > 0) {
-        const target = cruise * (1 - car.brake);
+        // All the way down to nothing if need be. There was a floor under this that
+        // rose again as the braking eased, so a car nearly stopped behind somebody
+        // leapt forward and shoved them.
         car.speed = Math.max(0, car.speed - TRAFFIC.brakeDecel * car.brake * dt);
-        if (car.speed < target) car.speed = target;
       } else if (car.speed < cruise) {
         car.speed = Math.min(cruise, car.speed + TRAFFIC.accel * dt);
       }

@@ -1,9 +1,9 @@
 // A racer is anything on two wheels: the player, a rival, or a cop.
 // Pure state + small state-machine helpers, no rendering concerns.
 
-import { BIKE, COMBAT, CRASH, HEALTH } from './config';
+import { BIKE, BIKE_HALF, COMBAT, CRASH, HEALTH, TRACK } from './config';
 import { clamp } from './mathx';
-import type { Racer, RacerKind, WeaponType } from './types';
+import type { Car, Racer, RacerKind, WeaponType } from './types';
 import type { Track } from './track';
 
 /**
@@ -140,17 +140,44 @@ export function knockDown(r: Racer, severity = 0.6, downTime: number | null = nu
   return true;
 }
 
-export function remount(r: Racer, track: Track): void {
+/**
+ * How much road there is round a spot, from 0 for none to 1 for all that
+ * somebody setting off from it wants.
+ */
+function roomAt(s: number, lateral: number, track: Track, cars: readonly Car[]): number {
+  let room = 1;
+  for (const car of cars) {
+    // Nobody coming the other way is ever on our half of the road.
+    if (!car.active || car.dir === -1) continue;
+    if (Math.abs(car.lateral - lateral) > car.type.width / 2 + BIKE_HALF.width + 0.4) continue;
+    const ahead = (car.s - s) * track.stretch(s, lateral);
+    const gap = Math.abs(ahead) - car.type.length / 2 - BIKE_HALF.length;
+    room = Math.min(room, Math.max(0, gap) / (ahead > 0 ? CRASH.remountAhead : CRASH.remountBehind));
+  }
+  return room;
+}
+
+export function remount(r: Racer, track: Track, cars: readonly Car[] = []): void {
   r.state = 'ride';
   r.speed = CRASH.remountSpeed;
   r.s = Math.max(0, r.s - CRASH.setback);
-  // Drag the rider back onto the asphalt so they do not respawn in the trees.
-  // Back onto a carriageway - which for a fork means one side or the other.
-  r.lateral = track.clampLateral(r.lateral, r.s);
-  r.lateral = clamp(r.lateral, 1.5 - track.edgeAt(r.s, -1), track.edgeAt(r.s, 1) - 1.5);
-  const median = track.medianAt(r.s);
-  if (median > 0 && Math.abs(r.lateral) < median + 1) {
-    r.lateral = Math.sign(r.lateral || 1) * (median + 1.5);
+  // Back onto our own half of the road, whichever side of it they ended up on.
+  // Off the left-hand barrier it used to be the nearest tarmac, and that is the
+  // lane of whoever is coming the other way, who do not stop for anybody.
+  const [, , near, far] = TRACK.laneCentres;
+  const outside = track.edgeAt(r.s, 1) - 1.5;
+  const fell = clamp(r.lateral, track.laneAt(near, r.s), outside);
+  // As close to where they fell as there is road clear to set off on. With a car
+  // in every lane it is the one with the most: holding them back until there was
+  // more could leave somebody lying there.
+  const others = [track.laneAt(near, r.s), track.laneAt(far, r.s), outside]
+    .sort((a, b) => Math.abs(a - fell) - Math.abs(b - fell));
+  let most = -1;
+  for (const lateral of [fell, ...others]) {
+    const room = roomAt(r.s, lateral, track, cars);
+    if (room <= most) continue;
+    most = room;
+    r.lateral = lateral;
   }
   r.lean = 0;
   r.downSeverity = 0;

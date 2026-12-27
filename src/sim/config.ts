@@ -227,6 +227,9 @@ export const CRASH = {
   remountSpeed: 9,
   /** Metres you lose when you go down. */
   setback: 6,
+  /** Clear road wanted in front of somebody getting back on, and behind, in metres. */
+  remountAhead: 30,
+  remountBehind: 20,
   rivalRespawnHealth: 45,
 
   // --- going down -------------------------------------------------------

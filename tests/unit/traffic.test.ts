@@ -118,6 +118,47 @@ describe('TrafficSystem', () => {
     expect(car.s).toBeLessThan(r.s);
   });
 
+  it.each(CAR_TYPES.map((type) => [type.key, type] as const))('stops a %s behind a rider who has stopped, and stays there', (_, type) => {
+    // It used to brake nearly to a stop, leap forward again as the braking eased,
+    // and go on doing it until it had shoved them out of the way.
+    for (const cruise of [15, 22, 29]) {
+      const sys = build();
+      const car = only(sys, { s: 100, lateral: 2.25, laneIndex: 2, speed: cruise, cruise, type });
+      sys.cars.length = 1;
+      const r = createRacer({ id: 1, s: 200, lateral: 2.25 });
+      let surge = 0;
+      for (let i = 0; i < 60 * 40; i++) {
+        const was = car.speed;
+        sys.step(1 / 60, r.s, i / 60, [r], 0);
+        surge = Math.max(surge, car.speed - was);
+        expect(collideWithTraffic([r], sys)).toHaveLength(0);
+      }
+      expect(car.speed).toBeLessThan(0.1);
+      expect(surge).toBeLessThan(0.2);
+      const room = r.s - car.s - type.length / 2;
+      expect(room).toBeGreaterThan(2);
+      expect(room).toBeLessThan(TRAFFIC.followGap + 2);
+
+      // And drives on once they have gone.
+      r.s += 600;
+      for (let i = 0; i < 60 * 8; i++) sys.step(1 / 60, car.s, i / 60, [r], 0);
+      expect(car.speed).toBeGreaterThan(cruise * 0.6);
+    }
+  });
+
+  it('does not brake for a rider who is going past, or one it has passed', () => {
+    const sys = build();
+    const car = only(sys, { s: 100, lateral: 2.25, laneIndex: 2, speed: 20, cruise: 20 });
+    const passing = createRacer({ id: 1, s: 80, lateral: 4.2, speed: 45 });
+    const behind = createRacer({ id: 2, s: 95, lateral: 2.25, speed: 5 });
+    for (let i = 0; i < 90; i++) {
+      passing.s += 45 / 60;
+      sys.step(1 / 60, 100, i / 60, [passing, behind], 0);
+      expect(car.brake).toBe(0);
+    }
+    expect(passing.s).toBeGreaterThan(car.s);
+  });
+
   it('does not brake for riders in another lane', () => {
     const sys = build();
     const car = only(sys, { s: 100, lateral: -6, speed: 30, dir: 1 });

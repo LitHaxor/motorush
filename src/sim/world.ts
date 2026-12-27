@@ -871,7 +871,7 @@ export class World implements AiWorldView {
     }
 
     // --- integrate ----------------------------------------------------------
-    const ctx = { raceDistance: this.raceDistance, elapsed: this.elapsed };
+    const ctx = { raceDistance: this.raceDistance, elapsed: this.elapsed, cars: this.traffic.cars };
     for (const r of field) {
       if (this.fieldFrozen && r !== this.localRacer) continue;
       // Their machine has already moved this one.
@@ -961,7 +961,7 @@ export class World implements AiWorldView {
 
   /** Cheap update used once the race is over so the scene keeps moving. */
   private stepVisualsOnly(dt: number): void {
-    const ctx = { raceDistance: Infinity, elapsed: this.elapsed };
+    const ctx = { raceDistance: Infinity, elapsed: this.elapsed, cars: this.traffic.cars };
     for (const r of this.field) {
       const input: RacerInput =
         r.kind === 'player'

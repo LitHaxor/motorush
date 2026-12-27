@@ -44,6 +44,8 @@ export const NEUTRAL_INPUT: Readonly<RacerInput> = Object.freeze({
 export interface StepContext {
   raceDistance?: number;
   elapsed?: number;
+  /** The traffic, so that nobody is stood back up in front of it. */
+  cars?: readonly Car[];
 }
 
 /**
@@ -205,7 +207,7 @@ export function stepRacer(
         // Leg over, and away.
         r.downTimer -= dt * hustle;
         if (r.downTimer <= 0) {
-          remount(r, track);
+          remount(r, track, ctx.cars);
           events.push({ type: 'remount', racer: r });
         }
         break;

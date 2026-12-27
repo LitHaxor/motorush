@@ -118,14 +118,14 @@ describe('the barrier', () => {
     }
   });
 
-  it('gives a rider who fell against it back their own carriageway', () => {
+  it('gives a rider who fell against it the carriageway that goes their way, whichever side they hit', () => {
     for (const side of [-1, 1]) {
       const r = createRacer({ id: 1, kind: 'player', speed: 50, lateral: side * 0.95, s: MID });
       knockDown(r, 1);
       for (let t = 0; t < 14 && r.state === 'down'; t += DT) stepRacer(r, track, NEUTRAL_INPUT, DT);
       expect(r.state).toBe('ride');
       expect(track.isBlocked(r.lateral, r.s)).toBe(false);
-      expect(Math.sign(r.lateral)).toBe(side);
+      expect(r.lateral).toBeGreaterThan(track.medianAt(r.s));
     }
   });
 });
