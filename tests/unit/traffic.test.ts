@@ -3,8 +3,9 @@ import { Track } from '../../src/sim/track';
 import { makeRng } from '../../src/sim/mathx';
 import { createRacer } from '../../src/sim/racer';
 import { TrafficSystem, collideWithTraffic, collideRacers, CAR_TYPES } from '../../src/sim/traffic';
-import { TRAFFIC, CRASH, HEALTH } from '../../src/sim/config';
+import { TRACK, TRAFFIC, CRASH, HEALTH } from '../../src/sim/config';
 import type { Car } from '../../src/sim/types';
+import { World } from '../../src/sim/world';
 
 const track = new Track({ seed: 6, length: 4000 });
 const build = (density = 1) => new TrafficSystem(track, makeRng(77), { density });
@@ -16,6 +17,48 @@ function only(traffic: TrafficSystem, patch: Partial<Car>): Car {
   Object.assign(car, { active: true, s: 100, lateral: 0, speed: 20, dir: 1, type: CAR_TYPES[0] }, patch);
   return car;
 }
+
+describe('the car at the front of a lane', () => {
+  // It used to brake for the ones behind it, all the way to a standstill, and
+  // everybody behind then stopped for it in turn.
+  it('is not held up by anything following it', () => {
+    for (const dir of [1, -1] as const) {
+      const w = new World({ seed: 5 });
+      const lane = dir === 1 ? 2 : 1;
+      const [front, back, ...rest] = w.traffic.cars;
+      for (const c of rest) c.active = false;
+      const at = (s: number, speed: number) => ({
+        active: true, dir, laneIndex: lane, s, speed, cruise: speed, swerve: 0,
+        lateral: w.track.laneAt(TRACK.laneCentres[lane], s),
+      });
+      Object.assign(front, at(700 + dir * 60, 24));
+      Object.assign(back, at(700 - dir * 60, 20));
+      for (let i = 0; i < 120; i++) {
+        w.traffic.step(1 / 60, 700, i / 60, [], 60);
+        for (const c of rest) c.active = false;
+        expect(front.speed, `dir ${dir} step ${i}`).toBeCloseTo(24, 5);
+      }
+    }
+  });
+
+  it('keeps the road moving through a whole race', () => {
+    const w = new World({ seed: 12 });
+    let parked = 0;
+    let seen = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      w.step(1 / 60, { throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false });
+      if (i < 600 || i % 30) continue;
+      for (const c of w.traffic.cars) {
+        if (!c.active) continue;
+        seen++;
+        if (c.speed < 1) parked++;
+      }
+    }
+    expect(seen).toBeGreaterThan(200);
+    // Somebody may well be waiting behind a crash. Not most of them.
+    expect(parked / seen).toBeLessThan(0.15);
+  });
+});
 
 describe('TrafficSystem', () => {
   it('scales the pool with density but keeps a floor', () => {
