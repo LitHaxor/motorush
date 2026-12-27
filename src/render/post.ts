@@ -348,6 +348,8 @@ export interface PostFrame {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   sun: THREE.DirectionalLight;
+  /** Where the sun is seen, which is lower than where it is lit from. */
+  toSun: THREE.Vector3;
   dt: number;
   time: number;
   /** Height of the road by the rider, which is where the mist lies. */
@@ -493,7 +495,7 @@ export class Post {
       (haze.eye!.value as THREE.Vector3).copy(this.eye);
       haze.sunMap!.value = sunMap;
       (haze.sunMatrix!.value as THREE.Matrix4).copy(sun.shadow.matrix);
-      (haze.toSun!.value as THREE.Vector3).copy(sun.position).sub(sun.target.position).normalize();
+      (haze.toSun!.value as THREE.Vector3).copy(frame.toSun);
       haze.floorAt!.value = frame.floor;
       haze.time!.value = time;
       this.draw(this.hazePass, this.haze);

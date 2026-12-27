@@ -11,6 +11,7 @@ attribution, but the sources deserve it anyway.
 | Gravel (shoulders)         | [Poly Haven — Bicolour Gravel](https://polyhaven.com/a/bicolour_gravel) | CC0 |
 | Rock (slopes, boulders)    | [Poly Haven — Marble Cliff 05](https://polyhaven.com/a/marble_cliff_05) | CC0 |
 | Turf (terrain)             | [Poly Haven — Leafy Grass](https://polyhaven.com/a/leafy_grass), [Withered Grass](https://polyhaven.com/a/withered_grass) | CC0 |
+| Skies                      | [Poly Haven](https://polyhaven.com) — Kloofendal 48d Partly Cloudy, Kloppenheim 06, Belfast Sunset (pure sky versions) | CC0 |
 | Trees and bushes           | [Poly Haven](https://polyhaven.com) — Fir Sapling Medium, Jacaranda Tree, Island Tree 01 and 02, Tree Small 02, Searsia Burchellii, Searsia Lucida | CC0 |
 | Conifer branches (trees)   | [ambientCG — LeafSet019](https://ambientcg.com/view?id=LeafSet019) | CC0 |
 | Broadleaf leaves (trees)   | [ambientCG — LeafSet005](https://ambientcg.com/view?id=LeafSet005) | CC0 |
@@ -59,7 +60,9 @@ Everything else is generated at runtime with no asset files at all:
 
 - **Motorcycles and riders** — built from primitives in `src/render/bikemesh.ts`
   so the rider can lean, punch and swing a club.
-- **Sky, sun and clouds** — a GLSL gradient dome (`src/render/sky.ts`).
+- **The sun**, drawn into the photographed sky so that it, the shadows and the
+  shafts of light agree (`src/render/sky.ts`). Without the photographs, a painted
+  dome.
 - **Lane markings, billboards, checkered flags** — drawn to canvas
   (`src/render/textures.ts`).
 - **All audio** — synthesised with the Web Audio API (`src/audio/audio.ts`).

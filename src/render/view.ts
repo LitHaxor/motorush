@@ -9,8 +9,8 @@ import { clamp, damp, makeRng } from '../sim/mathx';
 import { BIKE, COMBAT } from '../sim/config';
 import { swingProgress } from '../sim/combat';
 
-import { pickSky, type SkyPreset } from './palette';
-import { createSky, type SkyHandle } from './sky';
+import { pickSky, type SkyPreset, SKY_PRESETS } from './palette';
+import { createSky, loadSkies, type SkyHandle, type SkyPhotos } from './sky';
 import {
   buildRoad, buildPaddies, buildPavements,
   buildFinishLine, buildStartLine, type RoadHandle,
@@ -105,6 +105,8 @@ const REFERENCE_ASPECT = 16 / 9;
  * into the distance.
  */
 const MAX_FOV_SCALE = 1.28;
+
+const LOWEST_SUN = 0.34;
 
 /** How much of the grass a machine that is struggling still draws. */
 const LOW_GRASS = 0.3;
@@ -217,6 +219,7 @@ export class GameView {
   private treeVariants: TreeVariant[] = [];
   private turf: TurfKit | null = null;
   private plants: PlantLibrary | null = null;
+  private skies: SkyPhotos = new Map();
 
   // Scratch objects reused every frame to keep the GC quiet.
   private readonly tmpVec = new THREE.Vector3();
@@ -257,17 +260,19 @@ export class GameView {
     const view = new GameView(canvas, world, opts);
     const preset = view.preset;
     // Ground textures and props load in parallel; both fall back gracefully.
-    const [textures, models, foliage, facades, plants] = await Promise.all([
+    const [textures, models, foliage, facades, plants, skies] = await Promise.all([
       loadGroundTextures(view.renderer, { grass: preset.grass, grassAccent: preset.grassAccent }),
       loadModels(),
       loadFoliageAtlas(),
       loadFacadeTextures(view.renderer),
       loadPlants(view.renderer),
+      loadSkies(SKY_PRESETS),
     ]);
     view.textures = textures;
     view.models = models;
     view.facades = facades;
     view.plants = plants;
+    view.skies = skies;
     const foliageRng = makeRng(world.seed ^ 0x5eed);
     view.treeVariants = buildTreeVariants(foliage, foliageRng);
     view.turf = buildTurf(foliage, foliageRng);
@@ -285,7 +290,7 @@ export class GameView {
     this.scene.fog = new THREE.FogExp2(p.fog, p.fogDensity);
     this.cullRadius = cullRadius(p.fogDensity);
 
-    this.sky = createSky(p);
+    this.sky = createSky(p, this.skies.get(p.key) ?? null);
     this.scene.add(this.sky.mesh);
 
     this.hemi = new THREE.HemisphereLight(p.ambient, p.hemiGround, p.ambientIntensity);
@@ -401,7 +406,7 @@ export class GameView {
       this.preset = nextPreset;
       this.scene.remove(this.sky.mesh);
       this.sky.dispose();
-      this.sky = createSky(this.preset);
+      this.sky = createSky(this.preset, this.skies.get(this.preset.key) ?? null);
       this.scene.add(this.sky.mesh);
       (this.scene.fog as THREE.FogExp2).color.set(this.preset.fog);
       (this.scene.fog as THREE.FogExp2).density = this.preset.fogDensity;
@@ -629,6 +634,7 @@ export class GameView {
       scene: this.scene,
       camera: this.camera,
       sun: this.sun,
+      toSun: this.tmpVec2.set(...this.preset.sunDir).normalize(),
       dt,
       time: this.time,
       floor: this.world.track.sampleAt(rider.s, this.tmpSample).y,
@@ -1177,7 +1183,9 @@ export class GameView {
     const p = this.world.localRacer;
     const at = this.world.track.toWorld(p.s + SHADOW.reach * 0.6, p.lateral, this.tmpSample);
     const dir = this.preset.sunDir;
-    this.toSun.set(dir[0] * 90, dir[1] * 90 + 40, dir[2] * 90);
+    // Never quite as low as it looks: a sun on the horizon throws shadows
+    // longer than the map that holds them.
+    this.toSun.set(dir[0], Math.max(dir[1], LOWEST_SUN), dir[2]).normalize().multiplyScalar(110);
     const texel = (SHADOW.reach * 2) / SHADOW.size;
     snapToTexels(
       this.tmpVec.set(at.x, at.y, at.z), this.tmpVec2.copy(this.toSun).normalize(), texel,
@@ -1225,6 +1233,7 @@ export class GameView {
     }
     for (const g of this.turf?.clumps ?? []) g.dispose();
     this.turf?.texture.dispose();
+    for (const photo of this.skies.values()) photo.dispose();
     for (const { colour, facing } of this.plants?.values() ?? []) {
       colour.dispose();
       facing.dispose();
