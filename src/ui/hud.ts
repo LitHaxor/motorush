@@ -81,6 +81,7 @@ export class Hud {
   private readonly nitrousState = $('hud-nos-state');
   private readonly speed = $('hud-speed');
   private readonly gear = $('hud-gear');
+  private readonly help = $('hud-help');
   private readonly pursuit = $('hud-pursuit');
   private readonly bust = $('hud-bust');
   private readonly pursuitHint = $('hud-pursuit-hint');
@@ -210,7 +211,9 @@ export class Hud {
   }
 
   // --------------------------------------------------------------- per frame
-  update(world: World, dt: number): void {
+  /** `helped` is while the brakes are being seen to for them. */
+  update(world: World, dt: number, helped = false): void {
+    this.help.hidden = !helped;
     const p = world.localRacer;
 
     this.place.textContent = ordinal(p.place);

@@ -61,7 +61,7 @@ import { rehearse } from './rehearsal';
 import { Struggling } from './struggling';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { Chase, keepInView } from './chase';
-import { barWobble, CameraShake, ParticleField, roadBuzz, roughness } from './effects';
+import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
   loadGroundTextures, type GroundTextures,
 } from './assets';
@@ -85,6 +85,9 @@ interface CrashFx {
   /** How fast they were going, and how hard they are speeding up, m/s². */
   speed: number;
   surge: number;
+  /** Where across the road they were, and how far round from straight along it they point. */
+  lateral: number;
+  yaw: number;
   runPhase: number;
 }
 
@@ -934,7 +937,7 @@ export class GameView {
         rider.root.position.copy(bike.seatOffset);
 
         this.ragdolls.set(r.id, new Ragdoll());
-        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0, hop: 0, nose: 0, speed: r.speed, surge: 0 });
+        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0, hop: 0, nose: 0, speed: r.speed, surge: 0, lateral: r.lateral, yaw: 0 });
 
         // Hung off the root rather than the chassis so the name stays upright
         // while the bike leans and cartwheels underneath it.
@@ -1011,7 +1014,14 @@ export class GameView {
     const p = track.toWorld(r.s + (slip?.s ?? 0), r.lateral + (slip?.lateral ?? 0), this.tmpSample);
     // r.hop lifts the whole rig, so the rider and their shadow go up with it.
     bike.root.position.set(p.x, p.y + r.hop, p.z);
-    bike.root.rotation.y = p.heading;
+    // Pointing where it is going, which is not always where the road is. Worked out from
+    // where it has been, since that is all anybody is told about somebody else's.
+    const over = r.lateral - fx.lateral;
+    fx.lateral = r.lateral;
+    if (dt > 0 && Math.abs(over) < 2.5) {
+      fx.yaw = damp(fx.yaw, clamp(Math.atan2(over / dt, Math.max(r.speed, 9)), -0.6, 0.6), 9, dt);
+    }
+    bike.root.rotation.y = p.heading - (r.state === 'ride' ? fx.yaw : 0);
 
     const offRoad = track.isOffRoad(r.lateral, r.s);
     const wasDown = (this.downAnim.get(r.id) ?? 0) > 0.5;
@@ -1063,8 +1073,8 @@ export class GameView {
         this.particles.smoke(this.tmpVec.set(back.x, back.y + 0.3, back.z), 2, 0xd8d6d0);
       }
       // Over on the shoulder of the tyre, which is as far from the middle of it as the
-      // bottom is; and never quite still, as no road is.
-      bike.chassis.position.set(0, Math.abs(Math.sin(r.lean)) * 0.05 + roadBuzz(r.s, r.speed), 0);
+      // bottom is.
+      bike.chassis.position.set(0, Math.abs(Math.sin(r.lean)) * 0.05, 0);
       bike.chassis.quaternion.identity();
       bike.chassis.rotation.x = pitchAt(this.world.track, r.s) + fx.nose;
       bike.chassis.rotation.y = 0;

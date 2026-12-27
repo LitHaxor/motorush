@@ -81,7 +81,8 @@ function stepHop(r: Racer, dt: number): void {
 }
 
 /**
- * Against something at a roundabout, which costs speed and never the bike. See `RING`.
+ * Against something at a roundabout, or the rail of a corner, which costs speed and
+ * never the bike. See `RING`.
  * `away` is which way is clear of it.
  */
 function touchRing(r: Racer, track: Track, away: number, events: SimEvent[]): void {
@@ -302,9 +303,11 @@ export function stepRacer(
     r.across += outward * 0.4 * dt;
   } else {
     const grip = gripLeft(BIKE.grip * track.grip * (track.isOffRoad(r.lateral, r.s) ? BIKE.dirt : 1), brake);
-    // The rivals have hands already: what they ask for is never all or nothing.
+    // A key is all or nothing, so somebody has to have hands. The rivals ask for as much
+    // as they want to begin with.
     r.bars = r.kind === 'player' ? ease(r.bars, steer, dt) : steer;
     r.slide = turn(r, r.bars, outward, grip, r.speed, dt);
+    r.speed = Math.max(0, r.speed - Math.min(1, r.slide) * BIKE.slideDrag * dt);
   }
   let dx = r.across * dt;
   dx += r.staggerPush * dt;
@@ -328,7 +331,10 @@ export function stepRacer(
     // town is a building, and throws you rather than dropping you.
     const building = middle && !track.barrierAt(r.s);
 
-    if (track.ringAt(r.s)) {
+    // Or round a corner, short of really having it coming.
+    const corner = !middle && r.speed < CRASH.cornerCrashSpeed
+      && Math.max(Math.abs(track.curvatureAt(r.s)), Math.abs(track.curvatureAt(r.s - 25))) > 1 / 70;
+    if (track.ringAt(r.s) || corner) {
       touchRing(r, track, away, events);
     } else if (r.speed > CRASH.barrierCrashSpeed) {
       const fatal = damageRacer(r, HEALTH.barrierDamage * (building ? 1.6 : 1));

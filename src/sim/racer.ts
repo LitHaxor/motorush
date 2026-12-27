@@ -87,6 +87,8 @@ export function createRacer({
     scrapeCooldown: 0,
     bogged: 0,
     across: 0,
+    hold: 0,
+    push: 0,
     bars: 0,
     gear: 1,
     shifting: 0,
@@ -142,6 +144,8 @@ export function knockDown(r: Racer, severity = 0.6, downTime: number | null = nu
   // Keep most of the speed: the bike tumbles on rather than stopping dead.
   r.speed *= CRASH.slideRetain;
   r.across = 0;
+  r.hold = 0;
+  r.push = 0;
   r.bars = 0;
   r.slide = 0;
   r.stagger = 0;

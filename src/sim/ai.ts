@@ -19,6 +19,8 @@ const STATION = 9;
 /** The two at the ends are the third lane of an expressway, and elsewhere the second. */
 const LANE_CANDIDATES = [-11.25, -7.2, -4.6, -2.1, 0, 2.1, 4.6, 7.2, 11.25];
 const PLAN_INTERVAL = 0.22;
+/** How far ahead it looks for traffic, in metres. */
+const SIGHT = 190;
 /** How far ahead the AI reads the road layout, in metres. */
 const LOOKAHEAD = 110;
 /** How far up the road, in seconds, the AI reads the pace and the line. */
@@ -99,14 +101,14 @@ export function createAiState(rng: Rng): AiState {
   };
 }
 
-/** How far ahead a corridor is clear of traffic, in metres (capped at 120). */
+/** How far ahead a corridor is clear of traffic, in metres (capped at SIGHT). */
 function clearAhead(s: number, lateral: number, traffic: TrafficSystem): number {
-  let best = 120;
+  let best = SIGHT;
   for (const car of traffic.cars) {
     if (!car.active || traffic.isElsewhere(car)) continue;
     if (Math.abs(car.lateral - lateral) > 2.6) continue;
     const gap = car.s - s;
-    if (gap < -6 || gap > 120) continue;
+    if (gap < -6 || gap > SIGHT) continue;
     // Oncoming closes far faster than it looks - weight it accordingly.
     const weighted = car.dir === -1 ? gap * 0.45 : gap;
     if (weighted < best) best = Math.max(0, weighted);
@@ -149,6 +151,8 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
     let score = clearAhead(r.s, cand, traffic);
     // Staying on the tarmac and not swerving wildly are both worth something.
     score -= Math.abs(cand - r.lateral) * 1.6;
+    // Nor is changing your mind.
+    if (Math.abs(cand - ai.desiredLateral) < 0.5) score += 9;
     // Cars coming the other way live on the left; rivals prefer the right half.
     if (cand < -1) score -= 12;
     score -= Math.abs(cand - line) * 7 * cornering;
@@ -331,7 +335,10 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
     desired = clamp(world.chased.lateral, 1 - track.edgeAt(r.s, -1), track.edgeAt(r.s, 1) - 1);
   }
   // The bike looks after the corner. All there is to ask for is the lane.
-  input.steer = clamp((desired - r.lateral) * 0.22, -1, 1);
+  // Near enough is near enough, and on the way there counts: or they would hunt about
+  // for the exact middle of it all race.
+  const off = desired - r.lateral - r.across * 0.3;
+  input.steer = Math.abs(off) < 0.3 ? 0 : clamp(off * 0.2, -1, 1);
 
   // --- violence -----------------------------------------------------------
   const aggression = r.kind === 'cop' ? 1.4 : r.aggression * world.aggressionScale;

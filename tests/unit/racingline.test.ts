@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { LINE, lineColour, lineFade, RacingLine } from '../../src/render/racingline';
-import { loadLineOn, saveLineOn } from '../../src/ui/linesetting';
+import { loadOn, saveOn } from '../../src/ui/settings';
 import type { NameStore } from '../../src/ui/ridername';
 import { Track } from '../../src/sim/track';
 import { createRacer } from '../../src/sim/racer';
@@ -104,11 +104,11 @@ describe('remembering whether you want it', () => {
 
   it('is on until somebody turns it off, and stays off after that', () => {
     const s = store();
-    expect(loadLineOn(s)).toBe(true);
-    saveLineOn(false, s);
-    expect(loadLineOn(s)).toBe(false);
-    saveLineOn(true, s);
-    expect(loadLineOn(s)).toBe(true);
+    expect(loadOn('line', s)).toBe(true);
+    saveOn('line', false, s);
+    expect(loadOn('line', s)).toBe(false);
+    saveOn('line', true, s);
+    expect(loadOn('line', s)).toBe(true);
   });
 
   it('does not mind a browser that will not remember anything', () => {
@@ -116,8 +116,8 @@ describe('remembering whether you want it', () => {
       getItem() { throw new Error('denied'); },
       setItem() { throw new Error('denied'); },
     };
-    expect(loadLineOn(hostile)).toBe(true);
-    expect(() => saveLineOn(false, hostile)).not.toThrow();
-    expect(loadLineOn(null)).toBe(true);
+    expect(loadOn('line', hostile)).toBe(true);
+    expect(() => saveOn('line', false, hostile)).not.toThrow();
+    expect(loadOn('line', null)).toBe(true);
   });
 });

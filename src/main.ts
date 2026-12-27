@@ -11,10 +11,11 @@ import type { Bang } from './render/exhaust';
 import { GameView } from './render/view';
 import { askedWeather } from './render/weather';
 import { GameAudio } from './audio/audio';
+import { assist } from './input/assist';
 import { InputManager, type AttackSide } from './input/input';
 import { Hud } from './ui/hud';
 import { Screens, type LinkTrouble, type StartOptions } from './ui/screens';
-import { LineSetting } from './ui/linesetting';
+import { Setting } from './ui/settings';
 import { isBoosting, isRiding } from './sim/racer';
 import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
@@ -181,7 +182,8 @@ class Game {
   private readonly input = new InputManager();
   private readonly hud = new Hud();
   private readonly screens: Screens;
-  private readonly line = new LineSetting((on) => this.view?.setRacingLine(on));
+  private readonly line = new Setting('line', (on) => this.view?.setRacingLine(on));
+  private readonly brakes = new Setting('brakes');
 
   private mode: Mode = 'boot';
   private readonly between = new Between();
@@ -851,7 +853,11 @@ class Game {
     // Nobody else in the room is watching it slowly.
     const dt = this.online ? real : real * (this.view?.pace ?? 1);
 
-    const input = this.input.sample();
+    const held = this.input.sample();
+    // What is held, and what is made of it: see assist.ts.
+    const input = this.mode === 'racing' && this.world.state === 'racing'
+      ? assist(held, this.world.localRacer, this.world.track, { brakes: this.brakes.on })
+      : held;
     this.lastInput = input;
 
     // Heartbeats run whatever the game is doing, so a link is measured in the
@@ -883,7 +889,7 @@ class Game {
         this.view?.render(dt, input, this.intro?.between ?? this.between, real);
       }
       if (this.mode === 'racing') {
-        this.hud.update(this.world, dt);
+        this.hud.update(this.world, dt, input.brake > held.brake + 0.05);
       } else if (this.mode === 'over') {
         this.readEpitaph();
         this.refreshResults();
