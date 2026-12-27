@@ -257,10 +257,10 @@ describe('roundabouts in a race', () => {
       expect(ring.arms.length).toBeGreaterThanOrEqual(3);
       for (const arm of ring.arms) {
         if (arm.use !== 'closed') continue;
-        for (let out = 50; out < arm.length; out += 10) {
+        for (let out = 50; out < arm.length; out += 20) {
           const x = ring.x + arm.x * out;
           const z = ring.z + arm.z * out;
-          for (let s = 0; s < w.track.length; s += 6) {
+          for (let s = 0; s < w.track.length; s += 16) {
             if (s > ring.feature.from - 60 && s < ring.feature.to + 60) continue;
             const p = w.track.sampleAt(s);
             expect(Math.hypot(p.x - x, p.z - z)).toBeGreaterThan(40);

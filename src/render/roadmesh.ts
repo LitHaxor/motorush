@@ -13,7 +13,7 @@ import { applyPbr, type GroundTextures } from './assets';
 import { soak, type Soaking } from './weather';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type ElevateFn, type Ground } from './ground';
-import { onRing } from './groundworks';
+import { mouthHalf, onRing } from './groundworks';
 import { makePatchTexture, patchGround, PATCH_TINTS } from './groundpatches';
 import type { BiomeSegment } from '../sim/biomes';
 
@@ -138,6 +138,15 @@ export function between(
 export const elsewhere = (track: Track, sign: number): { from: number; to: number }[] =>
   track.rings.map(({ enter, leave }) => (sign < 0
     ? { from: enter - ROUNDABOUT.going, to: leave + ROUNDABOUT.going } : { from: enter, to: leave }));
+
+/** The same for the verge alone, which also stops wherever a street comes in. */
+export const vergeless = (track: Track, sign: number): { from: number; to: number }[] => [
+  ...elsewhere(track, sign),
+  ...track.junctions.filter(({ feature }) => feature.cross!.includes(sign > 0 ? 1 : -1)).map((j) => {
+    const half = mouthHalf(j);
+    return { from: j.feature.at - half, to: j.feature.at + half };
+  }),
+];
 
 /** What the road and its verges are made of, for whatever else is built of the same. */
 export interface RoadMaterials {
@@ -297,7 +306,7 @@ export function buildRoad(
     const bands: Band[] = sign < 0
       ? [{ lateral: outer, u: 0 }, { lateral: inner, u: 1 }]
       : [{ lateral: inner, u: 0 }, { lateral: outer, u: 1 }];
-    for (const { from, to } of laid(sign)) {
+    for (const { from, to } of between(-START_RUNUP, track.length, vergeless(track, sign))) {
       const geo = ribbonGeometry(track, bands, 8, () => -0.025, SPLIT_STEP, from, to);
       const mesh = new THREE.Mesh(geo, dirtMat);
       mesh.receiveShadow = true;
@@ -407,7 +416,7 @@ export function buildRoad(
     side: THREE.DoubleSide,
   });
   for (const sign of [-1, 1]) {
-    for (const { from, to } of laid(sign)) {
+    for (const { from, to } of between(-START_RUNUP, track.length, vergeless(track, sign))) {
       const geo = railGeometry(track, (s) => sign * track.limitAt(s, sign), 0.42, 0.95, SPLIT_STEP, from, to);
       const rail = new THREE.Mesh(geo, railMat);
       // The posts cast; the rail does not. It has no thickness, so what it throws
@@ -495,7 +504,7 @@ export function buildPavements(
       const bands: Band[] = sign < 0
         ? [{ lateral: outer, u: 1 }, { lateral: inner, u: 0 }]
         : [{ lateral: inner, u: 0 }, { lateral: outer, u: 1 }];
-      for (const { from, to } of between(start, end, elsewhere(track, sign))) {
+      for (const { from, to } of between(start, end, vergeless(track, sign))) {
         const geo = ribbonGeometry(
           track, withKerbFaces(bands, -(KERB + 0.03)), WIDTH, () => KERB, 2, from, to,
         );

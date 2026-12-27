@@ -11,27 +11,20 @@ import { makeRng } from '../sim/mathx';
 import { ROUNDABOUT } from '../sim/roundabout';
 import type { Ring, Track } from '../sim/track';
 import type { Ground } from './ground';
-import { sideHalf } from './groundworks';
+import { inTown, sideHalf, VERGE } from './groundworks';
 import { CONCRETE_TILE, SETTS_TILE, type Masonry } from './masonry';
 import {
   between, dashes, drawn, filled, KERB, kerbSection, moved, painted, type Spot, type Works,
 } from './paving';
+import {
+  ASPHALT_TILE, barrier, fence, GRAVEL_TILE, PAINT, PAVING_TILE, RAIL_OUT, RED, RISER, tinted, UNDER,
+} from './closures';
 import type { PlantSpot } from './plants';
 import type { RoadMaterials } from './roadmesh';
 import type { SignYard } from './roadsigns';
 import { chevronFace, giveWayFace, keepRightFace } from './signfaces';
 
-/** A hair under our own tarmac, which is laid over the top of it. */
-const UNDER = -0.012;
-const PAINT = 0.014;
-const ASPHALT_TILE = 18;
-/** The gravel's texture is stretched for the shoulders; this squares it up again. */
-const GRAVEL_TILE = [3.6, 14.4] as const;
 const LAWN_TILE = 40;
-const PAVING_TILE = 8;
-const RAIL_OUT = 4.5;
-const VERGE_WIDE = 5.1;
-const PAVEMENT_WIDE = 8;
 /** Kerb of the middle island, just past where a bike is stopped. */
 const islandRadius = (ring: Ring): number =>
   ring.radius - ROUNDABOUT.inside - ROUNDABOUT.kerb - 0.08;
@@ -87,8 +80,8 @@ export interface RoundaboutKit {
 }
 
 export interface RoundaboutMaterials {
-  red: THREE.Material;
-  white: THREE.Material;
+  /** Barriers, coloured by the shape rather than by the material. */
+  plastic: THREE.Material;
   bronze: THREE.Material;
   rust: THREE.Material;
   pool: THREE.Material;
@@ -97,8 +90,7 @@ export interface RoundaboutMaterials {
 
 export function roundaboutMaterials(disposables: { dispose(): void }[]): RoundaboutMaterials {
   const made = {
-    red: new THREE.MeshStandardMaterial({ color: 0xa81d16, roughness: 0.5 }),
-    white: new THREE.MeshStandardMaterial({ color: 0xcfcdc6, roughness: 0.5 }),
+    plastic: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
     bronze: new THREE.MeshStandardMaterial({ color: 0x4d3a24, roughness: 0.45, metalness: 0.85 }),
     rust: new THREE.MeshStandardMaterial({ color: 0x7c4327, roughness: 0.78, metalness: 0.45 }),
     pool: new THREE.MeshStandardMaterial({ color: 0x12292c, roughness: 0.06, metalness: 0.1 }),
@@ -119,7 +111,7 @@ function sized(geo: THREE.BufferGeometry, across: number, up: number): THREE.Buf
 
 export function buildRoundabout(kit: RoundaboutKit, ring: Ring): void {
   const { track, ground, road, masonry, works, yard } = kit;
-  const town = ring.feature.biome === 'city' || ring.feature.biome === 'village';
+  const town = inTown(ring);
   const outside = ring.radius + track.halfWidth;
 
   const heightOn = (arm: Arm, u: number): number => {
@@ -215,12 +207,16 @@ export function buildRoundabout(kit: RoundaboutKit, ring: Ring): void {
 
     if (town) {
       works.add(masonry.concrete, drawn(kerb, kerbSection(0.16), CONCRETE_TILE));
-      const flags = taper.map((t) => 0.2 + (PAVEMENT_WIDE - 0.2) * Math.max(0.42, t));
+      const flags = taper.map((t) => 0.2 + (VERGE.pavement - 0.2) * Math.max(0.42, t));
       works.add(masonry.paving, between(moved(kerb, 0.2, false, 0.158), moved(kerb, flags, false, 0.158), PAVING_TILE));
-      works.add(masonry.concrete, drawn(moved(kerb, flags), [[0, 0.158], [0, -0.5]], CONCRETE_TILE));
+      const back = moved(kerb, flags);
+      works.add(masonry.concrete, drawn(back, RISER, CONCRETE_TILE));
+      for (const end of [[kerb[0]!, back[0]!], [back.at(-1)!, kerb.at(-1)!]]) {
+        works.add(masonry.concrete, drawn(end, RISER, CONCRETE_TILE));
+      }
     } else {
       works.add(road.gravel, between(
-        moved(kerb, -0.3, false, -0.025), moved(kerb, taper.map((t) => VERGE_WIDE * t), false, -0.025), GRAVEL_TILE,
+        moved(kerb, -0.3, false, -0.025), moved(kerb, taper.map((t) => VERGE.gravel * t), false, -0.025), GRAVEL_TILE,
       ));
     }
 
@@ -252,7 +248,7 @@ export function buildRoundabout(kit: RoundaboutKit, ring: Ring): void {
       yard.worldPole(at, 1.7);
     }
     const give = place(arm, [ring.reach + 1, 9 + ROUNDABOUT.splitter + 1.1], 1);
-    yard.world('give-way', giveWayFace, { ...give, y: give.y + 2.35, facing: heading }, 1.05, 0.95);
+    yard.world('give-way', giveWayFace, { ...give, y: give.y + 2.35, facing: heading }, 1.05, 0.95, 'triangle');
     yard.worldPole(give, 2.7);
   }
   for (const arm of ring.arms) if (arm.use === 'closed') closeOff(kit, ring, arm, halves.get(arm)!, place, round);
@@ -269,42 +265,6 @@ export function buildRoundabout(kit: RoundaboutKit, ring: Ring): void {
       }
     }
   }
-}
-
-/** A rail on posts along a line, matching the one the road has. */
-function fence(works: Works, rail: THREE.Material, steel: THREE.Material, line: readonly Spot[]): void {
-  const position: number[] = [];
-  const uv: number[] = [];
-  const index: number[] = [];
-  let along = 0;
-  let nextPost = 0;
-  line.forEach((p, i) => {
-    const q = line[i - 1];
-    if (q) {
-      const gap = Math.hypot(p.x - q.x, p.z - q.z);
-      const facing = Math.atan2(p.x - q.x, p.z - q.z);
-      while (nextPost <= along + gap) {
-        const t = gap ? (nextPost - along) / gap : 0;
-        const post = new THREE.BoxGeometry(0.14, 1, 0.14);
-        post.rotateY(facing);
-        post.translate(q.x + (p.x - q.x) * t, q.y + (p.y - q.y) * t + 0.42, q.z + (p.z - q.z) * t);
-        works.add(steel, post, true);
-        nextPost += 4;
-      }
-      along += gap;
-      const k = (i - 1) * 2;
-      index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-    }
-    position.push(p.x, p.y + 0.42, p.z, p.x, p.y + 0.95, p.z);
-    uv.push(0, along / 4, 1, along / 4);
-  });
-  if (line.length < 2) return;
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(index);
-  geo.computeVertexNormals();
-  works.add(rail, geo);
 }
 
 type Place = (arm: Arm, at: Local, hand: number, up?: number) => Spot;
@@ -332,7 +292,7 @@ function buildSplitter(
 
   const at = place(arm, [first[0] - 1.1, 0], 1);
   const facing = Math.atan2(arm.x, arm.z);
-  yard.world('keep-right', keepRightFace, { ...at, y: at.y + 1.25, facing }, 0.8, 0.8);
+  yard.world('keep-right', keepRightFace, { ...at, y: at.y + 1.25, facing }, 0.8, 0.8, 'disc');
   yard.worldPole(at, 1.6);
 }
 
@@ -357,20 +317,8 @@ function closeOff(
     const body = barrier();
     body.rotateY(Math.atan2(arm.x, arm.z) + angle);
     body.translate(at.x, at.y, at.z);
-    works.add(i % 2 ? extra.white : extra.red, body, true);
+    works.add(extra.plastic, i % 2 ? body : tinted(body, RED), true);
   }
-}
-
-/** A water-filled road barrier, two metres long. */
-function barrier(): THREE.BufferGeometry {
-  const shape = new THREE.Shape([
-    [-0.29, 0], [0.29, 0], [0.29, 0.16], [0.17, 0.42], [0.13, 0.86], [0.09, 0.9], [-0.09, 0.9], [-0.13, 0.86],
-    [-0.17, 0.42], [-0.29, 0.16],
-  ].map(([x, y]) => new THREE.Vector2(x, y)));
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: 1.98, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1 });
-  geo.translate(0, 0, -0.99);
-  geo.rotateY(Math.PI / 2);
-  return geo;
 }
 
 // ---------------------------------------------------------------- the middle
@@ -450,7 +398,7 @@ function buildIsland(
   }
 }
 
-/** Planting on the island, for the wood to grow with the rest. */
+/** Planting on the islands and at the ends of side roads, to grow with the rest of the wood. */
 export function islandPlants(track: Track, ground: Ground): PlantSpot[] {
   const out: PlantSpot[] = [];
   for (const ring of track.rings) {
@@ -465,19 +413,19 @@ export function islandPlants(track: Track, ground: Ground): PlantSpot[] {
         height: rng.range(4.2, 7), rot: rng() * Math.PI * 2, species: 'bush', pick: rng(), tint: rng.range(0.85, 1.15),
       });
     }
-    // The ends of the side roads, where they go over the rise and out of sight.
-    if (ring.feature.biome === 'city') continue;
-    for (const { ring: of, arm, heightAt } of ground.sides) {
-      if (of !== ring) continue;
-      for (let k = 0; k < 9; k++) {
-        const u = arm.length + rng.range(-4, 14);
-        const v = (k - 4) * 3.4 + rng.range(-1, 1);
-        out.push({
-          at: new THREE.Vector3(ring.x + arm.x * u + arm.z * v, heightAt(u) - 0.2, ring.z + arm.z * u - arm.x * v),
-          height: rng.range(9, 15), rot: rng() * Math.PI * 2, species: rng.pick(['oak', 'broadleaf', 'conifer'] as const),
-          pick: rng(), tint: rng.range(0.8, 1.1),
-        });
-      }
+  }
+  // The ends of the side roads, where they go over the rise and out of sight.
+  for (const { site, arm, heightAt } of ground.sides) {
+    if (site.feature.biome === 'city') continue;
+    const rng = makeRng((track.seed ^ Math.imul(Math.round(site.x * 3 + arm.x * 7), 0x9e3779b1)) >>> 0);
+    for (let k = 0; k < 9; k++) {
+      const u = arm.length + rng.range(-4, 14);
+      const v = (k - 4) * 3.4 + rng.range(-1, 1);
+      out.push({
+        at: new THREE.Vector3(site.x + arm.x * u + arm.z * v, heightAt(u) - 0.2, site.z + arm.z * u - arm.x * v),
+        height: rng.range(9, 15), rot: rng() * Math.PI * 2, species: rng.pick(['oak', 'broadleaf', 'conifer'] as const),
+        pick: rng(), tint: rng.range(0.8, 1.1),
+      });
     }
   }
   return out;

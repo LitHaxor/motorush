@@ -16,7 +16,7 @@ import { makeNoise, type Noise } from './noise';
 import type { TrackSample } from './types';
 import { blendAt, type BiomeSegment, type DividedSection } from './biomes';
 import { layer, OwnGround, smoothstep } from './centreline';
-import { layOut, levelled, type RoadFeature } from './features';
+import { JUNCTION, layOut, levelled, type RoadFeature } from './features';
 import { carried, exitArm, farSweep, lanesThrough, laneThrough, ROUNDABOUT, type Lanes } from './roundabout';
 import { Pace } from './pace';
 
@@ -51,25 +51,34 @@ export interface TrackOptions {
 }
 
 const TMP: TrackSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+// Filled in and read back at once, sixty times a second for everybody.
+const LANES: Lanes = { inner: 0, outer: 0, other: 1 };
+const LANES_AHEAD: Lanes = { inner: 0, outer: 0, other: 1 };
 
-/** A roundabout as it lies on the ground, once the road has been laid out. */
-export interface Ring {
+/** Somewhere other roads meet ours, as it lies on the ground. */
+export interface Site {
   feature: RoadFeature;
-  /** Middle of it, and the height of the ring. */
+  /** Middle of it, and how high it is. All of it is level. */
   x: number;
   y: number;
   z: number;
+  /** From the middle out to where the arms have opened into it. */
+  reach: number;
+  /** Unit vectors outward along each arm there is, and which it is. */
+  arms: { x: number; z: number; use: 'in' | 'out' | 'closed'; length: number }[];
+}
+
+/** A cross street. Its arms are to our right and to our left, if it has both. */
+export type Junction = Site;
+
+export interface Ring extends Site {
   /** Radius where the route's own zero runs. */
   radius: number;
-  /** From the middle out to where the arms start to open into it. */
-  reach: number;
   /** Where the way in starts to bend, meets the ring, leaves it, and is straight again. */
   enter: number;
   on: number;
   off: number;
   leave: number;
-  /** Unit vectors outward along each arm there is, and which it is. */
-  arms: { x: number; z: number; use: 'in' | 'out' | 'closed'; length: number }[];
 }
 
 /** Somewhere built on: a bar with round ends, or a disc if it has no length. */
@@ -116,6 +125,10 @@ export class Track {
 
   /** Roundabouts, in order. */
   readonly rings: readonly Ring[];
+  /** Cross streets, in order. */
+  readonly junctions: readonly Junction[];
+  /** Everywhere other roads meet ours. */
+  readonly sites: readonly Site[];
   /** Ground taken up by something other than this road. Nothing may stand there. */
   readonly plots: Plot[] = [];
 
@@ -173,6 +186,13 @@ export class Track {
     for (let i = 0; i < this.count; i++) this.ys[i] = this.elevation(i * step);
 
     this.rings = features.filter((f) => f.ring).map((f) => this.layRing(f));
+    this.junctions = features.filter((f) => f.cross).map((f) => this.layJunction(f));
+    this.sites = [...this.rings, ...this.junctions];
+    for (const { x, z, arms } of this.junctions) {
+      for (const arm of arms) {
+        this.plots.push({ x, z, dx: arm.x, dz: arm.z, length: arm.length, half: ROUNDABOUT.arm });
+      }
+    }
     for (const { x, z, radius, reach, arms } of this.rings) {
       this.plots.push({ x, z, dx: 0, dz: 0, length: 0, half: radius + this.halfWidth });
       for (const arm of arms) {
@@ -215,6 +235,26 @@ export class Track {
       reach: Math.sqrt((this.xs[back] - x) ** 2 + (this.zs[back] - z) ** 2),
       enter: entry.from, on: round.from, off: round.to, leave: exit.to,
     };
+  }
+
+  private layJunction(f: RoadFeature): Junction {
+    const i = Math.round(f.at / this.step);
+    const x = this.xs[i];
+    const z = this.zs[i];
+    return {
+      feature: f, x, z, y: this.ys[i], reach: this.halfWidth + JUNCTION.corner,
+      arms: f.cross!.map((side) => {
+        const ax = -this.dz[i] * side;
+        const az = this.dx[i] * side;
+        return { x: ax, z: az, use: 'closed', length: this.openGround(x, z, ax, az, f) };
+      }),
+    };
+  }
+
+  /** The cross street whose mouth or crossings are at `s`, if there is one. */
+  junctionAt(s: number, within = 16): Junction | null {
+    for (const j of this.junctions) if (Math.abs(j.feature.at - s) < within) return j;
+    return null;
   }
 
   /** How far a side road can run from here before it is near our road again. */
@@ -270,14 +310,14 @@ export class Track {
   }
 
   /** What is left of the road at a roundabout, or null where it is all there. */
-  private lanes(s: number): Lanes | null {
+  private lanes(s: number, out = LANES): Lanes | null {
     const ring = this.ringAt(s);
-    return ring && lanesThrough(ring.feature.arcs, s);
+    return ring && lanesThrough(ring.feature.arcs, s, out);
   }
 
   /** Whether both kerbs run along beside the road here, to walk on and cross from. */
   walkable(s: number): boolean {
-    return !this.ringAt(s) && Math.abs(this.curvatureAt(s)) < 0.012;
+    return !this.ringAt(s) && !this.junctionAt(s) && Math.abs(this.curvatureAt(s)) < 0.012;
   }
 
   /** Whether the other half of the road is somewhere else entirely. */
@@ -304,49 +344,57 @@ export class Track {
    * The way in is our own reflected in the arm it is on, and so is the way
    * out; between them it follows the ring.
    */
-  oncoming(s: number, lateral: number): TrackSample | null {
+  oncoming(
+    s: number, lateral: number,
+    out: TrackSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 },
+  ): TrackSample | null {
     const ring = this.ringAt(s);
     if (!ring || s <= ring.enter || s >= ring.leave) return null;
-    const mirrored = (at: number, arm: { x: number; z: number }): TrackSample => {
-      const p = this.toWorld(at, -lateral);
-      const dx = p.x - ring.x;
-      const dz = p.z - ring.z;
-      const twice = 2 * (dx * arm.x + dz * arm.z);
-      const fx = -Math.sin(p.heading);
-      const fz = -Math.cos(p.heading);
-      const back = 2 * (fx * arm.x + fz * arm.z);
-      // Coming, not going.
-      const hx = -(back * arm.x - fx);
-      const hz = -(back * arm.z - fz);
-      return {
-        x: ring.x + twice * arm.x - dx, y: p.y, z: ring.z + twice * arm.z - dz,
-        heading: Math.atan2(-hx, -hz), curvature: 0,
-      };
-    };
-    const arm = (use: 'in' | 'out') => ring.arms.find((a) => a.use === use)!;
-    if (s <= ring.on) return mirrored(s, arm('in'));
-    if (s >= ring.off) return mirrored(s, arm('out'));
-    const first = mirrored(ring.on, arm('in'));
-    const last = mirrored(ring.off, arm('out'));
-    const from = Math.atan2(first.z - ring.z, first.x - ring.x);
-    const to = Math.atan2(last.z - ring.z, last.x - ring.x);
+    if (s <= ring.on) return this.mirrored(ring, 'in', s, lateral, out);
+    if (s >= ring.off) return this.mirrored(ring, 'out', s, lateral, out);
+    this.mirrored(ring, 'in', ring.on, lateral, out);
+    const from = Math.atan2(out.z - ring.z, out.x - ring.x);
+    const first = Math.hypot(out.x - ring.x, out.z - ring.z);
+    this.mirrored(ring, 'out', ring.off, lateral, out);
+    const to = Math.atan2(out.z - ring.z, out.x - ring.x);
+    const last = Math.hypot(out.x - ring.x, out.z - ring.z);
     const { feature: f } = ring;
     const share = (s - ring.on) / (ring.off - ring.on);
-    const reach = Math.hypot(first.x - ring.x, first.z - ring.z) * (1 - share)
-      + Math.hypot(last.x - ring.x, last.z - ring.z) * share;
+    const reach = first * (1 - share) + last * share;
     // Angles here run clockwise seen from above, and going on up the road from
     // the way in is going round that way on this side. How far is known; what
     // it is out by, from there being no perfect circles, is taken up as it goes.
     const sweep = farSweep(f.ring!.swing, f.ring!.way);
-    const out = Math.sin(to - from - sweep);
-    const angle = from + share * (sweep + out);
+    const angle = from + share * (sweep + Math.sin(to - from - sweep));
     const x = Math.cos(angle);
     const z = Math.sin(angle);
-    return {
-      x: ring.x + x * reach, y: ring.y, z: ring.z + z * reach,
-      // Round to the left, with the middle on the left hand.
-      heading: Math.atan2(-z, x), curvature: 1 / reach,
-    };
+    out.x = ring.x + x * reach;
+    out.y = ring.y;
+    out.z = ring.z + z * reach;
+    // Round to the left, with the middle on the left hand.
+    out.heading = Math.atan2(-z, x);
+    out.curvature = 1 / reach;
+    return out;
+  }
+
+  /** Our own way in or out at `at`, reflected in its arm, coming instead of going. */
+  private mirrored(
+    ring: Ring, use: 'in' | 'out', at: number, lateral: number, out: TrackSample,
+  ): TrackSample {
+    let arm = ring.arms[0]!;
+    for (const a of ring.arms) if (a.use === use) arm = a;
+    const p = this.toWorld(at, -lateral, out);
+    const dx = p.x - ring.x;
+    const dz = p.z - ring.z;
+    const twice = 2 * (dx * arm.x + dz * arm.z);
+    const fx = -Math.sin(p.heading);
+    const fz = -Math.cos(p.heading);
+    const back = 2 * (fx * arm.x + fz * arm.z);
+    out.x = ring.x + twice * arm.x - dx;
+    out.z = ring.z + twice * arm.z - dz;
+    out.heading = Math.atan2(back * arm.x - fx, back * arm.z - fz);
+    out.curvature = 0;
+    return out;
   }
 
   /**
@@ -355,7 +403,7 @@ export class Track {
    */
   carry(from: number, to: number, lateral: number): number {
     const was = this.lanes(from);
-    const is = this.lanes(to);
+    const is = this.lanes(to, LANES_AHEAD);
     if (was && is) return carried(lateral, was, is) - lateral;
     const spread = this.medianAt(to) - this.medianAt(from);
     return spread === 0 ? 0 : Math.sign(lateral || 1) * spread;

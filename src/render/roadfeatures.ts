@@ -1,23 +1,28 @@
-// Everything built because of what the road is doing: roundabouts, the boards
-// round a corner, and the warning before either.
+// Everything built because of what the road is doing: roundabouts, cross streets,
+// the boards round a corner, and the warning before any of them.
 //
 // One group for each feature, hidden as a whole once the fog has it.
 
 import * as THREE from 'three';
 import type { RoadFeature } from '../sim/features';
 import type { Track } from '../sim/track';
+import { hideFromMirror, UNREFLECTED } from './water';
 import type { DistanceCull } from './cull';
 import type { Ground } from './ground';
+import { inTown } from './groundworks';
+import { buildJunction, junctionMaterials } from './junctions';
 import { makeMasonry, type MasonryTextures } from './masonry';
 import { Works } from './paving';
 import type { RoadMaterials } from './roadmesh';
-import { SignYard } from './roadsigns';
+import { Prints, SignYard } from './roadsigns';
 import { buildRoundabout, roundaboutMaterials } from './roundabouts';
 import { chevronFace, roundaboutBoard, speedPlate, warningFace } from './signfaces';
 
 export interface FeatureHandle {
   group: THREE.Group;
   cull: DistanceCull;
+  /** Put everything on the graphics card now, so none of it goes up mid-race. */
+  prepare(renderer: THREE.WebGLRenderer): void;
   dispose(): void;
 }
 
@@ -33,12 +38,13 @@ function advised(track: Track, from: number, to: number): number {
   return Math.floor((slowest * 3.6) / 10) * 10;
 }
 
-/** A diamond with a speed under it, on both sides so traffic cannot hide it. */
-function warn(yard: SignYard, track: Track, s: number, name: string, face: () => THREE.Texture, kmh: number): void {
+/** A diamond, with a speed under it if there is one, on both sides so traffic cannot hide it. */
+function warn(yard: SignYard, track: Track, s: number, name: string, face: () => THREE.Texture, kmh?: number): void {
   for (const side of [-1, 1]) {
     const lateral = side * (track.limitAt(s, side) + 0.7);
     yard.pole(s, lateral, 3.9);
-    yard.add(name, face, { s, lateral, height: 3.2, width: 1.75, tall: 1.75 });
+    yard.add(`warn-${name}`, face, { s, lateral, height: 3.2, width: 1.75, tall: 1.75 }, 'diamond');
+    if (!kmh) continue;
     yard.add(`${kmh}`, () => speedPlate(kmh), { s, lateral, height: 1.9, width: 0.85, tall: 0.85 });
   }
 }
@@ -89,11 +95,13 @@ export function buildRoadFeatures(
   const parts: { group: THREE.Group; x: number; z: number; reach: number }[] = [];
   const masonry = makeMasonry(textures);
   disposables.push(masonry);
-  const extra = roundaboutMaterials(disposables);
+  const extra = { ...roundaboutMaterials(disposables), ...junctionMaterials(disposables) };
+  const prints = new Prints();
+  disposables.push(prints);
 
   for (const f of track.features) {
     const part = new THREE.Group();
-    const yard = new SignYard(track);
+    const yard = new SignYard(track, prints);
     if (f.kind === 'turn') buildTurn(track, f, yard);
     const ring = track.rings.find((r) => r.feature === f);
     if (ring) {
@@ -102,19 +110,73 @@ export function buildRoadFeatures(
       buildRoundabout({ track, ground, road, masonry, works, yard, extra }, ring);
       part.add(...works.build(disposables));
     }
+    const junction = track.junctions.find((j) => j.feature === f);
+    if (junction) {
+      const works = new Works();
+      const what = inTown(junction) ? 'signals' : f.cross!.length > 1 ? 'cross' : f.cross![0]! > 0 ? 'from-right' : 'from-left';
+      warn(yard, track, f.at - WARNED, what, () => warningFace(what));
+      buildJunction({ track, ground, road, masonry, works, yard, extra }, junction);
+      part.add(...works.build(disposables));
+    }
     part.add(...yard.build(disposables));
     group.add(part);
     const mid = track.sampleAt(f.at);
     parts.push({ group: part, x: mid.x, z: mid.z, reach: f.to - f.from });
   }
 
+  // Small, low, and a long way from any water worth the name.
+  hideFromMirror(group);
+
   return {
     group,
     cull(x, z, radius) {
-      for (const p of parts) p.group.visible = Math.hypot(p.x - x, p.z - z) < radius + p.reach;
+      for (const p of parts) {
+        const dx = p.x - x;
+        const dz = p.z - z;
+        const limit = radius + p.reach;
+        p.group.visible = dx * dx + dz * dz < limit * limit;
+      }
+    },
+    prepare(renderer) {
+      for (const map of prints.textures) renderer.initTexture(map);
+      upload(renderer, group);
     },
     dispose() {
       for (const d of disposables) d.dispose();
     },
   };
+}
+
+/**
+ * Draw a thing once where nobody will see it, all of it, whichever way the
+ * camera is looking. A shape goes to the graphics card the first time it is
+ * drawn, and the first time ought not to be when it comes over the horizon.
+ */
+function upload(renderer: THREE.WebGLRenderer, group: THREE.Group): void {
+  const scene = new THREE.Scene();
+  scene.overrideMaterial = new THREE.MeshBasicMaterial();
+  const parent = group.parent;
+  const target = new THREE.WebGLRenderTarget(1, 1);
+  const camera = new THREE.OrthographicCamera();
+  camera.layers.enable(UNREFLECTED);
+  const seen: THREE.Object3D[] = [];
+  group.traverse((o) => {
+    if (o.frustumCulled) seen.push(o);
+    o.frustumCulled = false;
+  });
+  const hidden = group.children.filter((c) => !c.visible);
+  for (const c of hidden) c.visible = true;
+  scene.add(group);
+  const before = renderer.getRenderTarget();
+  const shadows = renderer.shadowMap.autoUpdate;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.setRenderTarget(target);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(before);
+  renderer.shadowMap.autoUpdate = shadows;
+  for (const o of seen) o.frustumCulled = true;
+  for (const c of hidden) c.visible = false;
+  if (parent) parent.add(group);
+  scene.overrideMaterial.dispose();
+  target.dispose();
 }

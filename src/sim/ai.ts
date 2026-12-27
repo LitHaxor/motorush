@@ -127,10 +127,10 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
     (track.pace.speedAt(r.s + r.speed * 0.5) - CORNER_PACE[0]) / (CORNER_PACE[1] - CORNER_PACE[0]),
   );
   const line = track.pace.lineAt(r.s + r.speed * 0.35);
-  const lanes = LANE_CANDIDATES.map((base) => track.laneAt(base, r.s));
-  if (cornering > 0) lanes.push(line);
+  const usual = LANE_CANDIDATES.length;
 
-  for (const cand of lanes) {
+  for (let i = 0; i < usual + (cornering > 0 ? 1 : 0); i++) {
+    const cand = i < usual ? track.laneAt(LANE_CANDIDATES[i], r.s) : line;
     if (cand > track.edgeAt(r.s, 1) - 1.2 || -cand > track.edgeAt(r.s, -1) - 1.2) continue;
     if (median > 0 && Math.abs(cand) < median + 1.2) continue;
     if (committed !== 0 && Math.sign(cand) !== committed && Math.abs(cand) > 0.5) continue;

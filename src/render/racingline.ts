@@ -42,9 +42,8 @@ export function lineColour(speed: number, pace: number, out = new THREE.Color())
 
 /** How solid it is this far ahead: nothing at the wheel, nothing at the horizon. */
 export function lineFade(ahead: number): number {
-  const [a, b] = LINE.near;
-  const [c, d] = LINE.far;
-  return clamp((ahead - a) / (b - a), 0, 1) * clamp((d - ahead) / (d - c), 0, 1);
+  const { near, far } = LINE;
+  return clamp((ahead - near[0]) / (near[1] - near[0]), 0, 1) * clamp((far[1] - ahead) / (far[1] - far[0]), 0, 1);
 }
 
 const ROWS = Math.ceil(LINE.far[1] / LINE.row) + 1;
@@ -138,20 +137,30 @@ export class RacingLine {
     const { p, colour } = this;
     // Whole rows, so a chevron keeps its place on the road as you come up to it.
     const first = Math.ceil((rider.s + LINE.near[0]) / LINE.row) * LINE.row;
+    const { at, uv, tint } = this;
     for (let r = 0; r < ROWS; r++) {
       const s = first + r * LINE.row;
       const lateral = pace.lineAt(s);
       lineColour(rider.speed, pace.speedAt(s), colour);
       const fade = lineFade(s - rider.s);
-      for (const side of [0, 1]) {
-        const i = r * 2 + side;
-        track.toWorld(s, lateral + (side ? LINE.halfWidth : -LINE.halfWidth), p);
-        this.at.set([p.x, p.y + 0.03, p.z], i * 3);
-        this.uv.set([side ? 1 : -1, s / LINE.chevron], i * 2);
-        this.tint.set([colour.r, colour.g, colour.b, fade], i * 4);
+      for (let i = r * 2; i < r * 2 + 2; i++) {
+        const side = i % 2 ? 1 : -1;
+        track.toWorld(s, lateral + side * LINE.halfWidth, p);
+        at[i * 3] = p.x;
+        at[i * 3 + 1] = p.y + 0.03;
+        at[i * 3 + 2] = p.z;
+        uv[i * 2] = side;
+        uv[i * 2 + 1] = s / LINE.chevron;
+        tint[i * 4] = colour.r;
+        tint[i * 4 + 1] = colour.g;
+        tint[i * 4 + 2] = colour.b;
+        tint[i * 4 + 3] = fade;
       }
     }
-    for (const name of ['position', 'uv', 'tint']) this.mesh.geometry.getAttribute(name).needsUpdate = true;
+    const { position, uv: along, tint: tinted } = this.mesh.geometry.attributes;
+    position!.needsUpdate = true;
+    along!.needsUpdate = true;
+    tinted!.needsUpdate = true;
   }
 
   dispose(): void {

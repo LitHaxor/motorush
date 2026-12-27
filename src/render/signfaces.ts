@@ -84,7 +84,7 @@ function arrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, size: nu
   ctx.restore();
 }
 
-export type Warning = 'left' | 'right' | 'round';
+export type Warning = 'left' | 'right' | 'round' | 'cross' | 'from-left' | 'from-right' | 'signals';
 
 /** A yellow diamond with what is coming on it. */
 export const warningFace = (what: Warning): THREE.CanvasTexture => face(384, 384, (ctx, w, h) => {
@@ -111,6 +111,32 @@ export const warningFace = (what: Warning): THREE.CanvasTexture => face(384, 384
       const tip = from - Math.PI * 0.5;
       arrowHead(ctx, mid + Math.cos(tip) * r, h / 2 + Math.sin(tip) * r, w * 0.07, tip - Math.PI / 2);
     }
+    return;
+  }
+  if (what === 'signals') {
+    ctx.beginPath();
+    ctx.roundRect(mid - w * 0.09, h * 0.27, w * 0.18, h * 0.46, w * 0.03);
+    ctx.fill();
+    [RED, YELLOW, '#12a150'].forEach((colour, i) => {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      ctx.arc(mid, h * (0.35 + i * 0.15), w * 0.052, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    return;
+  }
+  if (what !== 'left' && what !== 'right') {
+    // A plan of it: ours the thick one, going straight on.
+    const bar = (x0: number, y0: number, x1: number, y1: number): void => {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    };
+    ctx.lineWidth = w * 0.1;
+    bar(mid, h * 0.76, mid, h * 0.24);
+    ctx.lineWidth = w * 0.065;
+    bar(what === 'from-right' ? mid : w * 0.27, h * 0.5, what === 'from-left' ? mid : w * 0.73, h * 0.5);
     return;
   }
   const way = what === 'left' ? -1 : 1;
@@ -166,6 +192,25 @@ export const giveWayFace = (): THREE.CanvasTexture => face(288, 256, (ctx, w, h)
   };
   triangle(0.004, RED);
   triangle(0.13, WHITE);
+});
+
+export const stopFace = (): THREE.CanvasTexture => face(256, 256, (ctx, w, h) => {
+  const eight = (r: number, colour: string): void => {
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = ((k + 0.5) * Math.PI) / 4;
+      ctx.lineTo(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r);
+    }
+    ctx.fill();
+  };
+  eight(w * 0.53, WHITE);
+  eight(w * 0.495, RED);
+  ctx.fillStyle = WHITE;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${h * 0.34}px "Arial Narrow", Arial, sans-serif`;
+  ctx.fillText('STOP', w / 2, h * 0.52, w * 0.8);
 });
 
 /** Places that are not anywhere, for boards to point at. */

@@ -7,7 +7,8 @@
 import { clamp } from '../sim/mathx';
 import { smoothstep } from '../sim/centreline';
 import { ROUNDABOUT } from '../sim/roundabout';
-import type { Ring, Track } from '../sim/track';
+import { JUNCTION } from '../sim/features';
+import type { Ring, Site, Track } from '../sim/track';
 
 /** Deep enough under the tarmac that the coarse mesh of the land cannot show through. */
 const DUG = 0.5;
@@ -27,10 +28,18 @@ function dug(out: number): number {
   return BEDDED * clamp(1 - (out - 4.6) / 2.4, 0, 1);
 }
 
-/** Half the width of an arm the race does not use, this far from the middle of the ring. */
-export function sideHalf(ring: Ring, out: number): number {
+const isRing = (site: Site): site is Ring => 'radius' in site;
+
+/** Half the width of a side road, this far from the middle of where it meets ours. */
+export function sideHalf(site: Site, out: number): number {
+  if (!isRing(site)) {
+    // Kerbs that come round in a quarter circle.
+    const r = JUNCTION.corner;
+    const short = Math.max(0, site.reach - out);
+    return ROUNDABOUT.arm + r - Math.sqrt(Math.max(0, r * r - short * short));
+  }
   const wide = 9 + ROUNDABOUT.splitter;
-  return wide + (ROUNDABOUT.arm - wide) * smoothstep((out - ring.reach) / 45);
+  return wide + (ROUNDABOUT.arm - wide) * smoothstep((out - site.reach) / 45);
 }
 
 /**
@@ -52,10 +61,19 @@ export function onRing(track: Track, ring: Ring): { from: number; to: number } {
   return { from, to };
 }
 
+/** Verge of the kind that goes with the country: pavement in town, gravel out of it. */
+export const inTown = (site: Site): boolean =>
+  site.feature.biome === 'city' || site.feature.biome === 'village';
+export const VERGE = { gravel: 5.1, pavement: 8 };
+
+/** How far either side of a cross street our own verge gives way to its corners. */
+export const mouthHalf = (site: Site): number =>
+  ROUNDABOUT.arm + (inTown(site) ? VERGE.pavement : VERGE.gravel);
+
 export interface SideRoad {
-  ring: Ring;
-  arm: Ring['arms'][number];
-  /** Height of its surface this far from the middle of the ring. */
+  site: Site;
+  arm: Site['arms'][number];
+  /** Height of its surface this far from the middle. */
   heightAt(out: number): number;
 }
 
@@ -67,23 +85,23 @@ export interface Groundworks {
 
 /** `natural` is the height of the land at a point on the map before any of this. */
 export function groundworks(track: Track, natural: (x: number, z: number) => number): Groundworks {
-  const sides = track.rings.flatMap((ring) => ring.arms.filter((a) => a.use === 'closed').map((arm): SideRoad => {
-    // Level by the ring, then as the land goes but without its bumps.
+  const sides = track.sites.flatMap((site) => site.arms.filter((a) => a.use === 'closed').map((arm): SideRoad => {
+    // Level where it leaves, then as the land goes but without its bumps.
     const raw: number[] = [];
     for (let out = 0; out <= arm.length + 40; out += STEP) {
-      raw.push(natural(ring.x + arm.x * out, ring.z + arm.z * out));
+      raw.push(natural(site.x + arm.x * out, site.z + arm.z * out));
     }
     const heights = raw.map((_, i) => {
       const near = raw.slice(Math.max(0, i - 5), i + 6);
       const mean = near.reduce((a, b) => a + b, 0) / near.length;
-      return ring.y + (mean - ring.y) * smoothstep((i * STEP - ring.reach - 12) / 90);
+      return site.y + (mean - site.y) * smoothstep((i * STEP - site.reach - 12) / 90);
     });
     for (let i = 1; i < heights.length; i++) {
       const most = STEEPEST * STEP;
       heights[i] = clamp(heights[i]!, heights[i - 1]! - most, heights[i - 1]! + most);
     }
     return {
-      ring, arm,
+      site, arm,
       heightAt(out) {
         const at = clamp(out / STEP, 0, heights.length - 1.001);
         const i = Math.floor(at);
@@ -92,6 +110,7 @@ export function groundworks(track: Track, natural: (x: number, z: number) => num
     };
   }));
 
+  const { sites } = track;
   return {
     sides,
     settle(x, z, height) {
@@ -102,25 +121,25 @@ export function groundworks(track: Track, natural: (x: number, z: number) => num
         h = level + (h - level) * keep;
         deep = Math.max(deep, dug(out) * share);
       };
-      for (const ring of track.rings) {
-        const ax = x - ring.x;
-        const az = z - ring.z;
+      for (const site of sites) {
+        const ax = x - site.x;
+        const az = z - site.z;
         const away = Math.sqrt(ax * ax + az * az);
         if (away > 320) continue;
-        for (const arm of ring.arms) {
+        for (const arm of site.arms) {
           const out = ax * arm.x + az * arm.z;
           if (out < 0) continue;
           const aside = Math.abs(ax * arm.z - az * arm.x);
           if (arm.use === 'closed') {
             const side = sides.find((s) => s.arm === arm)!;
             const end = 1 - smoothstep((out - arm.length) / 25);
-            if (end > 0) lay(side.heightAt(out), aside - sideHalf(ring, out), end);
+            if (end > 0) lay(side.heightAt(out), aside - sideHalf(site, out), end);
           } else {
-            const end = 1 - smoothstep((out - ring.reach - ROUNDABOUT.going) / 20);
-            if (end > 0) lay(ring.y, aside - 9 - ROUNDABOUT.splitter, end);
+            const end = 1 - smoothstep((out - site.reach - ROUNDABOUT.going) / 20);
+            if (end > 0) lay(site.y, aside - 9 - ROUNDABOUT.splitter, end);
           }
         }
-        lay(ring.y, away - ring.radius - track.halfWidth);
+        if (isRing(site)) lay(site.y, away - site.radius - track.halfWidth);
       }
       return h - deep;
     },

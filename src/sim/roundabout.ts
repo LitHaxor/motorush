@@ -100,25 +100,37 @@ export interface Lanes {
 
 const { splitter, inside, gone, going, opens } = ROUNDABOUT;
 
-/** The road through a roundabout made of these arcs, or null away from it. */
-export function lanesThrough(arcs: readonly Arc[], s: number): Lanes | null {
-  const [entry, , exit] = arcs as [Arc, Arc, Arc];
+/**
+ * The road through a roundabout made of these arcs, written into `out`, or null
+ * away from it. Asked several times a frame by everybody on the road.
+ */
+export function lanesThrough(arcs: readonly Arc[], s: number, out: Lanes): Lanes | null {
+  const entry = arcs[0]!;
+  const exit = arcs[2]!;
   if (s < entry.from - going || s > exit.to + going) return null;
-  if (s >= entry.to && s <= exit.from) return { inner: -inside, outer: HALF, other: 0 };
+  out.other = 0;
+  if (s >= entry.to && s <= exit.from) {
+    out.inner = -inside;
+    out.outer = HALF;
+    return out;
+  }
   // The way out is the way in seen from the other end.
-  const [near, far, at] = s < entry.to
-    ? [entry.from, entry.to, s] : [-exit.to, -exit.from, -s];
+  const goingIn = s < entry.to;
+  const near = goingIn ? entry.from : -exit.to;
+  const far = goingIn ? entry.to : -exit.from;
+  const at = goingIn ? s : -s;
   if (at >= near) {
     const round = smoothstep((at - near) / (far - near));
-    return {
-      inner: splitter - (splitter + inside) * round, outer: HALF + splitter * (1 - round), other: 0,
-    };
+    out.inner = splitter - (splitter + inside) * round;
+    out.outer = HALF + splitter * (1 - round);
+    return out;
   }
   const left = near - at;
   const open = splitter * smoothstep((opens - left) / opens);
-  return {
-    inner: open, outer: HALF + open, other: smoothstep((left - gone) / (going - gone)),
-  };
+  out.inner = open;
+  out.outer = HALF + open;
+  out.other = smoothstep((left - gone) / (going - gone));
+  return out;
 }
 
 /** Where a lane runs once the road has been squeezed. `lane` counts from the middle. */

@@ -65,7 +65,7 @@ src/
 ├── sim/        Headless simulation. No DOM, no Three.js, no rendering.
 │   ├── noise.ts      Seeded noise behind the road, hills, ground and camera
 │   ├── centreline.ts Bends turned into points on the ground, and whose ground is whose
-│   ├── features.ts   Corners and roundabouts: where they go, and keeping the road off itself
+│   ├── features.ts   Corners, roundabouts, cross streets: where they go, and keeping the road off itself
 │   ├── roundabout.ts The shape of the way through a roundabout
 │   ├── track.ts      Procedural centreline baked into flat arrays
 │   ├── pace.ts       How fast each metre can be ridden, and by what line

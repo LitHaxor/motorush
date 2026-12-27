@@ -70,10 +70,10 @@ export function sideStreets(
   track: Track, ground: Ground, seg: BiomeSegment, stock: readonly Stock[], standing: Footprint[], rng: Rng,
 ): Block[] {
   const out: Block[] = [];
-  for (const { ring, arm, heightAt } of ground.sides) {
-    if (!inside(seg, ring.feature.at)) continue;
+  for (const { site, arm, heightAt } of ground.sides) {
+    if (!inside(seg, site.feature.at)) continue;
     for (const hand of [-1, 1]) {
-      let from = ring.reach + 4;
+      let from = site.reach + 4;
       while (from < arm.length + 20) {
         const kind = rng.int(0, stock.length - 1);
         const { w, d } = stock[kind]!;
@@ -82,10 +82,10 @@ export function sideStreets(
         const aside = hand * (SIDE_STREET + rng.range(0, 1.5) + d / 2);
         const along = from + (w * long) / 2;
         const plan: Footprint = {
-          x: ring.x + arm.x * along + arm.z * aside, z: ring.z + arm.z * along - arm.x * aside,
+          x: site.x + arm.x * along + arm.z * aside, z: site.z + arm.z * along - arm.x * aside,
           turn: Math.atan2(-arm.z, arm.x), halfLength: (w * long) / 2, halfDepth: d / 2,
         };
-        if (wallToRoad(track, plan, ring.feature.at, 260) < TO_ROAD
+        if (wallToRoad(track, plan, site.feature.at, 260) < TO_ROAD
           || outline(plan).some(([x, z]) => track.clearanceAt(x, z) < SIDE_STREET - 5.6)
           || standing.some((other) => overlaps(plan, other))) {
           from += 5;

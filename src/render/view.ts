@@ -453,6 +453,7 @@ export class GameView {
     this.updateSun();
     this.post.prepare(this.scene, this.camera);
     this.water?.prepare(this.renderer, this.scene, this.camera);
+    this.features?.prepare(this.renderer);
     this.render(0);
   }
 
@@ -1082,7 +1083,7 @@ export class GameView {
 
   private poseCar(rig: CarRig, car: Car): void {
     // Its half of the road may be the far side of a roundabout from ours.
-    const far = car.dir === -1 ? this.world.track.oncoming(car.s, car.lateral) : null;
+    const far = car.dir === -1 ? this.world.track.oncoming(car.s, car.lateral, this.tmpSample) : null;
     if (far) {
       rig.root.position.set(far.x, far.y, far.z);
       rig.root.rotation.y = far.heading;

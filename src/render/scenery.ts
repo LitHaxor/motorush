@@ -12,7 +12,7 @@ import { isRocky } from './groundpatches';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type Ground } from './ground';
 import { forest, plantTrees, type PlantLibrary } from './plants';
-import { elsewhere, ribbonGeometry, type Band } from './roadmesh';
+import { ribbonGeometry, vergeless, type Band } from './roadmesh';
 import { cornerBlocks, sideStreets, type Block } from './ringblocks';
 import { islandPlants } from './roundabouts';
 import { hideFromMirror } from './water';
@@ -455,7 +455,7 @@ export function buildScenery(
   const postMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.5, metalness: 0.65 });
   const posts = new THREE.InstancedMesh(postGeo, postMat, postCount);
   let pi = 0;
-  const away = [elsewhere(track, -1), elsewhere(track, 1)];
+  const away = [vergeless(track, -1), vergeless(track, 1)];
   for (let s = -START_RUNUP; s < track.length && pi < postCount; s += postSpacing) {
     for (const sign of [-1, 1]) {
       if (pi >= postCount) break;
@@ -1270,6 +1270,8 @@ export function buildCrossings(
     group.add(stripes);
     geos.push(geo);
 
+    // At a junction there are proper signals, and they are not red.
+    if (track.junctionAt(crossing.s, 24)) continue;
     for (const sign of [-1, 1]) {
       // On the pavement, not on the tarmac. At half + 1.4 the post stood at
       // 10.4m with the barrier out at 13.5, so signals were planted in the

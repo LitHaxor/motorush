@@ -179,6 +179,9 @@ export const painted = (line: readonly Spot[], width: number, closed = false): T
   return between(a, b, 1);
 };
 
+/** What a piece may carry. Those of one material have to carry the same. */
+const KEPT = ['position', 'normal', 'uv', 'color'];
+
 /** Collects pieces by what they are made of, and makes one mesh of each. */
 export class Works {
   private readonly parts = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean }>();
@@ -197,7 +200,7 @@ export class Works {
       const plain = geos.map((g) => {
         const flat = g.index ? g : g.clone();
         for (const name of Object.keys(flat.attributes)) {
-          if (!['position', 'normal', 'uv'].includes(name)) flat.deleteAttribute(name);
+          if (!KEPT.includes(name)) flat.deleteAttribute(name);
         }
         if (!flat.index) flat.setIndex([...Array(flat.getAttribute('position').count).keys()]);
         return flat;

@@ -1,10 +1,11 @@
 // Signs along the road, and the posts they stand on.
 //
-// Gathered up while the features are being built and made in one go, because
-// there are a great many of a few kinds: one instanced draw for every face, and
-// one for all the poles.
+// Gathered up while a feature is being built and made in one go. All the metal
+// of it is one piece - poles, plates and all - and each face is one instanced
+// draw, with the picture on it shared by every copy on the course.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Track } from '../sim/track';
 
 export interface SignSpot {
@@ -32,53 +33,41 @@ interface Plate extends MapSpot {
   tall: number;
 }
 
+/** What a sign is cut out as. The picture on it is always a square. */
+export type Cut = 'sheet' | 'disc' | 'diamond' | 'eight' | 'triangle';
+
 const THICK = 0.035;
+/** In front of its pole, not through the middle of it. */
 const PROUD = 0.06;
 
-export class SignYard {
-  private readonly faces = new Map<string, { texture: () => THREE.Texture; spots: Plate[] }>();
-  private readonly poles: { x: number; y: number; z: number; tall: number }[] = [];
+/** The outline of a plate a metre across, just inside the edge of its picture. */
+function blank(cut: Cut): THREE.BufferGeometry {
+  if (cut === 'sheet') return new THREE.BoxGeometry(0.99, 0.99, THICK);
+  const [sides, radius, turn] = {
+    disc: [24, 0.475, 0], diamond: [4, 0.47, 0], eight: [8, 0.5, Math.PI / 8], triangle: [3, 0.5, -Math.PI / 2],
+  }[cut] as [number, number, number];
+  const geo = new THREE.CylinderGeometry(radius, radius, THICK, sides);
+  geo.rotateX(Math.PI / 2);
+  geo.rotateZ(turn);
+  return geo;
+}
 
-  constructor(private readonly track: Track) {}
+/** Faces already printed this race, and what they are printed on. */
+export class Prints {
+  private readonly made = new Map<string, THREE.MeshStandardMaterial>();
+  readonly plate: THREE.BufferGeometry;
+  readonly steel = new THREE.MeshStandardMaterial({ color: 0x8f959a, roughness: 0.52, metalness: 0.7 });
 
-  /** Put up a plate. Faces with the same name share a picture. */
-  add(name: string, texture: () => THREE.Texture, spot: SignSpot): void {
-    const p = this.track.toWorld(spot.s, spot.lateral);
-    this.world(
-      name, texture, { x: p.x, y: p.y + spot.height, z: p.z, facing: p.heading + (spot.turn ?? 0) },
-      spot.width, spot.tall,
-    );
+  constructor() {
+    this.plate = new THREE.PlaneGeometry(1, 1);
+    this.plate.translate(0, 0, THICK / 2 + 0.003);
   }
 
-  pole(s: number, lateral: number, tall: number): void {
-    this.worldPole(this.track.toWorld(s, lateral), tall);
-  }
-
-  world(name: string, texture: () => THREE.Texture, at: MapSpot, width: number, tall: number): void {
-    let entry = this.faces.get(name);
-    if (!entry) this.faces.set(name, entry = { texture, spots: [] });
-    // On the front of its pole, not through the middle of it.
-    entry.spots.push({
-      ...at, x: at.x + Math.sin(at.facing) * PROUD, z: at.z + Math.cos(at.facing) * PROUD, width, tall,
-    });
-  }
-
-  worldPole({ x, y, z }: { x: number; y: number; z: number }, tall: number): void {
-    this.poles.push({ x, y, z, tall });
-  }
-
-  build(disposables: { dispose(): void }[]): THREE.Object3D[] {
-    const out: THREE.Object3D[] = [];
-    const place = new THREE.Object3D();
-
-    const steel = new THREE.MeshStandardMaterial({ color: 0x9da3a8, roughness: 0.48, metalness: 0.75 });
-    const back = new THREE.MeshStandardMaterial({ color: 0x7d8287, roughness: 0.6, metalness: 0.6 });
-    const sheet = new THREE.BoxGeometry(1, 1, THICK);
-    disposables.push(steel, back, sheet);
-
-    for (const { texture, spots } of this.faces.values()) {
+  get(name: string, texture: () => THREE.Texture): THREE.MeshStandardMaterial {
+    let print = this.made.get(name);
+    if (!print) {
       const map = texture();
-      const print = new THREE.MeshStandardMaterial({
+      print = new THREE.MeshStandardMaterial({
         map,
         alphaTest: 0.5,
         roughness: 0.42,
@@ -89,37 +78,92 @@ export class SignYard {
         emissiveMap: map,
         emissiveIntensity: 0.2,
       });
-      disposables.push(map, print);
-      // +z is the side that faces whoever is riding toward it.
-      const mesh = new THREE.InstancedMesh(sheet, [back, back, back, back, print, back], spots.length);
-      spots.forEach((spot, i) => {
-        place.position.set(spot.x, spot.y, spot.z);
-        place.rotation.set(0, spot.facing, 0);
-        place.scale.set(spot.width, spot.tall, 1);
-        place.updateMatrix();
-        mesh.setMatrixAt(i, place.matrix);
-      });
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      out.push(mesh);
+      this.made.set(name, print);
     }
+    return print;
+  }
 
-    if (this.poles.length) {
-      const tube = new THREE.CylinderGeometry(0.038, 0.038, 1, 8);
-      tube.translate(0, 0.5, 0);
-      disposables.push(tube);
-      const mesh = new THREE.InstancedMesh(tube, steel, this.poles.length);
-      this.poles.forEach((pole, i) => {
-        place.position.set(pole.x, pole.y - 0.4, pole.z);
-        place.rotation.set(0, 0, 0);
-        place.scale.set(1, pole.tall + 0.4, 1);
-        place.updateMatrix();
-        mesh.setMatrixAt(i, place.matrix);
-      });
+  get textures(): THREE.Texture[] {
+    return [...this.made.values()].map((m) => m.map!);
+  }
+
+  dispose(): void {
+    for (const print of this.made.values()) {
+      print.map!.dispose();
+      print.dispose();
+    }
+    this.plate.dispose();
+    this.steel.dispose();
+  }
+}
+
+export class SignYard {
+  private readonly faces = new Map<string, { print: THREE.Material; plates: Plate[] }>();
+  private readonly metal: THREE.BufferGeometry[] = [];
+
+  constructor(private readonly track: Track, private readonly prints: Prints) {}
+
+  /** Put up a plate beside the road. Faces with the same name share a picture. */
+  add(name: string, texture: () => THREE.Texture, spot: SignSpot, cut: Cut = 'sheet'): void {
+    const p = this.track.toWorld(spot.s, spot.lateral);
+    this.world(
+      name, texture, { x: p.x, y: p.y + spot.height, z: p.z, facing: p.heading + (spot.turn ?? 0) },
+      spot.width, spot.tall, cut,
+    );
+  }
+
+  pole(s: number, lateral: number, tall: number): void {
+    this.worldPole(this.track.toWorld(s, lateral), tall);
+  }
+
+  world(
+    name: string, texture: () => THREE.Texture, at: MapSpot, width: number, tall: number, cut: Cut = 'sheet',
+  ): void {
+    let entry = this.faces.get(name);
+    if (!entry) this.faces.set(name, entry = { print: this.prints.get(name, texture), plates: [] });
+    const plate = {
+      ...at, x: at.x + Math.sin(at.facing) * PROUD, z: at.z + Math.cos(at.facing) * PROUD, width, tall,
+    };
+    entry.plates.push(plate);
+    const back = blank(cut);
+    back.scale(width, tall, 1);
+    back.rotateY(at.facing);
+    back.translate(plate.x, plate.y, plate.z);
+    this.metal.push(back);
+  }
+
+  worldPole({ x, y, z }: { x: number; y: number; z: number }, tall: number): void {
+    const tube = new THREE.CylinderGeometry(0.038, 0.038, tall + 0.4, 7, 1, true);
+    tube.translate(x, y + tall / 2 - 0.2, z);
+    this.metal.push(tube);
+  }
+
+  build(disposables: { dispose(): void }[]): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    if (this.metal.length) {
+      const geo = mergeGeometries(this.metal)!;
+      for (const g of this.metal) g.dispose();
+      geo.computeBoundingSphere();
+      disposables.push(geo);
+      const mesh = new THREE.Mesh(geo, this.prints.steel);
       mesh.castShadow = true;
       out.push(mesh);
     }
-    for (const mesh of out) (mesh as THREE.InstancedMesh).computeBoundingSphere();
+    const place = new THREE.Object3D();
+    for (const { print, plates } of this.faces.values()) {
+      const mesh = new THREE.InstancedMesh(this.prints.plate, print, plates.length);
+      plates.forEach((plate, i) => {
+        place.position.set(plate.x, plate.y, plate.z);
+        place.rotation.set(0, plate.facing, 0);
+        place.scale.set(plate.width, plate.tall, 1);
+        place.updateMatrix();
+        mesh.setMatrixAt(i, place.matrix);
+      });
+      mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      disposables.push(mesh);
+      out.push(mesh);
+    }
     return out;
   }
 }

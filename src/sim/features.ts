@@ -1,4 +1,5 @@
-// Where the road does something: corners you have to brake for, and roundabouts.
+// Where the road does something: corners you have to brake for, roundabouts, and
+// streets that cross it.
 //
 // Sited from the seed once the country and the splits are known, in the
 // stretches of single road between splits, and spaced so each has room to be
@@ -8,7 +9,7 @@
 // changed - always in the same order, so always to the same answer - until no
 // part of the road comes near another.
 
-import { TRACK } from './config';
+import { CITY, TRACK } from './config';
 import { makeRng } from './mathx';
 import type { BiomeKind, BiomeSegment, DividedSection } from './biomes';
 import {
@@ -17,7 +18,7 @@ import {
 import { exitArm, ringArcs, ringSwing, ROUNDABOUT, type Way } from './roundabout';
 import type { Rng } from './types';
 
-export type FeatureKind = 'turn' | 'roundabout';
+export type FeatureKind = 'turn' | 'roundabout' | 'junction';
 
 export interface RoadFeature {
   kind: FeatureKind;
@@ -32,6 +33,8 @@ export interface RoadFeature {
   arcs: Arc[];
   /** The country it stands in, which decides what is built round it. */
   biome: BiomeKind;
+  /** Junctions only: which sides a street comes in from, 1 the right. */
+  cross?: (-1 | 1)[];
   /** Roundabouts only. */
   ring?: {
     /** How far right the way in swings to meet it, in radians. */
@@ -46,6 +49,13 @@ export interface RoadFeature {
 }
 
 const FEATURE_SALT = 0x2f0b;
+
+export const JUNCTION = {
+  /** Radius of the kerb where a street comes in. */
+  corner: 6,
+  /** Middle of the street to the near edge of the crossing beside it. */
+  crossing: 9.3,
+};
 const QUARTER = Math.PI / 2;
 
 export const FEATURES = {
@@ -67,6 +77,7 @@ export const FEATURES = {
     tight: [18, 26] as [number, number],
     open: [24, 35] as [number, number],
   },
+  junction: { runIn: 70, runOut: 55 },
   roundabout: {
     /** Long enough for the left half of the road to have gone somewhere. */
     runIn: 120,
@@ -87,9 +98,9 @@ export const FEATURES = {
  * keep going the same way.
  */
 const SUITS: Record<BiomeKind, Partial<Record<FeatureKind, number>>> = {
-  city: { roundabout: 3, turn: 2 },
-  village: { roundabout: 3, turn: 2 },
-  country: { roundabout: 1.7, turn: 1.2 },
+  city: { roundabout: 3.5, turn: 2, junction: 4 },
+  village: { roundabout: 3.5, turn: 2, junction: 2 },
+  country: { roundabout: 2, turn: 1.2, junction: 0.5 },
   hills: { turn: 1 },
   jungle: { turn: 1 },
   mountain: { turn: 0.8 },
@@ -145,6 +156,19 @@ function makeRoundabout(rng: Rng, from: number, biome: BiomeKind): RoadFeature {
   return f;
 }
 
+function makeJunction(rng: Rng, from: number, biome: BiomeKind): RoadFeature {
+  const { runIn, runOut } = FEATURES.junction;
+  // On one of the points the road is laid out from, so its middle is exactly
+  // there and what is built round it meets what is built along the road.
+  const at = Math.ceil((from + runIn) / TRACK.sampleStep) * TRACK.sampleStep;
+  const side = rng.chance(0.5) ? 1 : -1;
+  return {
+    kind: 'junction', from, to: at + runOut, at, turn: 0, radius: 0, biome, arcs: [],
+    // Straight across, or a street that only comes in from one side.
+    cross: rng.chance(biome === 'city' ? 0.8 : 0.55) ? [1, -1] : [side],
+  };
+}
+
 /** Send the road a different way out of a feature. A roundabout has no way right. */
 function steer(f: RoadFeature, turn: -1 | 0 | 1): void {
   if (!f.ring) {
@@ -163,6 +187,7 @@ function steer(f: RoadFeature, turn: -1 | 0 | 1): void {
 const MAKERS: Record<FeatureKind, (rng: Rng, from: number, biome: BiomeKind) => RoadFeature> = {
   turn: makeTurn,
   roundabout: makeRoundabout,
+  junction: makeJunction,
 };
 
 /** Deal one that suits, leaning away from what this race already has. */
@@ -202,7 +227,7 @@ export function wander(features: readonly RoadFeature[], s: number): number {
 }
 
 /** How much of the slope each takes out of the road it stands on. */
-const LEVEL: Record<FeatureKind, number> = { turn: 0.6, roundabout: 1 };
+const LEVEL: Record<FeatureKind, number> = { turn: 0.6, roundabout: 1, junction: 1 };
 
 /** 1 where the road is held level, 0 where it climbs and falls as it likes. */
 export function levelled(features: readonly RoadFeature[], s: number): number {
@@ -218,10 +243,19 @@ export function levelled(features: readonly RoadFeature[], s: number): number {
 /** Where people will want to cross because of what the road does there. */
 export function crossingsFor(road: {
   rings: readonly { feature: RoadFeature; enter: number; leave: number }[];
+  junctions: readonly { feature: RoadFeature }[];
 }): number[] {
-  // On the approaches, before the splitter takes the road to pieces.
-  return road.rings.filter(({ feature }) => feature.biome === 'city' || feature.biome === 'village')
-    .flatMap(({ enter, leave }) => [enter - ROUNDABOUT.going - 8, leave + ROUNDABOUT.going + 5]);
+  const town = ({ feature }: { feature: RoadFeature }): boolean =>
+    feature.biome === 'city' || feature.biome === 'village';
+  return [
+    // On the approaches, before the splitter takes the road to pieces.
+    ...road.rings.filter(town)
+      .flatMap(({ enter, leave }) => [enter - ROUNDABOUT.going - 8, leave + ROUNDABOUT.going + 5]),
+    // Either side of the street that comes in.
+    ...road.junctions.filter(town).flatMap(({ feature: { at } }) => [
+      at - JUNCTION.crossing - CITY.crossingLength, at + JUNCTION.crossing,
+    ]),
+  ].sort((a, b) => a - b);
 }
 
 /** How the road bends for this seed when nothing has been put on it. */
@@ -316,7 +350,7 @@ export function siteFeatures(
       const biome = kindAt(biomes, s + 110);
       const kind = pick(rng, biome, features);
       const f = kind && MAKERS[kind](rng, s, biome);
-      const fits = f && f.to <= to
+      const fits = f && f.to <= to && kindAt(biomes, f.at) === biome
         && [f.at - 60, f.at, f.at + 60, f.to].every((at) => f.kind in SUITS[kindAt(biomes, at)]);
       if (!fits) {
         s += 40;
@@ -331,7 +365,10 @@ export function siteFeatures(
   let quarters = 0;
   for (const f of features) {
     if (f.turn === 0) continue;
-    const left = rng.chance(quarters === 0 ? 0.5 : quarters > 0 ? 0.2 : 0.8);
+    // A roundabout that is not taken left is taken straight over, which helps
+    // nobody back, so it mostly keeps the way it was dealt.
+    const even = f.ring ? 0.85 : 0.5;
+    const left = rng.chance(quarters === 0 ? even : quarters > 0 ? even - 0.3 : 0.8);
     if (left !== f.turn > 0) steer(f, left ? 1 : -1);
     quarters += f.turn;
   }

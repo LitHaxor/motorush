@@ -545,7 +545,9 @@ describe('World: externally driven racers', () => {
     // The peer drops: no map at all, exactly as a disconnect looks.
     for (let i = 0; i < 60; i++) w.step(DT, FLAT_OUT);
 
-    expect(rival.ai!.planTimer).toBeLessThan(whileRidden);
+    // It stood still while somebody else had the bars and is counting again. Down
+    // or round: it starts over every fifth of a second.
+    expect(rival.ai!.planTimer).not.toBe(whileRidden);
     expect(rival.state).toBe('ride');
   });
 
