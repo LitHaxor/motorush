@@ -22,10 +22,12 @@ import {
 } from './scenery';
 import { createBikeRig, disposeBikeGeometry, type BikeRig } from './bikemesh';
 import { createRiderRig, poseRiding, poseRunning, type RiderRig } from './rider';
+import { disposeRiderExtras } from './ridermodel';
 import { PED } from '../sim/pedestrians';
 import { STANDING, walkPose, type WalkPose } from './walk';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
-import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
+import { createCarMesh, disposeCarGeometry, type CarRig } from './carmesh';
+import { CAR_MODELS } from './carmodel';
 import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
@@ -44,7 +46,7 @@ import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
   loadFacadeTextures, loadGroundTextures, type FacadeTextures, type GroundTextures,
 } from './assets';
-import { loadModels, CAR_MODELS, type ModelLibrary } from './models';
+import { loadModels, type ModelLibrary } from './models';
 import {
   buildTreeVariants, buildTurf, loadFoliageAtlas, type TreeVariant, type TurfKit,
 } from './foliage';
@@ -728,12 +730,12 @@ export class GameView {
       live.add(r.id);
       let bike = this.bikeRigs.get(r.id);
       if (!bike) {
-        bike = createBikeRig(r.color, r.kind);
+        bike = createBikeRig(r.color, r.kind, this.models.bike);
         this.bikeRigs.set(r.id, bike);
         this.scene.add(bike.root);
 
         const accent = r.kind === 'cop' ? 0xdfe4ea : 0xf0f0ea;
-        const rider = createRiderRig(r.color, accent, r.kind);
+        const rider = createRiderRig(r.color, accent, r.kind, this.models.rider);
         this.riderRigs.set(r.id, rider);
         bike.chassis.add(rider.root);
         rider.root.position.copy(bike.seatOffset);
@@ -905,6 +907,7 @@ export class GameView {
         brake: braking,
         swingDir: r.attackDir,
         swing: swingProgress(r),
+        steer: bike.steering.rotation.y,
       });
       rider.apply();
       rider.setClubVisible(r.weapon !== 'fist', r.attackDir);
@@ -1059,13 +1062,9 @@ export class GameView {
       return reused;
     }
     const options = CAR_MODELS[car.type.key];
-    if (this.models.ok && options?.length) {
-      // Pick a body variant deterministically from the car's identity.
-      const name = options[(car.id + car.laneIndex) % options.length];
-      const model = this.models.cars.get(name);
-      if (model) return createCarFromModel(model, car.type);
-    }
-    return createCarMesh(car.type, car.color);
+    // Pick a body variant deterministically from the car's identity.
+    const name = options?.[(car.id + car.laneIndex) % options.length] ?? '';
+    return createCarMesh(car.type, car.color, this.models.cars.get(name));
   }
 
   private releaseCar(id: number, rig: CarRig): void {
@@ -1086,6 +1085,7 @@ export class GameView {
     rig.root.position.set(p.x, p.y, p.z);
     // Oncoming cars face the other way down the track.
     rig.root.rotation.y = p.heading + (car.dir === 1 ? 0 : Math.PI);
+    rig.drive(car.s * car.dir, car.brake);
   }
 
   private syncPickups(dt: number): void {
@@ -1366,6 +1366,7 @@ export class GameView {
     }
     this.post.dispose();
     disposeBikeGeometry();
+    disposeRiderExtras();
     disposeCarGeometry();
     this.renderer.dispose();
   }

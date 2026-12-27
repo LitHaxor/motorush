@@ -1,7 +1,7 @@
 # Credits
 
-MotoRush uses only CC0 / public-domain assets. Nothing here requires
-attribution, but the sources deserve it anyway.
+MotoRush uses CC0, CC-BY and MIT assets. The CC-BY and MIT ones ask to be
+credited, and are, under Models; the rest do not, but deserve it anyway.
 
 ## Textures
 
@@ -52,14 +52,35 @@ downscaled and re-encoded for the web (~3.8 MB total).
 | Asset                 | Source                                                    | Licence |
 | --------------------- | --------------------------------------------------------- | ------- |
 | Trees, rocks          | [Kenney — Nature Kit](https://kenney.nl/assets/nature-kit) | CC0 |
-| Traffic vehicles      | [Kenney — Car Kit](https://kenney.nl/assets/car-kit)       | CC0 |
+
+### Bikes, riders and traffic
+
+| Model | Author | Source | Licence |
+| ----- | ------ | ------ | ------- |
+| Motorcycle ("Motorcycle") | Silas6 | [sketchfab.com/3d-models/693e83d86e1e4e5b95e4314dbdd95d40](https://sketchfab.com/3d-models/693e83d86e1e4e5b95e4314dbdd95d40) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Rider ("Racer Girl") | Peter_D | [sketchfab.com/3d-models/c64ba6f76a804c7f99563bfcef225f06](https://sketchfab.com/3d-models/c64ba6f76a804c7f99563bfcef225f06) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Sedan | Daniel Zhabotinsky | [sketchfab.com/3d-models/7fd6e15785fa4aa9bfd6e31eb7c97ba6](https://sketchfab.com/3d-models/7fd6e15785fa4aa9bfd6e31eb7c97ba6) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Hatchback | Daniel Zhabotinsky | [sketchfab.com/3d-models/055ff8a21b8d4d279debca089e2fafcd](https://sketchfab.com/3d-models/055ff8a21b8d4d279debca089e2fafcd) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Small hatchback | Daniel Zhabotinsky | [sketchfab.com/3d-models/122a22d210234596ad23623588d0d166](https://sketchfab.com/3d-models/122a22d210234596ad23623588d0d166) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| SUV | Daniel Zhabotinsky | [sketchfab.com/3d-models/2866efdfa943484391ef8313768e074d](https://sketchfab.com/3d-models/2866efdfa943484391ef8313768e074d) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Pickup | Daniel Zhabotinsky | [sketchfab.com/3d-models/6c48c94be8974dc7a5932f697c0ba68f](https://sketchfab.com/3d-models/6c48c94be8974dc7a5932f697c0ba68f) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Van | Daniel Zhabotinsky | [sketchfab.com/3d-models/09d718c9cf72401b8534d265a06a803f](https://sketchfab.com/3d-models/09d718c9cf72401b8534d265a06a803f) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Box truck | Daniel Zhabotinsky | [sketchfab.com/3d-models/3be03b6a43aa41898c9ca806b8787052](https://sketchfab.com/3d-models/3be03b6a43aa41898c9ca806b8787052) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Police car | Daniel Zhabotinsky | [sketchfab.com/3d-models/61766c1e6e1e4b2b803c174f33433a74](https://sketchfab.com/3d-models/61766c1e6e1e4b2b803c174f33433a74) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Bus | Jan Blaha | [sketchfab.com/3d-models/21262813724e401b88333d381c4626f7](https://sketchfab.com/3d-models/21262813724e401b88333d381c4626f7) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+All of these have been changed: `tools/models` takes them apart, thins them, packs
+their pictures together, and redraws or drops anything with a name on it. The bike
+has been split so it can steer and has gained footpegs; the rider has been given
+leathers, boots and closed fists; the bus has been shortened.
 
 ## Made in-engine
 
 Everything else is generated at runtime with no asset files at all:
 
-- **Motorcycles and riders** — built from primitives in `src/render/bikemesh.ts`
-  so the rider can lean, punch and swing a club.
+- **How a rider sits, leans, punches, runs and falls** — worked out from sixteen
+  joints (`src/render/rider.ts`) and put on the model by `src/render/riderbody.ts`.
+  Plain bikes, riders and cars are built from primitives if a model does not load.
 - **The sun**, drawn into the photographed sky so that it, the shadows and the
   shafts of light agree (`src/render/sky.ts`). Without the photographs, a painted
   dome.

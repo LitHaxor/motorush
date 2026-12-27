@@ -1,0 +1,27 @@
+# Building the models
+
+`public/models/bike`, `people` and `traffic` are made here out of downloads.
+Nothing in them is edited by hand, so to change one, change the script and run
+
+    node tools/models/build.mjs <folder of downloads> [bike|cars|rider|crowd ...]
+
+The folder holds each Sketchfab download as `<uid>.glb`; the uids are at the top
+of `bike.mjs`, `rider.mjs` and `cars.mjs`, and each one's page is
+`https://sketchfab.com/3d-models/<uid>`. The crowd also needs the Rocketbox
+avatars and their animations, as `crowd.mjs` says.
+
+What every model goes through, in `lib/`:
+
+- **One set of pictures.** All of a model's materials are packed into one atlas,
+  so it draws in one go. The red channel of the roughness picture says what is
+  paint, and the paint is stored grey: the game tints it.
+- **What cannot be seen is thrown away.** The downloads have engines and inner
+  doors. The model is drawn from a hundred sides and only the triangles that turn
+  up are kept, before it is thinned to its budget.
+- **Metres, on the road, facing -Z.** Vehicles are fitted to the boxes the
+  simulation hits them by.
+- **Attributes the shader reads** (`src/render/bodywork.ts`): `_LAMP`, which lamp
+  a vertex belongs to; `_AXLE`, the height and place of the axle a wheel turns
+  about; `_HELMET`, the part of a rider that can be another colour.
+
+`node tools/models/inspect.mjs <file.glb>` prints what is inside a download.

@@ -1,5 +1,6 @@
-// The motorcycle: a sportbike silhouette built from primitives and merged down
-// to a handful of draw calls per material.
+// The motorcycle: what one is to the rest of the game, and a sportbike
+// silhouette built from primitives for when the real one (bikemodel.ts) has not
+// loaded.
 //
 // Authored facing -Z, same as everything else, so `root.rotation.y = heading`
 // lines it up with the track. Wheels and the steering head stay separate so
@@ -9,6 +10,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeBikePaintTexture, makeTyreTexture, makeGlowTexture, makeContactShadowTexture } from './textures';
+import { GRIP, PEG, SEAT } from './fit';
+import { createBikeFromModel, disposeBikeModelExtras } from './bikemodel';
+import type { Body } from './bodywork';
 import type { RacerKind } from '../sim/types';
 
 type MatKey = 'paint' | 'dark' | 'chrome' | 'rim' | 'accentPlastic';
@@ -76,8 +80,12 @@ export interface BikeRig {
   brakeLight: THREE.MeshStandardMaterial;
   headlight: THREE.Sprite;
   lightBar: THREE.Group | null;
-  /** World-space seat position, where the rider sits. */
+  /** Where the rider sits, in the chassis. Moves with the suspension, so read it every frame. */
   readonly seatOffset: THREE.Vector3;
+  /** Tips of the exhausts, in the chassis. They blow backwards, along +Z. */
+  exhausts: THREE.Vector3[];
+  /** Middles of the headlamp and the tail lamp, in the chassis. */
+  lamps: { head: THREE.Vector3; tail: THREE.Vector3 };
   dispose(): void;
 }
 
@@ -85,7 +93,8 @@ const R_FRONT = 0.31;
 const R_REAR = 0.31;
 const FORK_ANGLE = 0.42; // rake, radians
 
-export function createBikeRig(colour: number, kind: RacerKind = 'rival'): BikeRig {
+export function createBikeRig(colour: number, kind: RacerKind = 'rival', model: Body | null = null): BikeRig {
+  if (model) return createBikeFromModel(model, colour, kind);
   const root = new THREE.Group();
   const chassis = new THREE.Group();
   root.add(chassis);
@@ -160,9 +169,11 @@ export function createBikeRig(colour: number, kind: RacerKind = 'rival'): BikeRi
   // Clip-on bars, exactly under the rider's hands.
   for (const sx of [-1, 1]) {
     b.add(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 6), 'chrome',
-      [sx * 0.26, 0.96, -0.44], [0, 0, Math.PI / 2]);
-    b.add(new THREE.CylinderGeometry(0.028, 0.028, 0.1, 6), 'dark',
-      [sx * 0.33, 0.96, -0.44], [0, 0, Math.PI / 2]);
+      [sx * (GRIP.x - 0.09), GRIP.y, GRIP.z], [0, 0, Math.PI / 2]);
+    b.add(new THREE.CylinderGeometry(0.028, 0.028, 0.12, 6), 'dark',
+      [sx * GRIP.x, GRIP.y, GRIP.z], [0, 0, Math.PI / 2]);
+    // Risers, up from the yoke.
+    b.add(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6), 'dark', [sx * 0.12, 1.02, -0.34], [0.7, 0, 0]);
     // Mirror stalk + head.
     b.add(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 5), 'dark', [sx * 0.24, 1.04, -0.52]);
     b.add(new THREE.BoxGeometry(0.1, 0.05, 0.02), 'dark', [sx * 0.26, 1.1, -0.53], [0, sx * 0.3, 0]);
@@ -174,8 +185,8 @@ export function createBikeRig(colour: number, kind: RacerKind = 'rival'): BikeRi
   // Footpegs, exactly under the rider's boots.
   for (const sx of [-1, 1]) {
     b.add(new THREE.CylinderGeometry(0.016, 0.016, 0.1, 6), 'chrome',
-      [sx * 0.21, 0.35, 0.16], [0, 0, Math.PI / 2]);
-    b.add(new THREE.BoxGeometry(0.03, 0.14, 0.1), 'rim', [sx * 0.17, 0.4, 0.16]);
+      [sx * PEG.x, PEG.y, PEG.z], [0, 0, Math.PI / 2]);
+    b.add(new THREE.BoxGeometry(0.03, 0.14, 0.1), 'rim', [sx * 0.17, PEG.y + 0.05, PEG.z]);
   }
 
   const merged = b.build();
@@ -367,13 +378,16 @@ export function createBikeRig(colour: number, kind: RacerKind = 'rival'): BikeRi
     brakeLight,
     headlight,
     lightBar,
-    // Top of the seat pad, where the rider's pelvis sits.
-    seatOffset: new THREE.Vector3(0, 0.83, 0.3),
+    seatOffset: SEAT.clone(),
+    exhausts: [new THREE.Vector3(0.16, 0.5, 0.82)],
+    lamps: { head: new THREE.Vector3(0, 0.84, -0.87), tail: new THREE.Vector3(0, 0.92, 0.88) },
     dispose() {
       for (const d of disposables) d.dispose();
     },
   };
 }
 
-/** Kept for API compatibility; geometry is per-rig now, so nothing is shared. */
-export function disposeBikeGeometry(): void {}
+/** Let go of what the bikes share between them. */
+export function disposeBikeGeometry(): void {
+  disposeBikeModelExtras();
+}

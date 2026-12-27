@@ -1,53 +1,106 @@
-// The renderer is not unit-testable as a whole, but the maths that decides how
-// big a loaded vehicle should be very much is - and getting it wrong is what
-// made the traffic look enormous.
+// The models that ship, held to what the game believes about them. A car is hit
+// by its box in the simulation and seen by its file, and nothing else would
+// notice the two drifting apart.
 
 import { describe, it, expect } from 'vitest';
-import { fitToBox } from '../../src/render/models';
+import { existsSync, readFileSync } from 'node:fs';
+import { CAR_TYPES } from '../../src/sim/traffic';
+import { CAR_MODELS } from '../../src/render/carmodel';
+import { BODY_BONES, PLACES } from '../../src/render/riderbody';
+import { FRONT_AXLE, REAR_AXLE } from '../../src/render/fit';
 
-const SEDAN = { length: 4.5, width: 1.9, height: 1.45 };
+interface Gltf {
+  asset: { copyright?: string };
+  nodes: { name?: string; mesh?: number; translation?: number[] }[];
+  meshes: { name: string; primitives: { attributes: Record<string, number>; indices: number }[] }[];
+  accessors: { min?: number[]; max?: number[]; count: number }[];
+  materials: unknown[];
+  extensionsRequired?: string[];
+}
 
-describe('fitToBox', () => {
-  it('sizes a Z-facing model to the target box on every axis', () => {
-    const size = { x: 1.5, y: 1.3, z: 2.55 }; // Kenney's stubby sedan
-    const { scale, rotateY } = fitToBox(size, SEDAN);
-    expect(rotateY).toBe(0);
-    expect(size.z * scale.z).toBeCloseTo(SEDAN.length, 5);
-    expect(size.x * scale.x).toBeCloseTo(SEDAN.width, 5);
-    expect(size.y * scale.y).toBeCloseTo(SEDAN.height, 5);
-  });
+/** The JSON at the front of a .glb. Positions are stored plain, so it has their bounds. */
+function read(path: string): Gltf {
+  const file = readFileSync(new URL(`../../public/models/${path}`, import.meta.url));
+  return JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString()) as Gltf;
+}
 
-  it('handles a model authored along X, and rotates it', () => {
-    const size = { x: 2.55, y: 1.3, z: 1.5 };
-    const { scale, rotateY } = fitToBox(size, SEDAN);
-    expect(rotateY).toBeCloseTo(Math.PI / 2, 5);
-    // Scale is in the model's own axes: X is its length here.
-    expect(size.x * scale.x).toBeCloseTo(SEDAN.length, 5);
-    expect(size.z * scale.z).toBeCloseTo(SEDAN.width, 5);
-    expect(size.y * scale.y).toBeCloseTo(SEDAN.height, 5);
-  });
+function mesh(gltf: Gltf, name: string) {
+  const primitive = gltf.meshes.find((m) => m.name === name)!.primitives[0];
+  const position = gltf.accessors[primitive.attributes.POSITION];
+  const [min, max] = [position.min!, position.max!];
+  return {
+    min, max,
+    size: max.map((v, i) => v - min[i]),
+    attributes: Object.keys(primitive.attributes),
+    triangles: gltf.accessors[primitive.indices].count / 3,
+  };
+}
 
-  it('does not inflate width and height just because the model is stubby', () => {
-    // The bug this replaced: uniform scaling by length made a 1.3-tall model
-    // 2.3 m tall once stretched to 4.5 m long.
-    const { scale } = fitToBox({ x: 1.5, y: 1.3, z: 2.55 }, SEDAN);
-    expect(1.3 * scale.y).toBeLessThan(1.6);
-    expect(1.5 * scale.x).toBeLessThan(2.1);
-  });
-
-  it('never divides by zero on a degenerate model', () => {
-    const { scale } = fitToBox({ x: 0, y: 0, z: 0 }, SEDAN);
-    expect(Number.isFinite(scale.x)).toBe(true);
-    expect(Number.isFinite(scale.y)).toBe(true);
-    expect(Number.isFinite(scale.z)).toBe(true);
-  });
-
-  it('matches the collision box the simulation uses', () => {
-    for (const dims of [SEDAN, { length: 7.8, width: 2.35, height: 3.1 }]) {
-      const size = { x: 1.5, y: 1.4, z: 3.0 };
-      const { scale } = fitToBox(size, dims);
-      expect(size.z * scale.z).toBeCloseTo(dims.length, 5);
-      expect(size.x * scale.x).toBeCloseTo(dims.width, 5);
+describe('traffic', () => {
+  for (const type of CAR_TYPES) {
+    for (const name of new Set(CAR_MODELS[type.key])) {
+      it(`${name} fills the box a ${type.key} is hit by`, () => {
+        const body = mesh(read(`traffic/${name}.glb`), 'body');
+        const [width, height, length] = body.size;
+        expect(Math.abs(length - type.length)).toBeLessThan(0.1);
+        // Wing mirrors reach out past it, and so they should.
+        expect(width).toBeGreaterThan(type.width - 0.1);
+        expect(width).toBeLessThan(type.width + 0.45);
+        expect(Math.abs(height - type.height)).toBeLessThan(0.2);
+        // Stood on the road, in the middle of itself.
+        expect(Math.abs(body.min[1])).toBeLessThan(0.03);
+        expect(Math.abs(body.min[2] + body.max[2])).toBeLessThan(0.1);
+      });
     }
+  }
+
+  it('has a file for everything a car can turn out to be, and knows its lamps and axles', () => {
+    for (const name of new Set(Object.values(CAR_MODELS).flat())) {
+      expect(existsSync(new URL(`../../public/models/traffic/${name}.glb`, import.meta.url)), name).toBe(true);
+      const { attributes, triangles } = mesh(read(`traffic/${name}.glb`), 'body');
+      expect(attributes).toEqual(expect.arrayContaining(['_LAMP', '_AXLE']));
+      expect(triangles).toBeLessThan(10_000);
+    }
+  });
+});
+
+describe('the bike', () => {
+  const bike = read('bike/bike.glb');
+
+  it('has every part that has to move on its own', () => {
+    for (const part of ['body', 'glass', 'steering', 'lower', 'front', 'rear']) mesh(bike, part);
+  });
+
+  it('turns its wheels about the axles the game hangs them on', () => {
+    for (const [name, axle] of [['front', FRONT_AXLE], ['rear', REAR_AXLE]] as const) {
+      const at = bike.nodes.find((n) => n.name === name)!.translation!;
+      at.forEach((v, i) => expect(v).toBeCloseTo(axle.getComponent(i), 2));
+      const { min, max } = mesh(bike, name);
+      // Round about the axle, and touching the road.
+      for (const i of [1, 2]) expect(min[i] + max[i]).toBeCloseTo(0, 2);
+      expect(axle.y + min[1]).toBeCloseTo(0, 2);
+    }
+  });
+
+  it('is light enough to have eight of', () => {
+    const triangles = bike.meshes.reduce((n, m) => n + mesh(bike, m.name).triangles, 0);
+    expect(triangles).toBeLessThan(26_000);
+  });
+});
+
+describe('the rider', () => {
+  it('is skinned to the bones that get solved, where the solver thinks they are', () => {
+    const rider = read('people/rider.glb');
+    for (const bone of BODY_BONES) {
+      const at = rider.nodes.find((n) => n.name === bone)!.translation!;
+      at.forEach((v, i) => expect(v, bone).toBeCloseTo(PLACES[bone].getComponent(i), 3));
+    }
+  });
+});
+
+describe('credit', () => {
+  it('is carried inside every file that asks for it', () => {
+    const files = ['bike/bike.glb', 'people/rider.glb', ...new Set(Object.values(CAR_MODELS).flat().map((n) => `traffic/${n}.glb`))];
+    for (const f of files) expect(read(f).asset.copyright, f).toMatch(/CC-BY 4\.0.*sketchfab\.com/);
   });
 });

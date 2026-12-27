@@ -131,8 +131,10 @@ npx vercel --prod
 
 ## Assets
 
-Every asset is CC0. See [CREDITS.md](CREDITS.md). The bikes, riders, sky, road
-markings and all audio are generated at runtime rather than loaded.
+Assets are CC0, CC-BY or MIT, and every one is credited in
+[CREDITS.md](CREDITS.md). The bikes, riders and traffic are built from downloaded
+models by [`tools/models`](tools/models/README.md). Road markings and all audio
+are generated at runtime rather than loaded.
 
 ### Screen art (optional)
 

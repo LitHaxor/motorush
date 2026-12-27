@@ -6,32 +6,21 @@
 //   - crashed -> a Verlet ragdoll solved against the road
 //
 // One render path for both is what makes the transition between them seamless.
+//
+// What hangs on the joints is a skinned model if there is one (ridermodel.ts),
+// and otherwise the figure built from capsules further down.
 
 import * as THREE from 'three';
 import { makeLeatherTexture, makeHelmetTexture } from './textures';
 import { clamp } from '../sim/mathx';
+import { BIKE } from '../sim/config';
+import { GRIP, HEADSTOCK, PEG, SEAT, STEER_AXIS } from './fit';
+import { J, makeSkeleton, type JointName, type Skeleton } from './joints';
+import { STANDING_JOINTS as BODY } from './riderbody';
+import { createRiderFromModel } from './ridermodel';
+import type { Body } from './bodywork';
 
-export const JOINTS = [
-  'pelvis', 'chest', 'neck', 'head',
-  'shoulderL', 'elbowL', 'handL',
-  'shoulderR', 'elbowR', 'handR',
-  'hipL', 'kneeL', 'footL',
-  'hipR', 'kneeR', 'footR',
-] as const;
-
-export type JointName = (typeof JOINTS)[number];
-
-export const J: Record<JointName, number> = JOINTS.reduce(
-  (acc, name, i) => {
-    acc[name] = i;
-    return acc;
-  },
-  {} as Record<JointName, number>,
-);
-
-export type Skeleton = THREE.Vector3[];
-
-export const makeSkeleton = (): Skeleton => JOINTS.map(() => new THREE.Vector3());
+export { J, JOINTS, makeSkeleton, type JointName, type Skeleton } from './joints';
 
 /** Rest lengths between connected joints, in metres. Also the ragdoll bones. */
 export const BONES: [JointName, JointName][] = [
@@ -55,50 +44,9 @@ export const BRACES: [JointName, JointName][] = [
   ['hipR', 'chest'],
 ];
 
-/**
- * The tucked racing crouch, in local space with the pelvis on the seat,
- * +Y up and -Z forward. Everything else is a deformation of this.
- */
-const REST: Record<JointName, [number, number, number]> = {
-  pelvis: [0, 0, 0],
-  // A proper racing crouch: the back is about 40 degrees off horizontal and
-  // the head ends up over the tank, behind the screen - not sitting bolt
-  // upright over the back wheel.
-  chest: [0, 0.27, -0.33],
-  neck: [0, 0.36, -0.46],
-  head: [0, 0.41, -0.56],
-  shoulderL: [-0.19, 0.32, -0.41],
-  elbowL: [-0.25, 0.21, -0.56],
-  // Hands land on the clip-ons.
-  handL: [-0.26, 0.13, -0.74],
-  shoulderR: [0.19, 0.32, -0.41],
-  elbowR: [0.25, 0.21, -0.56],
-  handR: [0.26, 0.13, -0.74],
-  hipL: [-0.13, -0.04, 0.02],
-  // Knees forward, gripping the tank.
-  kneeL: [-0.23, -0.28, -0.28],
-  // Feet on the pegs.
-  footL: [-0.21, -0.48, -0.14],
-  hipR: [0.13, -0.04, 0.02],
-  kneeR: [0.23, -0.28, -0.28],
-  footR: [0.21, -0.48, -0.14],
-};
-
-export function restSkeleton(out: Skeleton = makeSkeleton()): Skeleton {
-  for (const name of JOINTS) out[J[name]].set(...REST[name]);
-  return out;
-}
-
-/** Rest bone lengths, measured once from the rest pose. */
-export const BONE_LENGTHS: number[] = (() => {
-  const rest = restSkeleton();
-  return BONES.map(([a, b]) => rest[J[a]].distanceTo(rest[J[b]]));
-})();
-
-export const BRACE_LENGTHS: number[] = (() => {
-  const rest = restSkeleton();
-  return BRACES.map(([a, b]) => rest[J[a]].distanceTo(rest[J[b]]));
-})();
+/** Bone lengths, off the body itself rather than any one pose of it. */
+export const BONE_LENGTHS: number[] = BONES.map(([a, b]) => BODY[a].distanceTo(BODY[b]));
+export const BRACE_LENGTHS: number[] = BRACES.map(([a, b]) => BODY[a].distanceTo(BODY[b]));
 
 export interface RidingPose {
   /** 0 sitting upright, 1 flat on the tank. */
@@ -111,59 +59,120 @@ export interface RidingPose {
   swingDir: number;
   /** 0..1 through the swing. */
   swing: number;
+  /** How far the bars are turned, radians, so the hands go with them. */
+  steer?: number;
 }
 
+const X = new THREE.Vector3(1, 0, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+const turn = new THREE.Quaternion();
+const roll = new THREE.Quaternion();
 const V = new THREE.Vector3();
+const W = new THREE.Vector3();
+const U = new THREE.Vector3();
 
-/** Write the riding pose into `out`. */
+/** Put a joint where the body puts it, given the joint it hangs from and a turn. */
+function hang(out: Skeleton, name: JointName, from: JointName, q: THREE.Quaternion): void {
+  out[J[name]].copy(BODY[name]).sub(BODY[from]).applyQuaternion(q).add(out[J[from]]);
+}
+
+/** Bent forward by `pitch` and tipped sideways by `tip`, both in radians. */
+const bent = (pitch: number, tip: number): THREE.Quaternion =>
+  turn.setFromAxisAngle(X, -pitch).premultiply(roll.setFromAxisAngle(Z, -tip));
+
+type Limb = readonly [JointName, JointName, JointName];
+const ARM: Record<1 | -1, Limb> = {
+  1: ['shoulderR', 'elbowR', 'handR'],
+  [-1]: ['shoulderL', 'elbowL', 'handL'],
+};
+const LEG: Record<1 | -1, Limb> = {
+  1: ['hipR', 'kneeR', 'footR'],
+  [-1]: ['hipL', 'kneeL', 'footL'],
+};
+
+/**
+ * Bend a limb so that it ends where it is asked to: the elbow or knee goes
+ * wherever the two bones allow, on the side `pole` points to. An end that is out
+ * of reach is brought back to where the limb gives out.
+ */
+function reach(out: Skeleton, limb: Limb, pole: THREE.Vector3): void {
+  const root = out[J[limb[0]]];
+  const joint = out[J[limb[1]]];
+  const end = out[J[limb[2]]];
+  const a = BODY[limb[0]].distanceTo(BODY[limb[1]]);
+  const b = BODY[limb[1]].distanceTo(BODY[limb[2]]);
+  V.subVectors(end, root);
+  const d = clamp(V.length(), Math.abs(a - b) + 0.01, (a + b) * 0.995);
+  V.normalize();
+  end.copy(root).addScaledVector(V, d);
+  const along = (a * a - b * b + d * d) / (2 * d);
+  W.copy(pole).addScaledVector(V, -pole.dot(V)).normalize();
+  joint.copy(root).addScaledVector(V, along)
+    .addScaledVector(W, Math.sqrt(Math.max(0, a * a - along * along)));
+}
+
+/**
+ * The ankle, from the peg: the ball of the foot is on the bar, so the joint is a
+ * sole's depth above it and most of a boot's length behind.
+ */
+const ANKLE = new THREE.Vector3(0.008, 0.135, 0.085);
+/** Bent forward this much at a cruise; a tuck folds down and the brakes sit up. */
+const CROUCH = 0.62;
+
+/** Write the riding pose into `out`, in the space of the seat. */
 export function poseRiding(out: Skeleton, p: RidingPose): Skeleton {
-  restSkeleton(out);
-
-  // --- tuck: fold down over the tank ------------------------------------
-  // Positive tuck flattens the back further; braking pulls them upright.
   const tuck = clamp(p.tuck - p.brake * 1.3, -0.75, 1);
-  for (const name of ['chest', 'neck', 'head', 'shoulderL', 'shoulderR'] as JointName[]) {
-    const v = out[J[name]];
-    v.y -= tuck * 0.07;
-    v.z -= tuck * 0.08;
-  }
-  out[J.head].y -= tuck * 0.03;
-  // Elbows tuck in as the rider gets down behind the screen.
-  out[J.elbowL].x += tuck * 0.06;
-  out[J.elbowR].x -= tuck * 0.06;
-
-  // --- weight shift: hang off the inside ---------------------------------
+  const down = Math.max(0, tuck);
   const shift = p.lean;
-  out[J.pelvis].x += shift * 0.1;
-  out[J.chest].x += shift * 0.06;
-  out[J.head].x += shift * 0.04;
-  out[J.hipL].x += shift * 0.1;
-  out[J.hipR].x += shift * 0.1;
-  // Inside knee comes out, outside knee grips the tank.
-  const inside = shift >= 0 ? J.kneeR : J.kneeL;
-  out[inside].x += shift * 0.14;
-  out[inside].z -= Math.abs(shift) * 0.05;
+  const swinging = p.swing > 0 && p.swingDir !== 0;
+  const OUT = 0.42;
+  const phase = p.swing < OUT ? p.swing / OUT : 1 - (p.swing - OUT) / (1 - OUT);
+  const thrown = swinging ? Math.sin(clamp(phase, 0, 1) * Math.PI * 0.5) : 0;
+  const lunge = thrown * p.swingDir;
 
-  // --- swinging a fist or a club -----------------------------------------
-  if (p.swing > 0 && p.swingDir !== 0) {
-    const OUT = 0.42;
-    const phase = p.swing < OUT ? p.swing / OUT : 1 - (p.swing - OUT) / (1 - OUT);
-    const reach = Math.sin(clamp(phase, 0, 1) * Math.PI * 0.5);
-    const dir = p.swingDir;
-    const shoulder = dir > 0 ? J.shoulderR : J.shoulderL;
-    const elbow = dir > 0 ? J.elbowR : J.elbowL;
-    const hand = dir > 0 ? J.handR : J.handL;
+  // --- the trunk: folds down behind the screen as the speed comes up, slides
+  // off the inside of the seat in a corner, and goes with a punch ------------
+  const pitch = CROUCH + tuck * 0.3;
+  const tip = shift * 0.2 + lunge * 0.3;
+  out[J.pelvis].set(shift * 0.1, -Math.abs(shift) * 0.012, 0.02 + down * 0.06);
+  hang(out, 'hipL', 'pelvis', bent(0, tip * 0.4));
+  hang(out, 'hipR', 'pelvis', turn);
+  hang(out, 'chest', 'pelvis', bent(pitch, tip));
+  hang(out, 'neck', 'chest', bent(pitch + 0.2, tip * 1.2));
+  hang(out, 'shoulderL', 'chest', turn);
+  hang(out, 'shoulderR', 'chest', turn);
+  // Eyes near enough level: the head is held up against the lean of the bike.
+  hang(out, 'head', 'neck', bent(down * 0.2 - 0.12, lunge * 0.2 - shift * BIKE.leanMax * 0.45));
 
-    // Throw the arm out sideways and slightly forward, and twist the torso
-    // after it so the whole body commits to the swing.
-    out[elbow].set(dir * (0.3 + reach * 0.34), 0.3 + reach * 0.05, -0.3 + reach * 0.16);
-    out[hand].set(dir * (0.36 + reach * 0.74), 0.26 + reach * 0.12, -0.34 + reach * 0.28);
-    out[shoulder].x += dir * reach * 0.08;
-    out[J.chest].x += dir * reach * 0.09;
-    out[J.head].x += dir * reach * 0.06;
-    out[J.head].z += reach * 0.03;
+  for (const side of [-1, 1] as const) {
+    // --- hands on the bars, wherever the bars are --------------------------
+    const hand = out[J[ARM[side][2]]].copy(GRIP).setX(GRIP.x * side).sub(HEADSTOCK)
+      .applyAxisAngle(STEER_AXIS, p.steer ?? 0).add(HEADSTOCK).sub(SEAT);
+    if (swinging && side === p.swingDir) {
+      // Off the bar, up past the shoulder and out: a curve through all three.
+      const shoulder = out[J[ARM[side][0]]];
+      U.copy(shoulder).add(V.set(side * 0.2, 0.1, 0.02));
+      W.copy(shoulder).add(V.set(side * 0.6, 0.03, -0.16));
+      hand.multiplyScalar((1 - thrown) ** 2).addScaledVector(U, 2 * thrown * (1 - thrown))
+        .addScaledVector(W, thrown * thrown);
+    }
+    // Elbows out and down, tucked in a little as they get behind the screen.
+    reach(out, ARM[side], U.set(side * (0.95 - down * 0.25), -0.7, 0.25));
+
+    // --- boots on the pegs, knees on the tank ------------------------------
+    out[J[LEG[side][2]]].copy(PEG).add(ANKLE).setX((PEG.x + ANKLE.x) * side).sub(SEAT);
+    // The knee on the inside of the corner comes out to feel for the road.
+    const inside = Math.max(0, shift * side);
+    reach(out, LEG[side], U.set(side * (0.26 + inside * 1.1), 0.35, -1));
   }
   return out;
+}
+
+const SITTING: RidingPose = { tuck: 0, lean: 0, brake: 0, swingDir: 0, swing: 0 };
+
+/** Sat on the bike with nothing much happening. */
+export function restSkeleton(out: Skeleton = makeSkeleton()): Skeleton {
+  return poseRiding(out, SITTING);
 }
 
 // ============================== the mesh ==============================
@@ -218,7 +227,8 @@ const tmpDir = new THREE.Vector3();
 const tmpMid = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
 
-export function createRiderRig(colour: number, accent = 0xf0f0ea, kind = 'rival'): RiderRig {
+export function createRiderRig(colour: number, accent = 0xf0f0ea, kind = 'rival', model: Body | null = null): RiderRig {
+  if (model) return createRiderFromModel(model, colour, kind, restSkeleton());
   const root = new THREE.Group();
   root.name = 'rider';
 
@@ -397,36 +407,37 @@ export function createRiderRig(colour: number, accent = 0xf0f0ea, kind = 'rival'
  * `t` blends from a crouch (just picked themselves up) to fully upright.
  */
 export function poseRunning(out: Skeleton, phase: number, t = 1): Skeleton {
-  const swing = Math.sin(phase);
   const up = clamp(t, 0, 1);
-  const bob = Math.abs(Math.cos(phase)) * 0.035 * up;
+  const mix = (crouched: number, stood: number): number => crouched + (stood - crouched) * up;
+  // Phase zero is somebody standing still, which would otherwise be mid-stride.
+  const stride = clamp(phase * 2, 0, 1);
+  const bob = Math.abs(Math.cos(phase)) * 0.035 * up * stride;
+  const pitch = mix(1.05, 0.08 + stride * 0.16);
 
-  // Crouched -> standing, for each joint: [crouchY, standY].
-  const lift = (crouch: number, stand: number) => crouch + (stand - crouch) * up + bob;
+  out[J.pelvis].set(0, mix(0.5, 0.95 - stride * 0.03) + bob, mix(0.12, 0));
+  hang(out, 'hipL', 'pelvis', bent(0, 0));
+  hang(out, 'hipR', 'pelvis', turn);
+  hang(out, 'chest', 'pelvis', bent(pitch, 0));
+  hang(out, 'neck', 'chest', bent(pitch * 1.15, 0));
+  hang(out, 'shoulderL', 'chest', turn);
+  hang(out, 'shoulderR', 'chest', turn);
+  hang(out, 'head', 'neck', bent(pitch * 0.35, 0));
 
-  const set = (name: JointName, x: number, y: number, z: number) => {
-    out[J[name]].set(x * (0.7 + 0.3 * up), y, z * up);
-  };
+  for (const side of [-1, 1] as const) {
+    const own = phase + (side < 0 ? 0 : Math.PI);
+    const swing = Math.sin(own) * up * stride;
+    // The foot comes forward through the air and goes back along the ground.
+    const lift = Math.max(0, Math.cos(own)) * 0.26 * up * stride;
+    out[J[LEG[side][2]]].set(side * 0.125, 0.11 + lift, 0.02 - swing * 0.38 + lift * 0.3);
+    reach(out, LEG[side], U.set(side * 0.15, 0, -1));
 
-  set('pelvis', 0, lift(0.52, 0.95), 0);
-  set('chest', 0, lift(0.78, 1.32), -0.04);
-  set('neck', 0, lift(0.92, 1.46), -0.06);
-  set('head', 0, lift(1.0, 1.6), -0.07);
-
-  set('shoulderL', -0.2, lift(0.9, 1.42), -0.03);
-  set('shoulderR', 0.2, lift(0.9, 1.42), -0.03);
-  // Arms pump opposite the legs.
-  set('elbowL', -0.26, lift(0.68, 1.14), -0.08 - swing * 0.16);
-  set('handL', -0.26, lift(0.5, 0.9), -0.1 - swing * 0.3);
-  set('elbowR', 0.26, lift(0.68, 1.14), -0.08 + swing * 0.16);
-  set('handR', 0.26, lift(0.5, 0.9), -0.1 + swing * 0.3);
-
-  set('hipL', -0.13, lift(0.5, 0.92), 0);
-  set('hipR', 0.13, lift(0.5, 0.92), 0);
-  set('kneeL', -0.14, lift(0.26, 0.48) + Math.max(0, swing) * 0.14 * up, -swing * 0.24 * up);
-  set('footL', -0.14, lift(0.08, 0.1) + Math.max(0, swing) * 0.18 * up, -swing * 0.4 * up);
-  set('kneeR', 0.14, lift(0.26, 0.48) + Math.max(0, -swing) * 0.14 * up, swing * 0.24 * up);
-  set('footR', 0.14, lift(0.08, 0.1) + Math.max(0, -swing) * 0.18 * up, swing * 0.4 * up);
-
+    // Arms bent and pumping against the legs, or hanging if there is no stride.
+    out[J[ARM[side][2]]].copy(out[J[ARM[side][0]]]).add(V.set(
+      side * mix(0.02, 0.05),
+      mix(-0.5, -0.56 + stride * 0.24),
+      mix(-0.12, -0.06 - stride * 0.16) + swing * 0.26,
+    ));
+    reach(out, ARM[side], U.set(side * 0.35, -0.15, 1));
+  }
   return out;
 }
