@@ -19,6 +19,7 @@ import { type JoinMode, type OnlineRace, goOnline } from './net/online';
 import { GRID_SLOTS, VersionMismatch } from './net/lobby';
 import { DIFFICULTY, RIVALS } from './sim/config';
 import { Intro } from './intro';
+import { Forecast } from './forecast';
 import { GuestNews } from './net/guestnews';
 import {
   applyCars, applyPeds, applyPickups, applyRacers, reconcileLocalRacer,
@@ -182,6 +183,7 @@ class Game {
 
   private mode: Mode = 'boot';
   private readonly between = new Between();
+  private readonly forecast = new Forecast();
   private lastFrame = 0;
   private rafId = 0;
   private lastInput: RacerInput;
@@ -243,7 +245,7 @@ class Game {
   private intro: Intro | null = this.films ? new Intro() : null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.world = this.intro?.world ?? new World({ seed: Game.newSeed(), difficulty: 'normal' });
+    this.world = this.intro?.world ?? new World({ seed: (Math.random() * 0xffff) | 0, difficulty: 'normal' });
     this.lastInput = this.input.sample();
     this.screens = new Screens({
       onStart: (opts) => void this.startRace(opts),
@@ -292,10 +294,6 @@ class Game {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'racing') this.pause();
     });
-  }
-
-  private static newSeed(): number {
-    return (Math.random() * 0xffff) | 0;
   }
 
   // ------------------------------------------------------------------- boot
@@ -643,7 +641,7 @@ class Game {
     this.world = new World({
       // Every rider in a room must rebuild the identical track, so the seed
       // comes from the room rather than from this browser.
-      seed: this.online?.seed ?? opts.seed ?? Game.newSeed(),
+      seed: this.online?.seed ?? opts.seed ?? this.forecast.next(),
       // As does the difficulty, or there are cars only some of them can see.
       difficulty: this.online?.difficulty ?? this.options.difficulty,
       riderName: this.options.riderName,

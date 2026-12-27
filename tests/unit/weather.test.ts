@@ -15,8 +15,8 @@ describe('the weather', () => {
       counts[kind] = (counts[kind] ?? 0) + 1;
     }
     for (const kind of Object.keys(WEATHERS)) expect(counts[kind], kind).toBeGreaterThan(200);
-    expect(counts.clear).toBeGreaterThan(1400);
-    expect(counts.clear).toBeLessThan(2200);
+    expect(counts.clear).toBeGreaterThan(1800);
+    expect(counts.clear).toBeLessThan(2400);
   });
 
   it('turns up at every hour, not one kind to each', () => {

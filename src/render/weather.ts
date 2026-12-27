@@ -39,30 +39,30 @@ interface Weather {
 }
 
 export const WEATHERS: Record<WeatherKind, Weather> = {
-  clear: { odds: 45, wet: 0, rain: 0, thunder: false, change: null },
+  clear: { odds: 52, wet: 0, rain: 0, thunder: false, change: null },
   overcast: {
-    odds: 13, wet: 0.12, rain: 0, thunder: false,
+    odds: 15, wet: 0.12, rain: 0, thunder: false,
     change: {
       photo: 'overcast', bearing: 227.72, sky: 0.62, sun: 0.3, ambient: 1.6, fog: 0.0009, grey: 0x9aa3ae, pull: 0.75,
       night: 0.25, exposure: 1.25, mist: { density: 0.0016, lift: 22, shafts: 0.02, glow: 0.5 },
     },
   },
   rain: {
-    odds: 19, wet: 1, rain: 0.65, thunder: false,
+    odds: 14, wet: 1, rain: 0.65, thunder: false,
     change: {
       photo: 'overcast', bearing: 227.72, sky: 0.4, sun: 0.16, ambient: 1.45, fog: 0.0024, grey: 0x7f8993, pull: 0.85,
       night: 0.7, exposure: 1.42, mist: { density: 0.0042, lift: 26, shafts: 0.015, glow: 0.55 },
     },
   },
   storm: {
-    odds: 11, wet: 1, rain: 1, thunder: true,
+    odds: 8, wet: 1, rain: 1, thunder: true,
     change: {
       photo: 'storm', bearing: 166.52, sky: 0.2, sun: 0.09, ambient: 1.15, fog: 0.0034, grey: 0x4f5862, pull: 0.9,
       night: 1, exposure: 1.6, mist: { density: 0.0058, lift: 30, shafts: 0.01, glow: 0.5 },
     },
   },
   fog: {
-    odds: 12, wet: 0.3, rain: 0, thunder: false,
+    odds: 11, wet: 0.3, rain: 0, thunder: false,
     change: {
       photo: 'mist', bearing: 179.94, sky: 0.5, sun: 0.22, ambient: 1.6, fog: 0.0062, grey: 0xaab2b9, pull: 0.8,
       night: 0.75, exposure: 1.2, mist: { density: 0.013, lift: 9, shafts: 0.05, glow: 0.62 },
