@@ -556,6 +556,26 @@ export class Track {
     return 0;
   }
 
+  /** 1 on an expressway, 0 off one, and in between while it is widening out. */
+  expresswayAt(s: number): number {
+    const ramp = TRACK.medianRamp;
+    for (const seg of this.divided) {
+      if (!seg.expressway || s < seg.from - ramp || s > seg.to + ramp) continue;
+      return smoothstep(Math.min(s - (seg.from - ramp), seg.to + ramp - s) / ramp);
+    }
+    return 0;
+  }
+
+  /** How far the tarmac goes, which on an expressway is past the edge line. */
+  pavedAt(s: number, side = 1): number {
+    return this.edgeAt(s, side) + TRACK.express.hardShoulder * this.expresswayAt(s);
+  }
+
+  /** How far out our side of the road has been moved, from where it would be. */
+  spreadAt(s: number): number {
+    return this.medianAt(s) + TRACK.express.widen * this.expresswayAt(s);
+  }
+
   /** True where the split is wide enough to be an island with a route each side. */
   isForkAt(s: number): boolean {
     const ramp = TRACK.medianRamp;
@@ -577,7 +597,7 @@ export class Track {
   edgeAt(s: number, side = 1): number {
     const lanes = this.lanes(s);
     if (lanes) return side < 0 ? this.halfWidth * lanes.other - lanes.inner : lanes.outer;
-    return this.halfWidth + this.medianAt(s);
+    return this.halfWidth + this.spreadAt(s);
   }
 
   /** Lateral of the left-hand edge of our own half of the road. */
@@ -589,8 +609,16 @@ export class Track {
   laneAt(lane: number, s: number): number {
     const lanes = this.lanes(s);
     if (lanes) return laneThrough(lanes, lane);
-    const median = this.medianAt(s);
-    return lane + Math.sign(lane) * median;
+    const fast = this.expresswayAt(s);
+    let out = Math.abs(lane);
+    if (out > this.halfWidth) {
+      // The third lane, which closes into the second where there is none.
+      const [, second, third] = TRACK.express.lanes;
+      out = TRACK.laneCentres[3] + (third - second) * fast;
+    }
+    // The other two are a little nearer each other to make room for it.
+    out *= 1 + (TRACK.express.lanes[1] / TRACK.laneCentres[3] - 1) * fast;
+    return Math.sign(lane) * (out + this.medianAt(s));
   }
 
   /** Which edge of the road somebody is nearer to: -1 the left, 1 the right. */
@@ -600,7 +628,9 @@ export class Track {
 
   /** True once the given lateral offset has both wheels off the asphalt. */
   isOffRoad(lateral: number, s = 0): boolean {
-    if (lateral > this.edgeAt(s, 1) || -lateral > this.edgeAt(s, -1)) return true;
+    if (lateral > this.pavedAt(s, 1) || -lateral > this.pavedAt(s, -1)) return true;
+    // Nor is there any grass in the middle of an expressway.
+    if (this.expresswayAt(s) > 0) return false;
 
     // The median is grass, not tarmac - but only once there is actually a
     // strip wide enough to be in. Treating the hairline at the very start of
@@ -635,11 +665,22 @@ export class Track {
    */
   isBlocked(lateral: number, s = 0): boolean {
     const median = this.medianAt(s);
+    if (this.barrierAt(s)) return Math.abs(lateral) < TRACK.express.barrierReach;
     if (median < TRACK.forkImpassableFrom) return false;
     if (biomeKindAt(this.biomes, s) !== 'city') return false;
     // The same forgiveness the grass gets: clipping the kerb is not a crash,
     // being in the island is.
     return Math.abs(lateral) < median - TRACK.medianForgiveness;
+  }
+
+  /** Whether there is a concrete barrier down the middle here. */
+  barrierAt(s: number): boolean {
+    return this.expresswayAt(s) > 0 && this.medianAt(s) >= TRACK.express.barrierFrom;
+  }
+
+  /** How far out from the middle is clear of whatever is built down it. */
+  clearOfMiddle(s: number): number {
+    return this.barrierAt(s) ? TRACK.express.barrierReach + 0.1 : this.medianAt(s) + 1.5;
   }
 
   isOutOfBounds(lateral: number, s = 0): boolean {

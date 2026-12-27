@@ -346,7 +346,7 @@ export function buildGround(
    * the hillside with a gap left behind it.
    */
   const beside: ElevateFn = (s, lateral) =>
-    shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.medianAt(s)));
+    shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.spreadAt(s)));
   const joins = roadsNear(track);
   /**
    * And where two parts of the road both have a claim on the ground, somewhere

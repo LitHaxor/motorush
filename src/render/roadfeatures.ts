@@ -1,5 +1,5 @@
 // Everything built because of what the road is doing: roundabouts, cross streets,
-// the boards round a corner, and the warning before any of them.
+// expressways, the boards round a corner, and the warning before any of them.
 //
 // One group for each feature, hidden as a whole once the fog has it.
 
@@ -8,6 +8,7 @@ import type { RoadFeature } from '../sim/features';
 import type { Track } from '../sim/track';
 import { hideFromMirror, UNREFLECTED } from './water';
 import type { DistanceCull } from './cull';
+import { buildExpressway, expressways, reach, SECTION } from './expressway';
 import type { Ground } from './ground';
 import { inTown } from './groundworks';
 import { buildJunction, junctionMaterials } from './junctions';
@@ -88,6 +89,8 @@ function signRoundabout(track: Track, f: RoadFeature, yard: SignYard): void {
 
 export function buildRoadFeatures(
   track: Track, ground: Ground, road: RoadMaterials, textures: MasonryTextures,
+  /** How far the lamps are lit, 0 by day to 1. */
+  night: number,
 ): FeatureHandle {
   const group = new THREE.Group();
   group.name = 'road-features';
@@ -95,7 +98,13 @@ export function buildRoadFeatures(
   const parts: { group: THREE.Group; x: number; z: number; reach: number }[] = [];
   const masonry = makeMasonry(textures);
   disposables.push(masonry);
-  const extra = { ...roundaboutMaterials(disposables), ...junctionMaterials(disposables) };
+  const extra = {
+    ...roundaboutMaterials(disposables), ...junctionMaterials(disposables),
+    lamp: new THREE.MeshStandardMaterial({
+      color: 0xffe9b8, emissive: 0xffd98a, emissiveIntensity: 0.25 + night * 9, toneMapped: false,
+    }),
+  };
+  disposables.push(extra.lamp);
   const prints = new Prints();
   disposables.push(prints);
 
@@ -122,6 +131,23 @@ export function buildRoadFeatures(
     group.add(part);
     const mid = track.sampleAt(f.at);
     parts.push({ group: part, x: mid.x, z: mid.z, reach: f.to - f.from });
+  }
+
+  for (const d of expressways(track)) {
+    const whole = reach(d, track);
+    const count = Math.ceil((whole.to - whole.from) / SECTION);
+    const long = (whole.to - whole.from) / count;
+    for (let i = 0; i < count; i++) {
+      const from = whole.from + i * long;
+      const part = new THREE.Group();
+      const yard = new SignYard(track, prints);
+      const works = new Works();
+      buildExpressway({ track, masonry, works, yard, extra }, d, from, from + long);
+      part.add(...works.build(disposables), ...yard.build(disposables));
+      group.add(part);
+      const mid = track.sampleAt(from + long / 2);
+      parts.push({ group: part, x: mid.x, z: mid.z, reach: long });
+    }
   }
 
   // Small, low, and a long way from any water worth the name.

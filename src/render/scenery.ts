@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import type { Track } from '../sim/track';
-import { CITY } from '../sim/config';
+import { CITY, TRACK } from '../sim/config';
 import type { Rng, PickupKind } from '../sim/types';
 import type { SkyPreset } from './palette';
 import { stoneBoulder } from './boulders';
@@ -13,6 +13,7 @@ import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type Ground } from './ground';
 import { forest, plantTrees, type PlantLibrary } from './plants';
 import { ribbonGeometry, vergeless, type Band } from './roadmesh';
+import { expresswayLamps } from './expressway';
 import { cornerBlocks, sideStreets, type Block } from './ringblocks';
 import { islandPlants } from './roundabouts';
 import { hideFromMirror } from './water';
@@ -181,7 +182,9 @@ export function buildScenery(
   group.name = 'scenery';
   const disposables: { dispose(): void }[] = [];
   // Widest the road ever gets, so nothing is planted where a fork will open.
-  const maxMedian = track.divided.reduce((m, d) => Math.max(m, d.halfWidth), 0);
+  const maxMedian = track.divided.reduce(
+    (m, d) => Math.max(m, d.halfWidth + (d.expressway ? TRACK.express.widen : 0)), 0,
+  );
   const edge = track.halfWidth + track.shoulder + maxMedian;
   const edgeAt = (s: number) => track.edgeAt(s) + track.shoulder;
   /** Is this spot beside this bit of road, with `room` to spare, and no other? */
@@ -476,7 +479,7 @@ export function buildScenery(
 
   // ------------------------------------------------------------ lamp posts
   const lampSpacing = 78;
-  const lamps: THREE.Vector3[] = [];
+  const lamps: THREE.Vector3[] = expresswayLamps(track);
   const lampCount = Math.floor(track.length / lampSpacing);
   const poleGeo = new THREE.CylinderGeometry(0.12, 0.16, 8.5, 6);
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.6, metalness: 0.5 });
@@ -490,8 +493,11 @@ export function buildScenery(
     toneMapped: false,
   });
   const heads = new THREE.InstancedMesh(headGeo, headMat, lampCount);
+  let standing = 0;
   for (let i = 0; i < lampCount; i++) {
     const s = 40 + i * lampSpacing;
+    // An expressway has a row of its own down the middle.
+    if (track.expresswayAt(s) > 0) continue;
     // Per-post, not the global `edge`. That constant folds in the widest
     // median anywhere on the track, so on the undivided majority of the road
     // every lamp stood nine metres out in a field.
@@ -501,14 +507,16 @@ export function buildScenery(
     dummy.rotation.set(0, p.heading, 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
-    poles.setMatrixAt(i, dummy.matrix);
+    poles.setMatrixAt(standing, dummy.matrix);
 
     const head = track.toWorld(s, roadEdge + 0.6);
     dummy.position.set(head.x, p.y + 8.4, head.z);
     lamps.push(new THREE.Vector3(head.x, p.y + 8.25, head.z));
     dummy.updateMatrix();
-    heads.setMatrixAt(i, dummy.matrix);
+    heads.setMatrixAt(standing++, dummy.matrix);
   }
+  poles.count = standing;
+  heads.count = standing;
   poles.instanceMatrix.needsUpdate = true;
   heads.instanceMatrix.needsUpdate = true;
   instancedMeshes.push(poles, heads);

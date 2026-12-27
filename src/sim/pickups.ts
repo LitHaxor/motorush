@@ -29,6 +29,12 @@ export function generatePickups(track: Track, rng: Rng, raceDistance: number): P
     if (track.ringAt(s)) {
       lateral = clamp(lateral, 1.6 - track.edgeAt(s, -1), track.edgeAt(s, 1) - 1.6);
     }
+    // Nor inside the buildings on an island in town, nor in the barrier down the
+    // middle of an expressway.
+    const beside = track.clearOfMiddle(s) + 0.8;
+    if (track.isBlocked(lateral, s) || (track.barrierAt(s) && Math.abs(lateral) < beside)) {
+      lateral = Math.sign(lateral || 1) * beside;
+    }
     items.push({ id: id++, s, lateral, type: rollType(rng), taken: false });
     s += rng.range(PICKUPS.spacing[0], PICKUPS.spacing[1]);
   }

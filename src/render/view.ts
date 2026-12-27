@@ -411,7 +411,9 @@ export class GameView {
     this.water.setMirror(this.quality === 'high');
     this.scene.add(this.water.group);
 
-    this.features = buildRoadFeatures(world.track, ground, this.road.materials, this.masonry);
+    this.features = buildRoadFeatures(
+      world.track, ground, this.road.materials, this.masonry, this.preset.night,
+    );
     this.scene.add(this.features.group);
 
     this.paddies = buildPaddies(world.track, world.biomes);

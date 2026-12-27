@@ -13,7 +13,8 @@ import type { TrafficSystem } from './traffic';
 import type { AiState, Racer, RacerInput, Rng } from './types';
 import type { Track } from './track';
 
-const LANE_CANDIDATES = [-7.2, -4.6, -2.1, 0, 2.1, 4.6, 7.2];
+/** The two at the ends are the third lane of an expressway, and elsewhere the second. */
+const LANE_CANDIDATES = [-11.25, -7.2, -4.6, -2.1, 0, 2.1, 4.6, 7.2, 11.25];
 const PLAN_INTERVAL = 0.22;
 /** How far ahead the AI reads the road layout, in metres. */
 const LOOKAHEAD = 110;

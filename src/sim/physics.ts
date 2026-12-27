@@ -262,36 +262,20 @@ export function stepRacer(
   r.lateral += dx;
   r.staggerPush = damp(r.staggerPush, 0, 5, dt);
 
-  // Straight into whatever is planted down the middle of a split.
-  //
-  // Handled before the barrier below, and harder: a guardrail is a glance off
-  // something designed to deflect you, while this is a building. Severity is
-  // full, so the rider is thrown rather than dropped.
-  if (track.isBlocked(r.lateral, r.s)) {
-    const into = Math.sign(r.lateral || 1);
-    // Put them back on the carriageway they came from, outside the kerb.
-    r.lateral = into * (track.medianAt(r.s) + 1.5);
-    if (r.speed > CRASH.barrierCrashSpeed) {
-      const fatal = damageRacer(r, HEALTH.barrierDamage * 1.6);
-      if (knockDown(r, 1)) {
-        events.push({ type: 'crash', racer: r, cause: 'barrier', fatal });
-      }
-      return events;
-    }
-    // Crawling into it is a shove and a scrape, same as a rail.
-    r.staggerPush = -into * 2.6;
-    r.speed *= 0.7;
-    return events;
-  }
-
-  // Barrier / scenery strike at the very edge of the corridor.
-  if (track.isOutOfBounds(r.lateral, r.s)) {
-    const into = track.sideOf(r.lateral, r.s);
-    r.lateral = track.clampLateral(r.lateral, r.s);
+  // Into something solid: whatever is built down the middle of a split, or the
+  // barrier at the very edge of the corridor.
+  const middle = track.isBlocked(r.lateral, r.s);
+  if (middle || track.isOutOfBounds(r.lateral, r.s)) {
+    // Back the way they came, which is always to the side that is clear.
+    const away = middle ? Math.sign(r.lateral || 1) : -track.sideOf(r.lateral, r.s);
+    r.lateral = middle ? away * track.clearOfMiddle(r.s) : track.clampLateral(r.lateral, r.s);
+    // A barrier is a glance off something designed to deflect you. An island in
+    // town is a building, and throws you rather than dropping you.
+    const building = middle && !track.barrierAt(r.s);
 
     if (r.speed > CRASH.barrierCrashSpeed) {
-      const fatal = damageRacer(r, HEALTH.barrierDamage);
-      if (knockDown(r, 0.85)) {
+      const fatal = damageRacer(r, HEALTH.barrierDamage * (building ? 1.6 : 1));
+      if (knockDown(r, building ? 1 : 0.85)) {
         events.push({ type: 'crash', racer: r, cause: 'barrier', fatal });
       }
       return events;
@@ -304,7 +288,7 @@ export function stepRacer(
     // Deliberately does NOT return: falling through to the odometry below is
     // what lets a rider pinned against the barrier pull away again. Returning
     // here left them accelerating on the spot, unable to get going at all.
-    r.staggerPush = -into * 2.2;
+    r.staggerPush = away * 2.2;
     if (r.scrapeCooldown <= 0) {
       r.scrapeCooldown = CRASH.scrapeInterval;
       r.speed *= 0.72;

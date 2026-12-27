@@ -9,6 +9,10 @@ import type { Track } from './track';
 import type { Car, CarType, Racer, Rng, SimEvent } from './types';
 
 const BUMP_COOLDOWN = 0.45;
+/** Anything past the edge of an ordinary road means the third lane to the track. */
+const THIRD_LANE = 11.25;
+/** How far ahead, in metres, a driver sees that a lane is about to close. */
+const MERGE_AHEAD = 60;
 
 export const CAR_TYPES: readonly CarType[] = [
   { key: 'sedan', length: 4.5, width: 1.9, height: 1.45, weight: 4 },
@@ -84,6 +88,18 @@ export class TrafficSystem {
     // Lanes 0/1 carry oncoming traffic, 2/3 run with the player.
     const pool = dir === 1 ? [2, 3] : [0, 1];
     return pool[this.rng.int(0, 1)];
+  }
+
+  /** Where across the road this car will be when it gets a little further on. */
+  private shortly(car: Car): number {
+    if (this.track.expresswayAt(car.s) === 0) return car.lateral;
+    return this.middleOf(car.laneIndex, car.s + car.dir * MERGE_AHEAD);
+  }
+
+  /** Middle of a lane at `s`. 4 and 5 are the third lane each way on an expressway. */
+  private middleOf(laneIndex: number, s: number): number {
+    const lane = laneIndex < 4 ? TRACK.laneCentres[laneIndex] : laneIndex === 4 ? -THIRD_LANE : THIRD_LANE;
+    return this.track.laneAt(lane, s);
   }
 
   /**
@@ -191,7 +207,7 @@ export class TrafficSystem {
     const rng = this.rng;
     // Slightly more oncoming traffic than same-direction: it is the real hazard.
     const dir: 1 | -1 = rng.chance(0.55) ? -1 : 1;
-    const laneIndex = this.laneFor(dir);
+    let laneIndex = this.laneFor(dir);
     const type = pickCarType(rng);
 
     // Speed first, because whether this car may be put behind the rider
@@ -283,10 +299,14 @@ export class TrafficSystem {
       }
     }
 
+    // Heavy vehicles keep to the outside where there is a third lane, and some
+    // of everybody else does.
+    if (this.track.expresswayAt(s) > 0.95 && rng.chance(heavy ? 0.85 : 0.3)) laneIndex = dir === 1 ? 5 : 4;
+
     car.s = s;
     car.dir = dir;
     car.laneIndex = laneIndex;
-    car.lateral = this.track.laneAt(TRACK.laneCentres[laneIndex], s) + rng.range(-0.55, 0.55);
+    car.lateral = this.middleOf(laneIndex, s) + rng.range(-0.55, 0.55);
     car.speed = speed;
     car.cruise = car.speed;
     car.brake = 0;
@@ -347,9 +367,15 @@ export class TrafficSystem {
       // And they are not suicidal about each other either. Without this a
       // faster car simply drives through the slow one in front: nothing in
       // the sim ever compared one car against another.
+      const heading = this.shortly(car);
       for (const other of this.cars) {
         if (other === car || !other.active || other.dir !== car.dir) continue;
-        if (Math.abs(other.lateral - car.lateral) > sideClearance(car, other)) continue;
+        // In the same lane, or both about to be: a third lane closes into the
+        // second, and whichever of the two is behind lets the other in.
+        const apart = Math.min(
+          Math.abs(other.lateral - car.lateral), Math.abs(this.shortly(other) - heading),
+        );
+        if (apart > sideClearance(car, other)) continue;
         // Along the direction this car is travelling, and as the road runs in
         // this lane: round the inside of a bend it is shorter.
         const ahead = (other.s - car.s) * car.dir * this.stretch(car);
@@ -365,7 +391,8 @@ export class TrafficSystem {
       // What the driver would like to be doing here: their own cruise, or
       // whatever the corner they are coming to allows a car.
       const cruise = Math.min(
-        car.cruise, this.track.pace.speedAt(car.s, car.dir) * TRAFFIC.corner,
+        car.cruise * (1 + (TRAFFIC.express - 1) * this.track.expresswayAt(car.s)),
+        this.track.pace.speedAt(car.s, car.dir) * TRAFFIC.corner,
       );
       if (car.brake > 0) {
         const target = cruise * (1 - car.brake);
@@ -379,7 +406,7 @@ export class TrafficSystem {
       car.s += (car.speed * car.dir * dt) / this.stretch(car);
       // Lazy lane drift so traffic does not look like it is on rails. The
       // lane itself moves outward where a median splits the carriageways.
-      const lane = this.track.laneAt(TRACK.laneCentres[car.laneIndex], car.s);
+      const lane = this.middleOf(car.laneIndex, car.s);
       car.lateral = lane + Math.sin(elapsed * 0.6 + car.swervePhase) * car.swerve;
 
       // Out of everybody's window, not just out of one rider's.

@@ -13,6 +13,7 @@ import { applyPbr, type GroundTextures } from './assets';
 import { soak, type Soaking } from './weather';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type ElevateFn, type Ground } from './ground';
+import { expressways, reach } from './expressway';
 import { mouthHalf, onRing } from './groundworks';
 import { makePatchTexture, patchGround, PATCH_TINTS } from './groundpatches';
 import type { BiomeSegment } from '../sim/biomes';
@@ -20,7 +21,7 @@ import type { BiomeSegment } from '../sim/biomes';
 export interface Band {
   /** Constant offset, or one that varies along the track (the median does). */
   lateral: number | ((s: number) => number);
-  u: number;
+  u: number | ((s: number) => number);
   /**
    * Height for this band alone, added on top of the ribbon's `elevate`. Lets a
    * strip carry its own kerb: two bands at the same lateral, different heights.
@@ -90,7 +91,7 @@ export function ribbonGeometry(
       positions[i + 1] = p.y + (elevate ? elevate(s, lateral) : 0) + liftAt(band, s);
       positions[i + 2] = p.z;
       const j = (r * cols + c) * 2;
-      uvs[j] = band.u;
+      uvs[j] = typeof band.u === 'function' ? band.u(s) : band.u;
       uvs[j + 1] = s / vScale;
     }
   }
@@ -242,14 +243,20 @@ export function buildRoad(
   // Each carriageway takes HALF the marking texture, not all of it. Giving
   // both halves u 0..1 puts the double-yellow (at u=0.5) down the middle of
   // each carriageway instead of down the middle of the road.
-  const innerEdge = (sign: number) => (s: number) => sign * track.innerAt(s);
-  const outerEdge = (sign: number) => (s: number) => sign * track.edgeAt(s, sign);
+  //
+  // An expressway is paved from the barrier out to the back of the hard
+  // shoulder, and its texture carries on across all of that at the same size.
+  const inwards = (s: number): number => (track.expresswayAt(s) > 0 ? 0 : track.innerAt(s));
+  const innerEdge = (sign: number) => (s: number) => sign * inwards(s);
+  const outerEdge = (sign: number) => (s: number) => sign * track.pavedAt(s, sign);
+  const across = (sign: number) => (s: number) =>
+    0.5 + (sign * Math.max(half, track.pavedAt(s, sign) - inwards(s))) / (half * 2);
   /** The stretches of one side that are this ribbon's to lay. */
   const laid = (sign: number) => between(-START_RUNUP, track.length, elsewhere(track, sign));
   const carriageway = (sign: number): Band[] =>
     sign < 0
-      ? [{ lateral: outerEdge(-1), u: 0 }, { lateral: innerEdge(-1), u: 0.5 }]
-      : [{ lateral: innerEdge(1), u: 0.5 }, { lateral: outerEdge(1), u: 1 }];
+      ? [{ lateral: outerEdge(-1), u: across(-1) }, { lateral: innerEdge(-1), u: 0.5 }]
+      : [{ lateral: innerEdge(1), u: 0.5 }, { lateral: outerEdge(1), u: across(1) }];
 
   for (const sign of [-1, 1]) {
     // Ours goes all the way round a roundabout; the other half does not.
@@ -280,10 +287,12 @@ export function buildRoad(
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
-  // A ring has lines of its own, painted round it rather than along us.
+  // A ring has lines of its own, painted round it rather than along us, and an
+  // expressway has more of them than this picture does.
+  const fast = expressways(track).map((d) => reach(d, track));
   const rings = track.rings.map((ring) => onRing(track, ring));
   for (const sign of [-1, 1]) {
-    for (const { from, to } of sign < 0 ? laid(-1) : between(-START_RUNUP, track.length, rings)) {
+    for (const { from, to } of between(-START_RUNUP, track.length, [...fast, ...(sign < 0 ? elsewhere(track, -1) : rings)])) {
       const geo = ribbonGeometry(track, carriageway(sign), half * 2, () => 0.015, SPLIT_STEP, from, to);
       const markings = new THREE.Mesh(geo, markMat);
       markings.renderOrder = 1;
@@ -301,7 +310,7 @@ export function buildRoad(
   for (const sign of [-1, 1]) {
     // Tucked under the edge of the tarmac. Level with it, the two fought over
     // the last few centimetres wherever the road bends.
-    const inner = (s: number) => sign * (track.edgeAt(s, sign) - 0.3);
+    const inner = (s: number) => sign * (track.pavedAt(s, sign) - 0.3);
     const outer = (s: number) => sign * (track.limitAt(s, sign) + 0.6);
     const bands: Band[] = sign < 0
       ? [{ lateral: outer, u: 0 }, { lateral: inner, u: 1 }]
@@ -345,16 +354,8 @@ export function buildRoad(
       .map((b) => ({
         from: Math.max(-START_RUNUP, b.from - 20),
         to: Math.min(track.length, b.to + 20),
-      }))
-      .sort((a, b) => a.from - b.from);
-
-    const grassRanges: Array<{ from: number; to: number }> = [];
-    let cursor = -START_RUNUP;
-    for (const r of paved) {
-      if (r.from > cursor) grassRanges.push({ from: cursor, to: r.from });
-      cursor = Math.max(cursor, r.to);
-    }
-    if (cursor < track.length) grassRanges.push({ from: cursor, to: track.length });
+      }));
+    const grassRanges = between(-START_RUNUP, track.length, [...paved, ...fast]);
 
     const medianBands = withKerbFaces(top, (s) => (raised(s) ? -(MEDIAN_KERB + 0.02) : 0));
     const medianHeight = (s: number) => (raised(s) ? MEDIAN_KERB : -0.02);

@@ -249,6 +249,8 @@ export class GrassField {
   /** The strip of ground a cell covers at `s`, as distances from the centreline. */
   private strip(side: number, s: number): [number, number] {
     if (side === 0) {
+      // Concrete, not grass.
+      if (this.track.expresswayAt(s) > 0) return [0, 0];
       const half = this.track.medianAt(s) - 0.35;
       return half > 0.8 ? [-half, half] : [0, 0];
     }

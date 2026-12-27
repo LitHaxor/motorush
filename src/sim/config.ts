@@ -55,7 +55,7 @@ export const TRACK = {
    * the lane layout and all the traffic logic are unaffected.
    */
   medianHalfWidth: 1.7,
-  medianLength: [420, 900] as [number, number],
+  medianLength: [500, 1050] as [number, number],
   medianGap: [800, 1700] as [number, number],
   /**
    * Some splits are wide enough to be an island, with a route either side of
@@ -76,6 +76,22 @@ export const TRACK = {
   medianForgiveness: 0.45,
   /** Once an island is this wide it is planted, and hitting it is a crash. */
   forkImpassableFrom: 3.5,
+
+  /**
+   * A divided stretch through open country is an expressway: a lane more each
+   * way, a hard shoulder, and a concrete barrier down the middle.
+   */
+  express: {
+    /** Tarmac added to each side for the third lane. */
+    widen: 3.9,
+    /** Middles of the lanes, out from the central reserve. */
+    lanes: [2.15, 6.45, 10.75] as [number, number, number],
+    /** Paved past the edge line, and good to ride on. */
+    hardShoulder: 2.8,
+    /** The barrier starts where the reserve is this wide, and is solid out to here. */
+    barrierFrom: 1.2,
+    barrierReach: 0.85,
+  },
 
   /** How far the sea sits below the road along a coast section. */
   coastDrop: 2.6,
@@ -342,6 +358,8 @@ export const TRAFFIC = {
   accel: 5,
   /** Share of a motorcycle's pace a car takes a corner at. */
   corner: 0.6,
+  /** How much faster than anywhere else everybody drives on an expressway. */
+  express: 1.4,
   /** Gap a driver tries to leave behind a rider, in metres. */
   followGap: 7,
   /**

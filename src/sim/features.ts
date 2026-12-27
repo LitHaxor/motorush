@@ -66,7 +66,7 @@ export const FEATURES = {
   /** Clear of the start of a split and of the end of one. */
   splitClear: 30,
   /** Open road between one and the next. */
-  gap: [70, 230] as [number, number],
+  gap: [60, 190] as [number, number],
   /** Metres over which the road's own wandering dies away before one. */
   settle: 60,
   turn: {
@@ -98,9 +98,9 @@ export const FEATURES = {
  * keep going the same way.
  */
 const SUITS: Record<BiomeKind, Partial<Record<FeatureKind, number>>> = {
-  city: { roundabout: 3.5, turn: 2, junction: 4 },
-  village: { roundabout: 3.5, turn: 2, junction: 2 },
-  country: { roundabout: 2, turn: 1.2, junction: 0.5 },
+  city: { roundabout: 4, turn: 2, junction: 4 },
+  village: { roundabout: 4, turn: 2, junction: 2 },
+  country: { roundabout: 3, turn: 1.2, junction: 0.6 },
   hills: { turn: 1 },
   jungle: { turn: 1 },
   mountain: { turn: 0.8 },
@@ -344,7 +344,7 @@ export function siteFeatures(
 
   for (const [from, to] of openRoad(divided, finish - FEATURES.finishClear)) {
     // Not always the moment there is room, or every race would open with one.
-    let s = from + rng.range(0, 150);
+    let s = from + rng.range(0, 110);
     while (s < to - 100) {
       // Asked about where the thing itself will be, not where its run in starts.
       const biome = kindAt(biomes, s + 110);

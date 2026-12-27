@@ -253,3 +253,66 @@ export const roundaboutBoard = (arms: readonly number[], way: number, pick: numb
       else ctx.fillText(name, x, h * 0.12);
     }
   });
+
+/** Over an expressway: where the lanes go, and how far it is. */
+export const gantryBoard = (pick: number): THREE.CanvasTexture => face(1024, 404, (ctx, w, h) => {
+  plate(ctx, w, h, GREEN, WHITE, 0.06);
+  ctx.fillStyle = WHITE;
+  ctx.strokeStyle = WHITE;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = `700 ${h * 0.235}px "Arial Narrow", Arial, sans-serif`;
+  const near = PLACES[(pick * 2 + 1) % PLACES.length]!;
+  const far = PLACES[(pick * 2 + 6) % PLACES.length]!;
+  ctx.fillText(near, w * 0.05, h * 0.24, w * 0.62);
+  ctx.fillText(far, w * 0.05, h * 0.52, w * 0.62);
+  ctx.textAlign = 'right';
+  ctx.fillText(String(4 + pick * 3), w * 0.95, h * 0.24);
+  ctx.fillText(String(19 + pick * 7), w * 0.95, h * 0.52);
+  ctx.lineWidth = h * 0.055;
+  for (const x of [0.2, 0.5, 0.8]) {
+    ctx.beginPath();
+    ctx.moveTo(w * x, h * 0.7);
+    ctx.lineTo(w * x, h * 0.84);
+    ctx.stroke();
+    arrowHead(ctx, w * x, h * 0.86, h * 0.085, Math.PI / 2);
+  }
+});
+
+/** A lit limit over each lane. Nobody here has ever looked at one. */
+export const laneSignal = (): THREE.CanvasTexture => face(192, 192, (ctx, w, h) => {
+  ctx.fillStyle = '#0c0d10';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#ff3a24';
+  ctx.lineWidth = w * 0.075;
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, w * 0.4, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#fff3d6';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${h * 0.36}px "Arial Narrow", Arial, sans-serif`;
+  ctx.fillText('120', w / 2, h * 0.52, w * 0.62);
+});
+
+/** Two carriageways under a bridge, in white on blue; struck through where it ends. */
+export const roadBegins = (begins: boolean): THREE.CanvasTexture => face(320, 320, (ctx, w, h) => {
+  plate(ctx, w, h, BLUE, WHITE, 0.08);
+  ctx.fillStyle = WHITE;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(w * (0.5 + side * 0.04), h * 0.22);
+    ctx.lineTo(w * (0.5 + side * 0.11), h * 0.22);
+    ctx.lineTo(w * (0.5 + side * 0.3), h * 0.84);
+    ctx.lineTo(w * (0.5 + side * 0.06), h * 0.84);
+    ctx.fill();
+  }
+  ctx.fillRect(w * 0.14, h * 0.36, w * 0.72, h * 0.07);
+  if (begins) return;
+  ctx.strokeStyle = RED;
+  ctx.lineWidth = w * 0.075;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.12, h * 0.88);
+  ctx.lineTo(w * 0.88, h * 0.12);
+  ctx.stroke();
+});
