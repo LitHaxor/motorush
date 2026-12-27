@@ -282,7 +282,8 @@ export function buildScenery(
 
       const mat = leafMaterial(variant.texture);
       const mesh = new THREE.InstancedMesh(variant.geometry, mat, spots.length);
-      mesh.castShadow = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       spots.forEach((spot, i) => {
         const pos = groundAt(track, spot.s, spot.lateral, elevate);

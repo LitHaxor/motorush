@@ -31,6 +31,7 @@ import { STANDING, walkPose, type WalkPose } from './walk';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
 import { buildGround } from './ground';
+import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
   loadFacadeTextures, loadGroundTextures, type FacadeTextures, type GroundTextures,
@@ -214,6 +215,7 @@ export class GameView {
   // Scratch objects reused every frame to keep the GC quiet.
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
+  private readonly toSun = new THREE.Vector3();
   private readonly tmpSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
   private constructor(canvas: HTMLCanvasElement, world: World, opts: GameViewOptions) {
@@ -234,6 +236,7 @@ export class GameView {
     this.renderer.toneMappingExposure = this.preset.exposure;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    installSoftShadows();
 
     this.camera = new THREE.PerspectiveCamera(CAM.baseFov, 16 / 9, 0.3, 5000);
     this.scene.add(this.camera);
@@ -283,13 +286,14 @@ export class GameView {
     this.sun.castShadow = true;
     // A tight shadow frustum that rides along with the player keeps the shadow
     // map detailed where it actually matters.
-    const d = 46;
+    const d = SHADOW.reach;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
     this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 220;
+    this.sun.shadow.camera.near = SHADOW.near;
+    this.sun.shadow.camera.far = SHADOW.far;
+    this.sun.shadow.radius = penumbraScale(this.sun.shadow.camera);
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.02;
     this.scene.add(this.sun);
@@ -486,7 +490,7 @@ export class GameView {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, high ? 1.75 : 1));
     this.renderer.shadowMap.enabled = high;
     this.sun.castShadow = high;
-    this.sun.shadow.mapSize.set(high ? 2048 : 1024, high ? 2048 : 1024);
+    this.sun.shadow.mapSize.set(SHADOW.size, SHADOW.size);
     this.bloom.enabled = high;
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -1133,12 +1137,17 @@ export class GameView {
   }
 
   private updateSun(): void {
-    // Keep the shadow frustum centred on the player.
+    // Centred ahead of the player, since that is the way they are looking.
     const p = this.world.localRacer;
-    const at = this.world.track.toWorld(p.s + 12, p.lateral, this.tmpSample);
+    const at = this.world.track.toWorld(p.s + SHADOW.reach * 0.6, p.lateral, this.tmpSample);
     const dir = this.preset.sunDir;
-    this.sun.position.set(at.x + dir[0] * 90, at.y + dir[1] * 90 + 40, at.z + dir[2] * 90);
-    this.sun.target.position.set(at.x, at.y, at.z);
+    this.toSun.set(dir[0] * 90, dir[1] * 90 + 40, dir[2] * 90);
+    const texel = (SHADOW.reach * 2) / SHADOW.size;
+    snapToTexels(
+      this.tmpVec.set(at.x, at.y, at.z), this.tmpVec2.copy(this.toSun).normalize(), texel,
+      this.sun.target.position,
+    );
+    this.sun.position.copy(this.sun.target.position).add(this.toSun);
     this.sun.target.updateMatrixWorld();
   }
 
