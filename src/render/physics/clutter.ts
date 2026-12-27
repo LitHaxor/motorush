@@ -36,13 +36,83 @@ const ONE = new THREE.Vector3(1, 1, 1);
 export class Loose {
   readonly at = new THREE.Vector3();
   readonly turn = new THREE.Quaternion();
-  solid: Solid | null = null;
+  /** A body while there is somebody near enough to hit it, and not otherwise. */
+  body: { solid: Solid; tag: Tag } | null = null;
   /** Broken up, so there is nothing left to draw. */
   gone = false;
-  readonly tag: Tag;
 
-  constructor(readonly prop: Prop) {
-    this.tag = { surface: SURFACE[prop.kind], listen: true, owner: this };
+  constructor(readonly prop: Prop) {}
+}
+
+/** Most of any one kind that can be solid at once. They are made up front. */
+const MOST_SOLID: Record<PropKind, number> = { cone: 26, bin: 12, sign: 6, crate: 22, fence: 16, bale: 22 };
+const MOST_PASSING = 10;
+
+/** Bodies for all of it, made once and handed round. */
+export class PropStore {
+  readonly passers: Solid[] = [];
+  private readonly spare = new Map<PropKind, { solid: Solid; tag: Tag }[]>();
+  private readonly all: Solid[] = [];
+
+  constructor(world: PhysicsWorld) {
+    for (const kind of KINDS) {
+      const spec = PROP_SPECS[kind];
+      this.spare.set(kind, Array.from({ length: MOST_SOLID[kind] }, () => {
+        const tag: Tag = { surface: SURFACE[kind], listen: true, owner: null };
+        const solid = world.solid({
+          shape: world.compound(`prop ${kind}`, () => shapeOf(world, kind)),
+          layer: LAYER.prop, motion: 'loose', tag, mass: spec.mass, friction: spec.friction,
+          restitution: spec.restitution, linearDamping: 0.12, angularDamping: 0.3,
+        });
+        this.all.push(solid);
+        return { solid, tag };
+      }));
+    }
+    for (let i = 0; i < MOST_PASSING; i++) {
+      this.passers.push(world.solid({
+        shape: world.compound('ridden', () => [{ shape: world.box(0.27, 0.55, 0.98), at: [0, 0.62, 0] }]),
+        layer: LAYER.ridden, motion: 'carried', friction: 0.4,
+        tag: { surface: 'metal', listen: false, owner: null },
+      }));
+    }
+  }
+
+  take(thing: Loose): { solid: Solid; tag: Tag } | null {
+    const body = this.spare.get(thing.prop.kind)!.pop() ?? null;
+    if (body) body.tag.owner = thing;
+    return body;
+  }
+
+  give(kind: PropKind, body: { solid: Solid; tag: Tag }): void {
+    body.solid.lift();
+    body.tag.owner = null;
+    this.spare.get(kind)!.push(body);
+  }
+
+  dispose(): void {
+    for (const s of [...this.all, ...this.passers]) s.destroy();
+  }
+}
+
+function shapeOf(world: PhysicsWorld, kind: PropKind): Piece[] {
+  const [hx, hy, hz] = PROP_SPECS[kind].half;
+  switch (kind) {
+    case 'cone': return [
+      // Bottom-heavy, which is why they stand up and why they roll.
+      { shape: world.cylinder(0.025, 0.21), at: [0, 0.025, 0] },
+      { shape: world.cylinder(0.17, 0.125), at: [0, 0.2, 0] },
+      { shape: world.cylinder(0.17, 0.065), at: [0, 0.53, 0] },
+    ];
+    case 'sign': return [
+      { shape: world.box(0.34, 0.3, 0.02), at: [0, 0.72, -0.07] },
+      { shape: world.box(0.32, 0.23, 0.17), at: [0, 0.23, 0.02] },
+    ];
+    case 'fence': return [
+      { shape: world.box(hx, 0.44, 0.025), at: [0, 0.64, 0] },
+      { shape: world.box(0.03, 0.02, hz), at: [-hx * 0.72, 0.02, 0] },
+      { shape: world.box(0.03, 0.02, hz), at: [hx * 0.72, 0.02, 0] },
+    ];
+    default: return [{ shape: world.box(hx, hy, hz), at: [0, hy, 0] }];
   }
 }
 
@@ -57,13 +127,15 @@ export class Clutter {
   private readonly passers: Passer[] = [];
   /** Those knocked aside once already. */
   private readonly kicked = new WeakSet<Loose>();
+  /** Is any of it still moving? */
+  stirring = false;
   private solidFrom = 0;
   private solidTo = 0;
   private drawnFrom = -1;
   private drawnTo = -1;
 
   constructor(
-    private readonly world: PhysicsWorld,
+    private readonly store: PropStore,
     private readonly lie: Lie,
     private readonly props: readonly Prop[],
     private readonly bits: Bits,
@@ -88,33 +160,6 @@ export class Clutter {
       this.group.add(mesh);
       this.made.push(geometry, material);
     }
-  }
-
-  private shapeOf(kind: PropKind): { pieces: () => Piece[] } {
-    const { world } = this;
-    const [hx, hy, hz] = PROP_SPECS[kind].half;
-    return {
-      pieces: () => {
-        switch (kind) {
-          case 'cone': return [
-            // Bottom-heavy, which is why they stand up and why they roll.
-            { shape: world.cylinder(0.025, 0.21), at: [0, 0.025, 0] },
-            { shape: world.cylinder(0.17, 0.125), at: [0, 0.2, 0] },
-            { shape: world.cylinder(0.17, 0.065), at: [0, 0.53, 0] },
-          ];
-          case 'sign': return [
-            { shape: world.box(0.34, 0.3, 0.02), at: [0, 0.72, -0.07] },
-            { shape: world.box(0.32, 0.23, 0.17), at: [0, 0.23, 0.02] },
-          ];
-          case 'fence': return [
-            { shape: world.box(hx, 0.44, 0.025), at: [0, 0.64, 0] },
-            { shape: world.box(0.03, 0.02, hz), at: [-hx * 0.72, 0.02, 0] },
-            { shape: world.box(0.03, 0.02, hz), at: [hx * 0.72, 0.02, 0] },
-          ];
-          default: return [{ shape: world.box(hx, hy, hz), at: [0, hy, 0] }];
-        }
-      },
-    };
   }
 
   /** How far along the road the nearest thing in front of here is. */
@@ -158,28 +203,25 @@ export class Clutter {
 
   private harden(i: number): void {
     const thing = this.things[i];
-    if (thing.solid || thing.gone) return;
-    const { kind } = thing.prop;
-    const spec = PROP_SPECS[kind];
-    thing.solid = this.world.solid({
-      shape: this.world.compound(`prop ${kind}`, this.shapeOf(kind).pieces),
-      layer: LAYER.prop, motion: 'loose', tag: thing.tag, mass: spec.mass,
-      friction: spec.friction, restitution: spec.restitution, linearDamping: 0.12, angularDamping: 0.3,
-    });
+    if (thing.body || thing.gone) return;
+    thing.body = this.store.take(thing);
     // Asleep until something touches it.
-    thing.solid.place(thing.at, thing.turn, false);
+    thing.body?.solid.place(thing.at, thing.turn, false);
+    if (thing.body) thing.body.solid.move(v.set(0, 0, 0), w.set(0, 0, 0));
   }
 
   private soften(i: number): void {
     const thing = this.things[i];
-    if (!thing.solid) return;
-    thing.solid.destroy();
-    thing.solid = null;
+    if (!thing?.body) return;
+    this.store.give(thing.prop.kind, thing.body);
+    thing.body = null;
   }
 
   /** Riders are only solid while there is something beside them to hit. */
   private pass(r: Racer, near: boolean): void {
-    let p = this.passers[r.id % 16];
+    // The patrol's number is up in the hundreds; everybody else's is a seat.
+    const i = r.id % MOST_PASSING;
+    let p = this.passers[i];
     if (!near) {
       if (p?.near) {
         p.solid.lift();
@@ -188,13 +230,8 @@ export class Clutter {
       return;
     }
     if (!p) {
-      p = this.passers[r.id % 16] = {
-        solid: this.world.solid({
-          shape: this.world.compound('ridden', () => [{ shape: this.world.box(0.27, 0.55, 0.98), at: [0, 0.62, 0] }]),
-          layer: LAYER.ridden, motion: 'carried', friction: 0.4,
-          tag: { surface: 'metal', listen: false, owner: null },
-        }),
-        at: new THREE.Vector3(), turn: new THREE.Quaternion(), near: false,
+      p = this.passers[i] = {
+        solid: this.store.passers[i], at: new THREE.Vector3(), turn: new THREE.Quaternion(), near: false,
       };
     }
     const at = this.lie.track.toWorld(r.s, r.lateral);
@@ -211,11 +248,13 @@ export class Clutter {
   /** After the physics: where has everything got to? */
   settle(): void {
     let moved = false;
+    this.stirring = false;
     for (let i = this.solidFrom; i < this.solidTo; i++) {
       const thing = this.things[i];
-      if (!thing.solid?.awake) continue;
-      thing.solid.read(thing.at, thing.turn);
+      if (!thing.body?.solid.awake) continue;
+      thing.body.solid.read(thing.at, thing.turn);
       moved = true;
+      this.stirring = true;
     }
     if (moved) this.draw();
   }
@@ -235,13 +274,13 @@ export class Clutter {
   struck(thing: Loose, c: Contact): boolean {
     if (!c.fresh || c.hit < 2.5) return false;
     // Off to one side, or it is pushed along in front of the bike for ever.
-    if (thing.solid && c.hit > 8 && !this.kicked.has(thing)) {
+    if (thing.body && c.hit > 8 && !this.kicked.has(thing)) {
       this.kicked.add(thing);
-      thing.solid.velocity(v);
+      thing.body.solid.velocity(v);
       const fast = Math.hypot(v.x, v.z) || 1;
       const side = (Math.random() < 0.5 ? -1 : 1) * Math.min(7, c.hit * 0.22);
       v.set(v.x + (v.z / fast) * side, Math.min(4.5, v.y + 1.2), v.z - (v.x / fast) * side);
-      thing.solid.move(v);
+      thing.body.solid.move(v);
     }
     if (thing.prop.kind === 'crate' && c.hit > SMASH && !thing.gone) this.smash(thing, c);
     return true;
@@ -250,7 +289,7 @@ export class Clutter {
   private smash(thing: Loose, c: Contact): void {
     thing.gone = true;
     // Not lifted here: this is read after the step, but others may still be.
-    thing.solid?.velocity(v);
+    thing.body?.solid.velocity(v);
     const [hx, hy, hz] = PROP_SPECS.crate.half;
     const r = (): number => Math.random() - 0.5;
     for (let i = 0; i < 9; i++) {
@@ -264,8 +303,7 @@ export class Clutter {
         new THREE.Vector3(r() * 24, r() * 24, r() * 24), 0xffffff,
       );
     }
-    thing.solid?.destroy();
-    thing.solid = null;
+    this.soften(this.things.indexOf(thing));
   }
 
   /** How many have been knocked out of place or broken, for the tests. */
@@ -280,7 +318,7 @@ export class Clutter {
 
   dispose(): void {
     for (let i = this.solidFrom; i < this.solidTo; i++) this.soften(i);
-    for (const p of this.passers) p?.solid.destroy();
+    for (const p of this.passers) p?.solid.lift();
     for (const mesh of this.meshes.values()) mesh.dispose();
     for (const d of this.made) d.dispose();
     this.group.removeFromParent();

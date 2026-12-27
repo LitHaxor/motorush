@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { clamp } from '../../sim/mathx';
-import type { Car } from '../../sim/types';
+import type { Car, CarType } from '../../sim/types';
 import type { CarRig } from '../carmesh';
 import { GRAVITY } from './bodies';
 import type { Bits } from './bits';
@@ -16,8 +16,8 @@ import { locate, type Lie, type Spot } from './place';
 import { lean } from './steer';
 
 /** Kilograms, by how big a thing it is. */
-const massOf = (car: Car): number =>
-  clamp(car.type.length * car.type.width * car.type.height * 110, 900, 9000);
+const massOf = (type: CarType): number =>
+  clamp(type.length * type.width * type.height * 110, 900, 9000);
 
 /** Slower than this is a bump, not a shove. */
 const SHOVE_FROM = 2.5;
@@ -31,6 +31,8 @@ const DAMPING = 0.24;
 /** A bike weighs an eighth of a car. On film it always moves one more than that. */
 const DRAMA = 2.6;
 const DENT_REACH = 0.85;
+/** Broken bits already flying, past which a car adds only a few. */
+const PLENTY = 26;
 
 interface Dent {
   mesh: THREE.Mesh;
@@ -48,9 +50,65 @@ const spin = new THREE.Vector3();
 const accel = new THREE.Vector3();
 const spot: Spot = { s: 0, lateral: 0 };
 
+/** Bodies for cars, by type, handed round as cars come and go. */
+export class Garage {
+  private readonly spare = new Map<string, { solid: Solid; tag: Tag }[]>();
+  private readonly all: Solid[] = [];
+
+  constructor(private readonly world: PhysicsWorld) {}
+
+  take(car: Car): { solid: Solid; tag: Tag } {
+    return this.spare.get(car.type.key)?.pop() ?? this.make(car.type);
+  }
+
+  give(type: CarType, body: { solid: Solid; tag: Tag }): void {
+    body.solid.lift();
+    body.tag.owner = null;
+    const pool = this.spare.get(type.key);
+    if (pool) pool.push(body);
+    else this.spare.set(type.key, [body]);
+  }
+
+  /** Enough of each to be going on with, while there is a loading screen up. */
+  stock(types: readonly CarType[], each: number): void {
+    for (const type of types) {
+      for (let i = this.spare.get(type.key)?.length ?? 0; i < each; i++) this.give(type, this.make(type));
+    }
+  }
+
+  private make(type: CarType): { solid: Solid; tag: Tag } {
+    const { world } = this;
+    const { length, width, height, key } = type;
+    const tag: Tag = { surface: 'car', listen: true, owner: null };
+    const waist = CLEARANCE + (height - CLEARANCE) * 0.55;
+    const low = (waist - CLEARANCE) / 2;
+    const cabin = (height - waist) / 2;
+    const tall = height > 2;
+    const solid = world.solid({
+      shape: world.compound(`car ${key}`, () => [
+        { shape: world.box(width * 0.47, low, length * 0.485), at: [0, CLEARANCE + low, 0] },
+        {
+          shape: world.box(width * 0.42, cabin, length * (tall ? 0.47 : 0.25)),
+          at: [0, waist + cabin, tall ? 0 : length * 0.04],
+        },
+      ]),
+      layer: LAYER.car, motion: 'carried', tag, mass: massOf(type),
+      friction: 0.35, restitution: 0.12, linearDamping: 0.05, angularDamping: 0.3,
+    });
+    this.all.push(solid);
+    return { solid, tag };
+  }
+
+  dispose(): void {
+    for (const s of this.all) s.destroy();
+    this.spare.clear();
+  }
+}
+
 export class Shell {
   readonly tag: Tag;
   readonly solid: Solid;
+  private readonly type: CarType;
   readonly at = new THREE.Vector3();
   readonly turn = new THREE.Quaternion();
   /** How far it is from where it belongs, once it is being driven back. */
@@ -61,29 +119,27 @@ export class Shell {
   /** True while it is anywhere but where the simulation has it. */
   astray = false;
 
-  constructor(private readonly world: PhysicsWorld, private readonly lie: Lie, readonly car: Car) {
-    const { length, width, height, key } = car.type;
-    this.tag = { surface: 'car', listen: true, owner: this };
-    const waist = CLEARANCE + (height - CLEARANCE) * 0.55;
-    const low = (waist - CLEARANCE) / 2;
-    const cabin = (height - waist) / 2;
-    const tall = height > 2;
-    this.solid = world.solid({
-      shape: world.compound(`car ${key} ${length} ${width} ${height}`, () => [
-        { shape: world.box(width * 0.47, low, length * 0.485), at: [0, CLEARANCE + low, 0] },
-        {
-          shape: world.box(width * 0.42, cabin, length * (tall ? 0.47 : 0.25)),
-          at: [0, waist + cabin, tall ? 0 : length * 0.04],
-        },
-      ]),
-      layer: LAYER.car, motion: 'carried', tag: this.tag, mass: massOf(car),
-      friction: 0.35, restitution: 0.12, linearDamping: 0.05, angularDamping: 0.3,
-    });
+  constructor(private readonly garage: Garage, private readonly lie: Lie, readonly car: Car) {
+    this.type = car.type;
+    const { solid, tag } = garage.take(car);
+    this.solid = solid;
+    this.tag = tag;
+    tag.owner = this;
     this.s = car.s;
     this.homeward(home, homeTurn);
     this.at.copy(home);
     this.turn.copy(homeTurn);
     this.solid.place(home, homeTurn);
+  }
+
+  /** Recycled into a different sort of car since this body was fetched for it. */
+  get stale(): boolean {
+    return this.type !== this.car.type;
+  }
+
+  /** Any reason to run the physics? */
+  get stirring(): boolean {
+    return this.astray;
   }
 
   /** Where the simulation has it. */
@@ -153,7 +209,7 @@ export class Shell {
   /** Four wheels, each pushing up as hard as it is squashed. */
   private springs(): void {
     const { width, length } = this.car.type;
-    const mass = massOf(this.car);
+    const mass = massOf(this.car.type);
     this.solid.spin(spin);
     this.solid.velocity(w);
     const travel = GRAVITY / (BOUNCE * BOUNCE);
@@ -199,8 +255,10 @@ export class Shell {
     this.solid.read(this.at, this.turn);
   }
 
-  destroy(): void {
-    this.solid.destroy();
+  /** The body goes back; the car it was for has gone, or become another. */
+  retire(): void {
+    if (this.loose > 0) this.solid.setMotion('carried');
+    this.garage.give(this.type, this);
   }
 }
 
@@ -209,7 +267,7 @@ export class Traffic {
   private readonly dents = new Map<CarRig, Dent[]>();
 
   constructor(
-    private readonly world: PhysicsWorld,
+    private readonly garage: Garage,
     private readonly lie: Lie,
     private readonly bits: Bits,
   ) {}
@@ -218,17 +276,22 @@ export class Traffic {
     return this.shells.size;
   }
 
+  get stirring(): boolean {
+    for (const s of this.shells.values()) if (s.stirring) return true;
+    return false;
+  }
+
   /** Only cars near somebody who might hit them are solid. */
   follow(cars: readonly Car[], near: (s: number) => boolean): void {
     for (const car of cars) {
       const shell = this.shells.get(car.id);
       const wanted = car.active && near(car.s);
-      if (shell && (!wanted || shell.car.type !== car.type)) {
-        shell.destroy();
+      if (shell && (!wanted || shell.stale)) {
+        shell.retire();
         this.shells.delete(car.id);
       }
       if (wanted && !this.shells.has(car.id)) {
-        this.shells.set(car.id, new Shell(this.world, this.lie, car));
+        this.shells.set(car.id, new Shell(this.garage, this.lie, car));
       }
     }
   }
@@ -274,7 +337,7 @@ export class Traffic {
   ): void {
     this.dent(rig, point, way, Math.min(0.42, hit * 0.012));
     const high = point.y - shell.at.y > shell.car.type.height * 0.45;
-    const shards = Math.min(22, Math.round(hit * (high ? 0.7 : 0.35)));
+    const shards = Math.min(this.bits.loose > PLENTY ? 4 : 20, Math.round(hit * (high ? 0.7 : 0.35)));
     shell.solid.velocity(w);
     for (let i = 0; i < shards; i++) {
       at.copy(point);
@@ -358,7 +421,7 @@ export class Traffic {
   }
 
   dispose(): void {
-    for (const s of this.shells.values()) s.destroy();
+    for (const s of this.shells.values()) s.retire();
     this.shells.clear();
     for (const rig of [...this.dents.keys()]) this.mend(rig);
   }

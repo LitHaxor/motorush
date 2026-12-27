@@ -75,6 +75,91 @@ describe('one crash, start to finish', () => {
     expect(widest).toBeLessThan(TRACK.forkHalfWidth + 2);
   }, 60_000);
 
+  it('starts again if they are hit while still climbing on', () => {
+    const { world, me } = riding(31, 900, 4.5, 40);
+    for (let n = 0; n < 4; n++) {
+      knockDown(me, 0.9);
+      let tumbled = false;
+      let i = 0;
+      while (me.state === 'down' && i++ < 900) {
+        world.step(DT, input());
+        stage.frame();
+        // On the floor, not sat in the saddle waiting for this to be over.
+        if (me.riderPhase === 'standing') {
+          const up = stage.hips(me.id).y - world.track.sampleAt(me.s).y;
+          tumbled ||= up < 0.7;
+        }
+      }
+      expect(tumbled, `crash ${n}`).toBe(true);
+      // Up in the simulation, and hit before the picture has caught up.
+      world.step(DT, input());
+      stage.frame();
+      expect(me.state).toBe('ride');
+      expect(stage.crashes.has(me)).toBe(true);
+    }
+  });
+
+  it('throws a whole grid at once, a couple a frame', () => {
+    const { world } = riding(31, 900, 4.5, 40);
+    world.racers.forEach((r, i) => Object.assign(r, { s: 900 + (i % 3) * 3, lateral: 2 + Math.floor(i / 3) * 1.6, speed: 38, state: 'ride' }));
+    stage.frame();
+    stage.frame();
+    for (const r of world.racers) knockDown(r, 0.9);
+    const begun: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      world.step(DT, input());
+      stage.frame();
+      begun.push(stage.crashes.tally.spills);
+    }
+    expect(begun[0]).toBe(2);
+    expect(begun.at(-1)).toBe(world.racers.length);
+    for (let i = 0; i < 60 * 12; i++) { world.step(DT, input({ throttle: 0 })); stage.frame(); }
+    for (const r of world.racers) if (r.state === 'ride') expect(stage.crashes.has(r)).toBe(false);
+  });
+
+  it('gets everybody in a pile-up back up without a jump, proper body or not', () => {
+    const { world } = riding(31, 900, 4.5, 40);
+    world.racers.forEach((r, i) => Object.assign(r, { s: 900 + (i % 3) * 3, lateral: 2 + Math.floor(i / 3) * 1.6, speed: 38, state: 'ride' }));
+    stage.frame();
+    stage.frame();
+    for (const r of world.racers) knockDown(r, 0.9);
+    const before = new Map(world.racers.map((r) => [r.id, stage.hips(r.id)]));
+    const now = new THREE.Vector3();
+    const back = new Set<number>();
+    for (let i = 0; i < 60 * 9; i++) {
+      world.step(DT, input({ throttle: 0 }));
+      stage.frame();
+      for (const r of world.racers) {
+        if (back.has(r.id)) continue;
+        const pace = stage.hips(r.id, now).distanceTo(before.get(r.id)!) / DT;
+        expect(pace, `rider ${r.id} frame ${i} ${r.riderPhase}`).toBeLessThan(80);
+        before.get(r.id)!.copy(now);
+        const floor = world.track.sampleAt(r.s).y;
+        expect(now.y - floor, `rider ${r.id} frame ${i}`).toBeGreaterThan(-4);
+        if (r.state === 'ride' && !stage.crashes.has(r)) back.add(r.id);
+      }
+    }
+    expect(back.size).toBe(world.racers.length);
+  });
+
+  it('does nothing at all while nobody is down', () => {
+    const { world, me } = riding(31, 700, 2.25, 40);
+    let steps = 0;
+    const engine = (stage.crashes as unknown as { world: { step(f: boolean): void } }).world;
+    const real = engine.step.bind(engine);
+    engine.step = (f) => { steps++; real(f); };
+    for (let i = 0; i < 120; i++) {
+      me.lateral = 2.25;
+      world.step(DT, input());
+      stage.frame();
+    }
+    expect(steps).toBe(0);
+    knockDown(me, 0.5);
+    for (let i = 0; i < 20; i++) { world.step(DT, input()); stage.frame(); }
+    expect(steps).toBe(20);
+    engine.step = real;
+  });
+
   it('moves people on foot at the speed of people on foot', () => {
     const rng = makeRng(77);
     for (let n = 0; n < 12; n++) {
@@ -128,7 +213,7 @@ describe('a whole evening of races', () => {
         expect(spills).toBeLessThanOrEqual(6);
         expect(bits).toBeLessThan(190);
         expect(awake).toBeLessThan(200);
-        expect(bodies).toBeLessThan(420);
+        expect(bodies).toBeLessThan(620);
         if (world.isOver) break;
       }
       late.clear();

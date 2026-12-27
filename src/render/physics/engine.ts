@@ -14,8 +14,6 @@ export type JoltModule = typeof Jolt;
 
 /** One physics step, the same length as the simulation's. */
 export const STEP = 1 / 60;
-/** Collisions are worked out twice a step: at 70 m/s once is over a metre apart. */
-const SUBSTEPS = 2;
 const MAX_CONTACTS = 96;
 
 /**
@@ -42,7 +40,11 @@ export const LAYER = {
   ground: 0,
   /** Somebody who has come off. */
   person: 1,
-  /** The same in the first instant, while they are still astride their bike. */
+  /**
+   * The same in the first instant, while they are still astride their bike -
+   * and for good in a big enough pile-up, where bodies feeling for each other is
+   * most of what the whole thing costs.
+   */
   thrown: 2,
   wreck: 3,
   car: 4,
@@ -58,7 +60,7 @@ const LAYER_COUNT = 8;
 const TOUCHES: [Layer, Layer[]][] = [
   [LAYER.ground, [LAYER.person, LAYER.thrown, LAYER.wreck, LAYER.car, LAYER.prop, LAYER.bit]],
   [LAYER.person, [LAYER.person, LAYER.wreck, LAYER.car, LAYER.prop]],
-  [LAYER.thrown, [LAYER.person, LAYER.thrown, LAYER.car, LAYER.prop]],
+  [LAYER.thrown, [LAYER.car, LAYER.prop]],
   [LAYER.wreck, [LAYER.wreck, LAYER.car, LAYER.prop]],
   [LAYER.car, [LAYER.car, LAYER.prop]],
   [LAYER.prop, [LAYER.prop, LAYER.ridden]],
@@ -336,27 +338,14 @@ export class PhysicsWorld {
     const nz = n.GetZ();
 
     // How fast `one`'s surface is moving over `two`'s, right here.
-    let vx = 0;
-    let vy = 0;
-    let vz = 0;
-    for (const [body, sign] of [[one, 1], [two, -1]] as const) {
-      if (body.IsStatic()) continue;
-      const c = body.GetCenterOfMassPosition();
-      const rx = x - c.GetX();
-      const ry = y - c.GetY();
-      const rz = z - c.GetZ();
-      const v = body.GetLinearVelocity();
-      vx += sign * v.GetX();
-      vy += sign * v.GetY();
-      vz += sign * v.GetZ();
-      const w = body.GetAngularVelocity();
-      const wx = w.GetX();
-      const wy = w.GetY();
-      const wz = w.GetZ();
-      vx += sign * (wy * rz - wz * ry);
-      vy += sign * (wz * rx - wx * rz);
-      vz += sign * (wx * ry - wy * rx);
-    }
+    this.rubX = 0;
+    this.rubY = 0;
+    this.rubZ = 0;
+    this.addRub(one, 1, x, y, z);
+    this.addRub(two, -1, x, y, z);
+    const vx = this.rubX;
+    const vy = this.rubY;
+    const vz = this.rubZ;
     const along = vx * nx + vy * ny + vz * nz;
 
     const c = this.contacts[this.touching++];
@@ -373,9 +362,37 @@ export class PhysicsWorld {
     c.fresh = fresh;
   }
 
-  step(): void {
+  private rubX = 0;
+  private rubY = 0;
+  private rubZ = 0;
+
+  /** Add how fast a body's surface is moving at a point. Called a great deal. */
+  private addRub(body: Jolt.Body, sign: number, x: number, y: number, z: number): void {
+    if (body.IsStatic()) return;
+    const c = body.GetCenterOfMassPosition();
+    const rx = x - c.GetX();
+    const ry = y - c.GetY();
+    const rz = z - c.GetZ();
+    const v = body.GetLinearVelocity();
+    this.rubX += sign * v.GetX();
+    this.rubY += sign * v.GetY();
+    this.rubZ += sign * v.GetZ();
+    const w = body.GetAngularVelocity();
+    const wx = w.GetX();
+    const wy = w.GetY();
+    const wz = w.GetZ();
+    this.rubX += sign * (wy * rz - wz * ry);
+    this.rubY += sign * (wz * rx - wx * rz);
+    this.rubZ += sign * (wx * ry - wy * rx);
+  }
+
+  /**
+   * One step. `finely` works collisions out twice in it: at 70 m/s once is over
+   * a metre apart. It costs twice as much, so it is for one crash and not ten.
+   */
+  step(finely = true): void {
     this.touching = 0;
-    this.jolt.Step(STEP, SUBSTEPS);
+    this.jolt.Step(STEP, finely ? 2 : 1);
   }
 
   // ---------------------------------------------------------------- shapes

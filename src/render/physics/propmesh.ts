@@ -150,7 +150,7 @@ function fence(): THREE.BufferGeometry {
 
 function bale(): THREE.BufferGeometry {
   const [hx, hy, hz] = PROP_SPECS.bale.half;
-  const g = new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2, 18, 9, 9).toNonIndexed();
+  const g = new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2, 14, 5, 5).toNonIndexed();
   const at = g.getAttribute('position');
   for (let i = 0; i < at.count; i++) {
     const x = at.getX(i);

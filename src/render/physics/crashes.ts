@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import type { World } from '../../sim/world';
 import type { Racer, SimEvent, WeaponType } from '../../sim/types';
+import { CAR_TYPES } from '../../sim/traffic';
 import { clamp, damp } from '../../sim/mathx';
 import type { BikeRig } from '../bikemesh';
 import type { CarRig } from '../carmesh';
@@ -16,25 +17,39 @@ import type { ParticleField } from '../particles';
 import { makeSkeleton, restSkeleton, type RiderRig, type Skeleton } from '../rider';
 import { BIKE_BITS } from './bodies';
 import { Bits } from './bits';
-import { Shell, Traffic } from './cars';
-import { Clutter, Loose } from './clutter';
+import { Garage, Shell, Traffic } from './cars';
+import { Clutter, Loose, PropStore } from './clutter';
 import { Crowd } from './crowd';
 import { loadJolt, PhysicsWorld, STEP, type Contact, type JoltModule, type Tag } from './engine';
 import { Flinch } from './flinch';
 import { measure, Person, personFilter } from './person';
 import { Lie, type Spot } from './place';
 import { placeProps } from './props';
+import { Puppet, type Faller } from './puppet';
 import { Spill, type Throw } from './spill';
 import { closeSlip, slideDistance, throwDistance, throwSpeed } from './steer';
 import { Surroundings, type Solidity } from './surroundings';
 import { Wreck } from './wreck';
 
-/** Bodies kept ready. More riders than this down at once and one goes without. */
-const MOST_DOWN = 6;
+/** Bikes kept ready: the whole grid, and the law. */
+const MOST_DOWN = 10;
+/** Riders who get a proper body. The rest of a pile-up makes do with a puppet. */
+const MOST_BODIES = 4;
+/** Broken bits already flying, past which fewer are added. */
+const PLENTY = 26;
+/** Crashes begun in one frame. The rest of a pile-up can wait a sixtieth. */
+const MOST_BEGUN = 2;
+/** With more than this many down, less trouble is taken over each. */
+const CROWD = 2;
+/** And with more than this many, bodies stop feeling for one another. */
+const HEAP = 4;
 /** Crashes further away than this are left to the simple version. */
 const EARSHOT = 135;
-/** Steps to run in one frame at most, however long the frame took. */
-const MOST_STEPS = 4;
+/**
+ * Steps to run in one frame at most, however long the frame took. A slow frame
+ * must not be answered with more work, or the next one is slower.
+ */
+const MOST_STEPS = 2;
 /** Sparks and dust are spent on the hardest contacts first, up to this many. */
 const MOST_SPARKS = 46;
 
@@ -58,6 +73,8 @@ interface Memory {
   spill: Spill | null;
   /** Down, but too far away or one too many to be done properly. */
   simple: boolean;
+  /** Down, and next in line to be thrown. */
+  waiting: boolean;
   /** Drawn position less simulated, still being closed. */
   slip: Spot;
   /** Where a camera following them ought to think they are. */
@@ -95,8 +112,12 @@ export class Crashes {
   private readonly world: PhysicsWorld;
   private readonly bits: Bits;
   private readonly people: Person[] = [];
+  private readonly puppets: Puppet[] = [];
   private readonly wrecks: Wreck[] = [];
   private readonly crowd: Crowd;
+  private readonly garage: Garage;
+  private readonly store: PropStore;
+  private begun = 0;
   private readonly memory = new Map<number, Memory>();
   private readonly knocks = new Map<number, Knock>();
   private readonly impacts = new Map<number, Impact>();
@@ -135,18 +156,24 @@ export class Crashes {
     // All made now, behind the loading screen, and never again.
     const filter = personFilter(this.world);
     const build = measure(restSkeleton());
-    for (let i = 0; i < MOST_DOWN; i++) {
-      const tag = (surface: Tag['surface']): Tag => ({ surface, listen: true, owner: null });
+    const tag = (surface: Tag['surface']): Tag => ({ surface, listen: true, owner: null });
+    for (let i = 0; i < MOST_BODIES; i++) {
       const body = tag('body');
       const person = new Person(this.world, build, body, filter, i + 1);
       body.owner = person;
       this.people.push(person);
+    }
+    for (let i = MOST_BODIES; i < MOST_DOWN; i++) this.puppets.push(new Puppet());
+    for (let i = 0; i < MOST_DOWN; i++) {
       const metal = tag('metal');
       const wreck = new Wreck(this.world, metal);
       metal.owner = wreck;
       this.wrecks.push(wreck);
     }
     this.crowd = new Crowd(this.world, filter, MOST_DOWN + 1);
+    this.garage = new Garage(this.world);
+    this.garage.stock(CAR_TYPES, 3);
+    this.store = new PropStore(this.world);
   }
 
   /** A new race: a new road to land on. */
@@ -156,9 +183,9 @@ export class Crashes {
     this.rigs = rigs;
     this.lie = new Lie(race.track, race.biomes, ground);
     this.around = new Surroundings(this.world, this.lie, race.obstacles, standing);
-    this.traffic = new Traffic(this.world, this.lie, this.bits);
+    this.traffic = new Traffic(this.garage, this.lie, this.bits);
     this.clutter = new Clutter(
-      this.world, this.lie, placeProps(race.track, race.biomes, race.seed, race.raceDistance), this.bits,
+      this.store, this.lie, placeProps(race.track, race.biomes, race.seed, race.raceDistance), this.bits,
     );
     this.group.add(this.clutter.group);
     this.lastElapsed = race.elapsed;
@@ -216,6 +243,7 @@ export class Crashes {
     if (!race || !lie || !around || !traffic || !clutter || !rigs) return;
     const began = performance.now();
     const focus = race.localRacer.s;
+    this.begun = 0;
 
     for (const r of race.field) this.remember(r, dt, focus);
     for (const [id, m] of this.memory) {
@@ -242,19 +270,22 @@ export class Crashes {
     const passing = clutter.follow(focus, race.field, crashing);
 
     const steps = this.stepsFor(race, dt);
-    const busy = passing || crowd.busy || spills.length > 0 || this.bits.loose > 0
-      || this.anythingLoose();
+    // Nobody down and nothing rolling: nothing to work out, so nothing is.
+    const busy = passing || crowd.busy || spills.length > 0 || traffic.stirring || this.anythingLoose();
     // Cars are not carried along while nothing is going on, so they have some
     // catching up to do, and must not sweep the road clear doing it.
     if (busy && !this.busyBefore) traffic.catchUp();
     this.busyBefore = busy;
     if (busy) {
+      const down = spills.length + crowd.size;
+      const crowded = down > CROWD;
+      for (const [, , spill] of spills) spill.person.setCare(!crowded);
       for (let i = steps; i > 0; i--) {
         traffic.guide(i * STEP);
         clutter.guide(i * STEP);
         crowd.guide(lie);
-        for (const [r, , spill] of spills) spill.guide(r);
-        this.world.step();
+        for (const [r, , spill] of spills) spill.guide(r, down > HEAP);
+        this.world.step(!crowded);
         for (const [r, , spill] of spills) spill.settle(r);
         crowd.settle(lie);
         traffic.settle();
@@ -276,8 +307,9 @@ export class Crashes {
     this.cost = performance.now() - began;
   }
 
+  /** Anything still moving that is not merely being carried along. */
   private anythingLoose(): boolean {
-    return this.world.awakeCount > (this.traffic?.size ?? 0);
+    return this.bits.stirring || (this.clutter?.stirring ?? false);
   }
 
   /**
@@ -304,7 +336,7 @@ export class Crashes {
     if (!m) {
       m = {
         state: r.state, s: r.s, lateral: r.lateral, speed: r.speed, drift: 0, lean: r.lean,
-        spill: null, simple: false, slip: { s: 0, lateral: 0 }, seen: { s: r.s, lateral: r.lateral, live: false },
+        spill: null, simple: false, waiting: false, slip: { s: 0, lateral: 0 }, seen: { s: r.s, lateral: r.lateral, live: false },
         flinch: new Flinch(), health: r.health,
       };
       this.memory.set(r.id, m);
@@ -312,7 +344,18 @@ export class Crashes {
     const wasDown = m.state === 'down';
     const isDown = r.state === 'down';
 
-    if (isDown && !wasDown && !m.spill && !m.simple) this.crash(r, m, focus);
+    // Off again before they were properly back on: that crash is over, and this
+    // one starts from wherever it had got them to.
+    if (isDown && !wasDown && m.spill) {
+      m.spill.end();
+      m.spill = null;
+    }
+    if (isDown && !m.spill && !m.simple) {
+      m.waiting = this.begun >= MOST_BEGUN;
+      if (!m.waiting) this.crash(r, m, focus);
+    } else {
+      m.waiting = false;
+    }
     if (!isDown && wasDown) {
       m.simple = false;
       // Back on it: wherever the bike is drawn, it sets off from there.
@@ -357,12 +400,16 @@ export class Crashes {
     const { lie, rigs } = this;
     const bike = rigs!.bikes.get(r.id);
     const rider = rigs!.riders.get(r.id);
-    const person = this.people.find((p) => !p.active && !this.busy(p));
+    // One proper body is always kept back for whoever is holding this screen.
+    const free = this.people.filter((p) => !p.active && !this.busy(p));
+    const person: Faller | undefined = (r === this.race!.localRacer || free.length > 1 ? free[0] : undefined)
+      ?? this.puppets.find((p) => !p.active && !this.busy(p));
     const wreck = this.wrecks.find((w) => !w.active && !this.busy(w));
     if (!bike || !rider || !person || !wreck || Math.abs(r.s - focus) > EARSHOT) {
       m.simple = true;
       return;
     }
+    this.begun++;
     this.around!.ensure(r.s);
 
     rider.root.updateWorldMatrix(true, false);
@@ -381,7 +428,7 @@ export class Crashes {
     rider.setClubVisible(false, 0);
   }
 
-  private busy(what: Person | Wreck): boolean {
+  private busy(what: Faller | Wreck): boolean {
     for (const m of this.memory.values()) {
       if (m.spill && (m.spill.person === what || m.spill.wreck === what)) return true;
     }
@@ -523,7 +570,8 @@ export class Crashes {
   private breakOff(wreck: Wreck, c: Contact): void {
     at.set(c.x, c.y, c.z);
     for (const index of wreck.breakOff(c.hit, at)) {
-      const { kind, at: from, count } = BIKE_BITS[index];
+      const { kind, at: from } = BIKE_BITS[index];
+      const count = this.bits.loose > PLENTY ? 1 : BIKE_BITS[index].count;
       const owner = this.race!.field.find((r) => this.memory.get(r.id)?.spill?.wreck === wreck);
       for (let n = 0; n < count; n++) {
         v.set(...from).applyQuaternion(wreck.turn).add(wreck.at);
@@ -550,6 +598,8 @@ export class Crashes {
   /** Draw a rider who is off, or getting back on. False if there is nothing to do. */
   show(r: Racer, bike: BikeRig, rider: RiderRig, scene: THREE.Object3D): boolean {
     const m = this.memory.get(r.id);
+    // Not thrown until next frame, so left just as they were in this one.
+    if (m?.waiting) return true;
     if (!m?.spill || !this.lie) return false;
     const { track } = this.lie;
     if (r.state === 'down' || r.state === 'busted') {
@@ -640,6 +690,8 @@ export class Crashes {
 
   dispose(): void {
     this.leave();
+    this.garage.dispose();
+    this.store.dispose();
     this.crowd.dispose();
     this.bits.dispose();
     for (const p of this.people) p.destroy();

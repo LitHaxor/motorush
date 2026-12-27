@@ -8,13 +8,13 @@ import { BIT_SPECS, type BitKind } from './bodies';
 import { LAYER, STEP, type PhysicsWorld, type Solid, type Tag } from './engine';
 
 const POOL: Record<BitKind, number> = {
-  mirror: 10, screen: 30, fairing: 8, indicator: 12, glass: 70, trim: 14, splinter: 40,
+  mirror: 10, screen: 30, fairing: 8, indicator: 10, glass: 48, trim: 12, splinter: 30,
 };
 /** Gone this many seconds after it broke off, shrinking over the last one. */
 const LASTS = 14;
 
 interface Bit {
-  solid: Solid | null;
+  solid: Solid;
   at: THREE.Vector3;
   turn: THREE.Quaternion;
   size: THREE.Vector3;
@@ -67,7 +67,7 @@ export class Bits {
   private readonly tag: Tag = { surface: 'metal', listen: false, owner: null };
   private readonly made: { dispose(): void }[] = [];
 
-  constructor(private readonly world: PhysicsWorld) {
+  constructor(world: PhysicsWorld) {
     this.group.name = 'broken-bits';
     const box = new THREE.BoxGeometry(2, 2, 2);
     const flake = shard();
@@ -95,11 +95,21 @@ export class Bits {
       }
       mesh.count = 0;
       this.group.add(mesh);
+      const spec = BIT_SPECS[kind];
       this.kinds.set(kind, {
         mesh,
         next: 0,
         bits: Array.from({ length: POOL[kind] }, () => ({
-          solid: null, at: new THREE.Vector3(), turn: new THREE.Quaternion(),
+          // Every one made now, so that a crash only has to put them out.
+          solid: world.solid({
+            shape: world.box(...spec.half),
+            layer: LAYER.bit, motion: 'loose', tag: this.tag, mass: spec.mass,
+            friction: spec.friction, restitution: spec.restitution,
+            angularDamping: 0.4, linearDamping: 0.15,
+            // Thinner than it falls in a step, so it would go through the road.
+            swept: true,
+          }),
+          at: new THREE.Vector3(), turn: new THREE.Quaternion(),
           size: new THREE.Vector3(1, 1, 1), age: Infinity,
         })),
       });
@@ -116,12 +126,6 @@ export class Bits {
     const i = pool.next;
     pool.next = (i + 1) % pool.bits.length;
     const bit = pool.bits[i];
-    bit.solid ??= this.world.solid({
-      shape: this.world.box(...spec.half),
-      layer: LAYER.bit, motion: 'loose', tag: this.tag, mass: spec.mass,
-      friction: spec.friction, restitution: spec.restitution, angularDamping: 0.4, linearDamping: 0.15,
-      swept: true,
-    });
     const vary = 0.75 + Math.random() * 0.6;
     bit.size.set(spec.half[0], spec.half[1], spec.half[2]);
     if (kind === 'glass' || kind === 'screen' || kind === 'splinter') bit.size.multiplyScalar(vary);
@@ -133,7 +137,11 @@ export class Bits {
     pool.mesh.setColorAt(i, colour.set(tint));
     pool.mesh.instanceColor!.needsUpdate = true;
     pool.mesh.count = Math.max(pool.mesh.count, i + 1);
+    this.stirring = true;
   }
+
+  /** Is any of it still moving? */
+  stirring = false;
 
   /** How many are out there. */
   get loose(): number {
@@ -145,6 +153,7 @@ export class Bits {
   /** After the physics has moved. `steps` is how many times it did. */
   update(steps: number): void {
     if (!steps) return;
+    this.stirring = false;
     for (const { mesh, bits } of this.kinds.values()) {
       let last = -1;
       let changed = false;
@@ -154,12 +163,15 @@ export class Bits {
         b.age += STEP * steps;
         changed = true;
         if (b.age >= LASTS) {
-          b.solid?.lift();
+          b.solid.lift();
           mesh.setMatrixAt(i, NOTHING);
           continue;
         }
         last = i;
-        if (b.solid?.awake) b.solid.read(b.at, b.turn);
+        if (b.solid.awake) {
+          b.solid.read(b.at, b.turn);
+          this.stirring = true;
+        }
         scale.copy(b.size).multiplyScalar(Math.min(1, LASTS - b.age));
         mesh.setMatrixAt(i, m.compose(b.at, b.turn, scale));
       }
@@ -172,7 +184,7 @@ export class Bits {
   clear(): void {
     for (const pool of this.kinds.values()) {
       for (const b of pool.bits) {
-        b.solid?.lift();
+        b.solid.lift();
         b.age = Infinity;
       }
       pool.mesh.count = 0;
@@ -182,7 +194,7 @@ export class Bits {
 
   dispose(): void {
     for (const { mesh, bits } of this.kinds.values()) {
-      for (const b of bits) b.solid?.destroy();
+      for (const b of bits) b.solid.destroy();
       mesh.dispose();
     }
     for (const d of this.made) d.dispose();

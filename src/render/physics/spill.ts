@@ -15,7 +15,7 @@ import { STEP } from './engine';
 import {
   blendPose, ease, HEAVING, KNEELING, mixStance, poseStance, reach, running, STANDING, strideLength,
 } from './figure';
-import type { Person } from './person';
+import type { Faller } from './puppet';
 import { locate, type Lie, type Spot } from './place';
 import { lean, paceFor, slideDistance, throwDistance, timeToBike, TOP_PACE } from './steer';
 import type { Wreck } from './wreck';
@@ -88,7 +88,7 @@ export class Spill {
 
   constructor(
     private readonly lie: Lie,
-    readonly person: Person,
+    readonly person: Faller,
     readonly wreck: Wreck,
     r: Racer,
     /** What they were doing the instant before. */
@@ -135,8 +135,11 @@ export class Spill {
     if (v.y < level + 1) this.wet = this.person.soak(level) || this.wet;
   }
 
-  /** Before each physics step: lean on what is still tumbling. */
-  guide(r: Racer): void {
+  /**
+   * Before each physics step: lean on what is still tumbling. `heap` is when
+   * there are too many down for them all to be feeling for each other.
+   */
+  guide(r: Racer, heap = false): void {
     this.soak(r);
     const { track } = this.lie;
     const settling = r.state === 'down' && r.riderPhase === 'tumble' ? Math.max(0, r.downTimer) : 0;
@@ -164,8 +167,8 @@ export class Spill {
     if (!this.apart && this.person.age > 0.25
       && (v.distanceTo(this.wreck.at) > APART + 0.6 || this.person.age > 0.9)) {
       this.apart = true;
-      this.person.comeFree();
     }
+    this.person.comeFree(this.apart && !heap);
     if (this.person.age < 0.1) return;
     const s = r.s + slideDistance(r.speed, settling) + this.reachS;
     const p = track.toWorld(s, r.lateral + this.reachLateral);
@@ -176,11 +179,11 @@ export class Spill {
 
   /** After each physics step: nothing may end up under the world. */
   settle(r: Racer): void {
-    this.person.settle();
     this.wreck.settle();
     if (this.person.active) {
+      const floor = this.floorAt(this.person.centre(v), r.s);
+      this.person.settle(floor);
       this.person.centre(v);
-      const floor = this.floorAt(v, r.s);
       if (v.y < floor - 0.25) this.person.raise(floor + 0.35 - v.y);
     }
     if (this.wreck.active && this.wreck.solid.added) {

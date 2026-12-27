@@ -68,11 +68,12 @@ interface Rider { part: number; at: THREE.Vector3 }
 /** Launch spins past this are a blur, and tear at the joints. */
 const MAX_SPIN = 14;
 /**
- * Passes the solver makes at putting bent joints straight each step. Jolt's own
- * two are for bodies falling off a ledge, not off a motorcycle; past four the
- * joints get little better and a crash costs twice as much.
+ * Passes the solver makes at putting bent joints straight each step. More than
+ * Jolt's own two is worth it for somebody being watched; in a heap of ten, where
+ * it is most of the cost, nobody could say which had it.
  */
 const PASSES = 4;
+const PASSES_IN_A_CROWD = 2;
 
 /** What stops each joint going too far, as drawn. The pelvis has none. */
 const LIMITS = PARTS.map((part) => {
@@ -131,7 +132,8 @@ export class Person {
         shape,
         layer: LAYER.thrown,
         motion: 'loose',
-        tag,
+        // One piece of them is enough to raise the dust.
+        tag: part === 'torso' ? tag : { ...tag, listen: false },
         mass: PART_SPECS[part].mass,
         friction: LEATHER_FRICTION,
         restitution: 0.08,
@@ -283,6 +285,7 @@ export class Person {
     const { bodies, J } = this.world;
     this.active = true;
     this.age = 0;
+    this.comeFree(false);
 
     // Turning about the middle, which for somebody folded over a tank is
     // somewhere in their stomach.
@@ -291,7 +294,6 @@ export class Person {
     PARTS.forEach((_, i) => {
       const s = this.parts[i];
       s.place(this.at[i], this.turn[i]);
-      s.setLayer(LAYER.thrown);
       b.subVectors(this.at[i], middle);
       s.move(c.crossVectors(turning, b).add(velocity), turning);
       bodies.ResetSleepTimer(s.id);
@@ -370,7 +372,7 @@ export class Person {
   }
 
   /** Read where every piece got to. Call once a step. */
-  settle(): void {
+  settle(_floor?: number): void {
     if (!this.active) return;
     this.age += STEP;
     this.slackLeft = Math.max(0, this.slackLeft - STEP / 0.16);
@@ -411,10 +413,26 @@ export class Person {
     return worst;
   }
 
-  /** Clear of the bike now, so the two may collide like anything else. */
-  comeFree(): void {
-    for (const s of this.parts) s.setLayer(LAYER.person);
+  /** Take more or less trouble over the joints. */
+  setCare(careful: boolean): void {
+    if (this.careful === careful) return;
+    this.careful = careful;
+    for (const joint of this.joints) {
+      joint.SetNumPositionStepsOverride(careful ? PASSES : PASSES_IN_A_CROWD);
+    }
   }
+  private careful = true;
+
+  /**
+   * Clear of the bike now, so they may collide like anything else - or, with
+   * `free` false, only with the ground, cars and whatever is lying about.
+   */
+  comeFree(free = true): void {
+    if (this.free === free) return;
+    this.free = free;
+    for (const s of this.parts) s.setLayer(free ? LAYER.person : LAYER.thrown);
+  }
+  private free = false;
 
   /** The body as joint positions in the world. */
   write(out: Skeleton): void {
