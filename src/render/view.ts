@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 
+import type { Between } from '../between';
 import type { Track } from '../sim/track';
 import type { World } from '../sim/world';
 import type { Car, Racer, RacerInput, SimEvent } from '../sim/types';
@@ -839,10 +840,17 @@ export class GameView {
   }
 
   // ----------------------------------------------------------------- frame
-  render(dt: number, playerInput?: Readonly<RacerInput>): void {
+  /** `between` says where everybody is, part of the way from one step to the next. */
+  render(dt: number, playerInput?: Readonly<RacerInput>, between?: Between): void {
     this.time += dt;
     this.playerBrake = playerInput?.brake ?? 0;
+    // Physics goes by the steps, like the race, so it has to see where they ended.
     this.crashes?.update(dt);
+    if (between) between.draw(this.world, () => this.paint(dt, playerInput));
+    else this.paint(dt, playerInput);
+  }
+
+  private paint(dt: number, playerInput?: Readonly<RacerInput>): void {
     this.syncRacers(dt);
     this.syncTraffic();
     this.syncPickups(dt);
