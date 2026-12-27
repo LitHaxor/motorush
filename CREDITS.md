@@ -71,10 +71,22 @@ downscaled and re-encoded for the web (~3.8 MB total).
 | Police car | Daniel Zhabotinsky | [sketchfab.com/3d-models/61766c1e6e1e4b2b803c174f33433a74](https://sketchfab.com/3d-models/61766c1e6e1e4b2b803c174f33433a74) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Bus | Jan Blaha | [sketchfab.com/3d-models/21262813724e401b88333d381c4626f7](https://sketchfab.com/3d-models/21262813724e401b88333d381c4626f7) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
+### People
+
+| Models | Author | Source | Licence |
+| ------ | ------ | ------ | ------- |
+| Thirteen avatars and their animations (Microsoft Rocketbox) | Microsoft | [github.com/microsoft/Microsoft-Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | [MIT](public/models/people/LICENSE-ROCKETBOX.md), Copyright (c) 2020 Microsoft |
+
+MotoRush is not affiliated with or endorsed by Microsoft. The avatars were
+converted for the web by the rocketbox-threejs project before we had them.
+
+### What was done to them
+
 All of these have been changed: `tools/models` takes them apart, thins them, packs
 their pictures together, and redraws or drops anything with a name on it. The bike
 has been split so it can steer and has gained footpegs; the rider has been given
-leathers, boots and closed fists; the bus has been shortened.
+leathers, boots and closed fists; the bus has been shortened; the people have fewer
+bones and some moves of our own.
 
 ## Made in-engine
 

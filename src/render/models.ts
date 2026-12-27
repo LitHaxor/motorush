@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBody, type Body } from './bodywork';
 import { CAR_MODELS } from './carmodel';
+import { loadCrowd, type CrowdKit } from './crowd';
 
 /**
  * The roadside roster. Conifers dominate deliberately - they suit the setting
@@ -59,6 +60,8 @@ export interface ModelLibrary {
   /** The real bike and rider, or null for the built ones. */
   bike: Body | null;
   rider: Body | null;
+  /** Everybody on the pavement, or null for the plain figures. */
+  crowd: CrowdKit | null;
   /** Whichever of the vehicles loaded, by the names in CAR_MODELS. */
   cars: Map<string, Body>;
   ok: boolean;
@@ -151,10 +154,11 @@ async function loadRoadside(): Promise<{ trees: LoadedModel[]; rocks: LoadedMode
 /** Everything loads side by side, and anything missing costs only itself. */
 export async function loadModels(): Promise<ModelLibrary> {
   const names = [...new Set(Object.values(CAR_MODELS).flat())];
-  const [roadside, bike, rider, vehicles] = await Promise.all([
+  const [roadside, bike, rider, crowd, vehicles] = await Promise.all([
     loadRoadside(),
     optional('/models/bike/bike.glb'),
     optional('/models/people/rider.glb'),
+    loadCrowd(),
     Promise.all(names.map((n) => optional(`/models/traffic/${n}.glb`))),
   ]);
   const cars = new Map(names.flatMap((n, i): [string, Body][] => (vehicles[i] ? [[n, vehicles[i]]] : [])));
@@ -164,6 +168,7 @@ export async function loadModels(): Promise<ModelLibrary> {
     rocks,
     bike,
     rider,
+    crowd,
     cars,
     ok: roadside !== null,
     dispose() {
@@ -174,6 +179,7 @@ export async function loadModels(): Promise<ModelLibrary> {
         }
       }
       for (const b of [bike, rider, ...cars.values()]) b?.dispose();
+      crowd?.dispose();
     },
   };
 }

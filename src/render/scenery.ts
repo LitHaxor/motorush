@@ -1088,6 +1088,31 @@ const FOREARM = 0.24;
 
 const SKIN = [0xf0c9a0, 0xd9a878, 0xa9754f, 0x7a4f31, 0x5a3820] as const;
 
+/** The start marshal's checkered flag, on a pole held near the bottom. */
+export function makeFlag(): { pole: THREE.Object3D; dispose(): void } {
+  const poleGeo = new THREE.CylinderGeometry(0.014, 0.018, 1.5, 8).translate(0, 0.6, 0);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x6b5233, roughness: 0.7 });
+  const pole = new THREE.Mesh(poleGeo, poleMat);
+  pole.castShadow = true;
+
+  const cloth = makeCheckerTexture({ squares: 6 });
+  const clothGeo = new THREE.PlaneGeometry(0.75, 0.52, 10, 4).translate(0.39, 1.08, 0);
+  // Hanging in a breeze rather than stretched on a board.
+  const p = clothGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 9 + p.getY(i) * 2) * 0.06 * p.getX(i) / 0.75);
+  clothGeo.computeVertexNormals();
+  const clothMat = new THREE.MeshStandardMaterial({ map: cloth, side: THREE.DoubleSide, roughness: 0.9 });
+  const flag = new THREE.Mesh(clothGeo, clothMat);
+  flag.castShadow = true;
+  pole.add(flag);
+  return {
+    pole,
+    dispose() {
+      for (const d of [poleGeo, poleMat, cloth, clothGeo, clothMat]) d.dispose();
+    },
+  };
+}
+
 /** A person: torso, head, two legs, two arms. Enough to read at speed. */
 export function createPedestrianMesh(colour: number, kind: string, seed = 0): PedestrianRig {
   const root = new THREE.Group();
@@ -1167,23 +1192,11 @@ export function createPedestrianMesh(colour: number, kind: string, seed = 0): Pe
 
   // The start marshal waves a checkered flag.
   if (kind === 'marshal') {
-    const poleGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.5, 6);
-    const pole = new THREE.Mesh(poleGeo, mat(new THREE.MeshStandardMaterial({ color: 0x6b5233 })));
-    pole.position.set(0, 0.5, 0);
-    pole.rotation.z = -0.5;
-    armR.add(pole);
-
-    const flagTex = makeCheckerTexture({ squares: 6 });
-    const flagGeo = new THREE.PlaneGeometry(0.7, 0.5);
-    const flag = new THREE.Mesh(
-      flagGeo,
-      mat(new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.9 })),
-    );
-    flag.position.set(0.34, 1.2, 0);
-    pole.add(flag);
-    geos.push(poleGeo, flagGeo);
-    // CanvasTexture is not a Material, so dispose it alongside the geometry.
-    geos.push({ dispose: () => flagTex.dispose() } as unknown as THREE.BufferGeometry);
+    const flag = makeFlag();
+    flag.pole.position.set(0, 0.5, 0);
+    flag.pole.rotation.z = -0.5;
+    armR.add(flag.pole);
+    geos.push(flag as unknown as THREE.BufferGeometry);
   }
 
   return {

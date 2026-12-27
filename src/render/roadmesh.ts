@@ -454,6 +454,23 @@ export function buildRoad(
   };
 }
 
+/** How far a pavement stands above the road. */
+const KERB = 0.16;
+
+/** How far up a pavement somebody at this place is standing, so their feet are on it. */
+export function kerbHeight(track: Track, biomes: readonly BiomeSegment[]): (s: number, lateral: number) => number {
+  const cities = biomes.filter((b) => b.kind === 'city');
+  // Stepped up over a stride, or everybody crossing the road would twitch.
+  const step = (past: number): number => KERB * Math.min(1, Math.max(0, past / 0.35 + 0.5));
+  return (s, lateral) => {
+    if (!cities.some((c) => s >= c.from - 20 && s <= c.to + 20)) return 0;
+    const out = Math.abs(lateral);
+    const median = track.medianAt(s);
+    const island = median >= CITY.islandMinHalfWidth && out > median - CITY.islandPavement ? step(median - out) : 0;
+    return Math.max(island, step(out - track.edgeAt(s)));
+  };
+}
+
 /**
  * Raised concrete pavement through the city sections, with a kerb along the
  * road edge. Grass verges beside city blocks look like a park; pavement is
@@ -474,7 +491,6 @@ export function buildPavements(
   const geos: THREE.BufferGeometry[] = [];
   // Out to the building line, so no grass shows between the two.
   const WIDTH = CITY.pavementWidth - 0.05;
-  const KERB = 0.16;
 
   /**
    * Where a city street is also a divided one.

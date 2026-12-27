@@ -9,7 +9,7 @@
 //   lower    mudguard and axle, which ride up the forks with the wheel
 //   front, rear  the wheels, each about its own axle
 import * as THREE from 'three';
-import { bounds, compact, filter, io, merge, readParts, simplify, sortPieces, tag, transform, visible, weld } from './lib/mesh.mjs';
+import { bounds, filter, io, merge, readParts, simplify, sortPieces, tag, transform, visible, weld } from './lib/mesh.mjs';
 import { bake, plate } from './lib/atlas.mjs';
 import { addMesh, save, start } from './lib/write.mjs';
 

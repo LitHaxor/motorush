@@ -6,7 +6,7 @@
 // that material, and the pictures and the geometry are never copied at all.
 
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 /** What a vertex's `_lamp` means. The same numbers as tools/models writes. */
@@ -17,15 +17,36 @@ export interface Body {
   /** The one material everything opaque is drawn with. */
   material: THREE.MeshStandardMaterial;
   scene: THREE.Group;
-  animations: THREE.AnimationClip[];
   dispose(): void;
 }
 
 let loader: GLTFLoader | null = null;
 
-export async function loadBody(url: string): Promise<Body> {
+/**
+ * How long to wait for a model, in milliseconds. The race does not start until
+ * every one has arrived or been given up on, and a connection that hangs without
+ * failing would otherwise hold it up for good.
+ */
+const PATIENCE = 40_000;
+
+/** Read one of the files tools/models writes, which are packed. */
+export async function loadPacked(url: string): Promise<GLTF> {
   loader ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const { scene, animations } = await loader.loadAsync(url);
+  let timer = 0;
+  try {
+    return await Promise.race([
+      loader.loadAsync(url),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error(`gave up waiting for ${url}`)), PATIENCE);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export async function loadBody(url: string): Promise<Body> {
+  const { scene } = await loadPacked(url);
   const meshes = new Map<string, THREE.Mesh>();
   let material: THREE.MeshStandardMaterial | undefined;
   scene.updateMatrixWorld(true);
@@ -43,7 +64,6 @@ export async function loadBody(url: string): Promise<Body> {
     meshes,
     material,
     scene,
-    animations,
     dispose() {
       for (const t of pictures) t?.dispose();
       for (const m of meshes.values()) {

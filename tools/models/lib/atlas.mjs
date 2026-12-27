@@ -23,23 +23,26 @@ async function picture(texture, size, channels = 3) {
   return image.toColourspace('srgb').raw().toBuffer();
 }
 
-/** Power-of-two squares, biggest first, laid along a Z curve: always packs tight. */
+/** Power-of-two squares, biggest first, laid along a Z curve, which packs them tight. */
 export function place(sizes, width, height = width) {
   const unit = Math.min(...Object.values(sizes));
-  const order = Object.entries(sizes).sort((a, b) => b[1] - a[1]);
   const out = {};
   let at = 0;
-  for (const [name, size] of order) {
-    const step = size / unit;
-    let x = 0;
-    let y = 0;
-    for (let b = 0; b < 16; b++) {
-      x |= ((at >> (2 * b)) & 1) << b;
-      y |= ((at >> (2 * b + 1)) & 1) << b;
+  for (const [name, size] of Object.entries(sizes).sort((a, b) => b[1] - a[1])) {
+    const cells = (size / unit) ** 2;
+    // The curve wanders outside a sheet that is not square. Follow it back in.
+    for (; ; at += cells) {
+      let [x, y] = [0, 0];
+      for (let b = 0; b < 16; b++) {
+        x |= ((at >> (2 * b)) & 1) << b;
+        y |= ((at >> (2 * b + 1)) & 1) << b;
+      }
+      if (Math.min(x, y) * unit > Math.max(width, height)) throw new Error(`atlas is full at ${name}`);
+      if (x * unit + size > width || y * unit + size > height) continue;
+      out[name] = { x: x * unit, y: y * unit, size };
+      at += cells;
+      break;
     }
-    out[name] = { x: x * unit, y: y * unit, size };
-    at += step * step;
-    if (out[name].x + size > width || out[name].y + size > height) throw new Error(`atlas is full at ${name}`);
   }
   return out;
 }
@@ -50,9 +53,11 @@ export function place(sizes, width, height = width) {
  * `sizes` gives each material its tile, in pixels; anything without pictures of
  * its own gets a swatch. `paint(material, colour, rough, metal)` answers how
  * much of a pixel is paint, 0 to 1. `edit(material, tile)` can draw on a tile
- * before it goes in.
+ * before it goes in. People have hair, which needs `alpha`, and no metal or paint,
+ * so nothing to say in `orm`.
  */
-export async function bake(doc, parts, { width, height = width, sizes, paint = () => 0, edit, ao = 0.85, normals = true }) {
+export async function bake(doc, parts, { width, height = width, sizes, paint = () => 0, edit, ao = 0.85, alpha = false, orm: withOrm = true, normalScale = 1 }) {
+  const depth = alpha ? 4 : 3;
   const used = new Set(parts.map((p) => p.mat));
   const mats = doc.getRoot().listMaterials().filter((m) => used.has(m.getName()));
   const want = Object.fromEntries(mats.map((m) => {
@@ -60,7 +65,7 @@ export async function bake(doc, parts, { width, height = width, sizes, paint = (
     return [m.getName(), plain ? 32 : sizes[m.getName()] ?? 256];
   }));
   const slots = place(want, width, height);
-  const base = Buffer.alloc(width * height * 3);
+  const base = Buffer.alloc(width * height * depth);
   const orm = Buffer.alloc(width * height * 3);
   const normal = Buffer.alloc(width * height * 3);
   for (let i = 0; i < width * height; i++) { orm[i * 3 + 1] = 200; normal[i * 3] = 128; normal[i * 3 + 1] = 128; normal[i * 3 + 2] = 255; }
@@ -72,6 +77,7 @@ export async function bake(doc, parts, { width, height = width, sizes, paint = (
     const tile = {
       size: inner,
       base: await picture(m.getBaseColorTexture(), inner),
+      alpha: alpha && m.getAlphaMode() !== 'OPAQUE' ? await picture(m.getBaseColorTexture(), inner, 4) : null,
       mr: await picture(m.getMetallicRoughnessTexture(), inner),
       occlusion: await picture(m.getOcclusionTexture(), inner),
       normal: await picture(m.getNormalTexture(), inner),
@@ -88,7 +94,9 @@ export async function bake(doc, parts, { width, height = width, sizes, paint = (
         const metal = (tile.mr ? tile.mr[s + 2] / 255 : 1) * tile.metal;
         const shade = tile.occlusion ? 1 - ao + ao * tile.occlusion[s] / 255 : 1;
         const p = paint(name, c, rough, metal, (x - GUTTER) / inner, (y - GUTTER) / inner);
-        for (let k = 0; k < 3; k++) base[d + k] = toSrgb((c[k] * (1 - p) + p) * shade);
+        const o = ((top + y) * width + left + x) * depth;
+        for (let k = 0; k < 3; k++) base[o + k] = toSrgb((c[k] * (1 - p) + p) * shade);
+        if (alpha) base[o + 3] = tile.alpha ? tile.alpha[s / 3 * 4 + 3] : 255;
         orm[d] = Math.round(p * 255);
         orm[d + 1] = Math.round(Math.min(1, rough) * 255);
         orm[d + 2] = Math.round(Math.min(1, metal) * 255);
@@ -132,11 +140,13 @@ export async function bake(doc, parts, { width, height = width, sizes, paint = (
   }
   if (spilled) console.log(`  ${spilled} corners fell outside their picture`);
 
-  const raw = { raw: { width, height, channels: 3 } };
+  const webp = (data, channels = 3) => sharp(data, { raw: { width, height, channels } });
+  const how = { quality: 90, smartSubsample: true, effort: 6 };
   return {
-    base: await sharp(base, raw).webp({ quality: 90, smartSubsample: true, effort: 6 }).toBuffer(),
-    orm: await sharp(orm, raw).webp({ quality: 90, smartSubsample: true, effort: 6 }).toBuffer(),
-    normal: normals ? await sharp(normal, raw).webp({ quality: 90, smartSubsample: true, effort: 6 }).toBuffer() : null,
+    // Colour under see-through pixels is kept, or hair picks up a black outline.
+    base: await webp(base, depth).webp({ ...how, exact: alpha }).toBuffer(),
+    orm: withOrm ? await webp(orm).webp(how).toBuffer() : null,
+    normal: await webp(normal).resize(Math.round(width * normalScale), Math.round(height * normalScale)).webp(how).toBuffer(),
     slots,
   };
 }

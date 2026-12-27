@@ -12,11 +12,11 @@ import { swingProgress } from '../sim/combat';
 import { pickSky, type SkyPreset, SKY_PRESETS } from './palette';
 import { createSky, loadSkies, type SkyHandle, type SkyPhotos } from './sky';
 import {
-  buildRoad, buildPaddies, buildPavements,
+  buildRoad, buildPaddies, buildPavements, kerbHeight,
   buildFinishLine, buildStartLine, type RoadHandle,
 } from './roadmesh';
 import {
-  buildScenery, createPickupMesh, createPedestrianMesh, buildCrossings,
+  buildScenery, createPickupMesh, createPedestrianMesh, buildCrossings, makeFlag,
   type SceneryHandle, type PickupRig, type PedestrianRig,
   cullRadius,
 } from './scenery';
@@ -25,6 +25,7 @@ import { createRiderRig, poseRiding, poseRunning, type RiderRig } from './rider'
 import { disposeRiderExtras } from './ridermodel';
 import { PED } from '../sim/pedestrians';
 import { STANDING, walkPose, type WalkPose } from './walk';
+import { Crowd } from './crowd';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, disposeCarGeometry, type CarRig } from './carmesh';
 import { CAR_MODELS } from './carmodel';
@@ -200,6 +201,8 @@ export class GameView {
   private readonly carRigs = new Map<number, CarRig>();
   private readonly carPool = new Map<string, CarRig[]>();
   private readonly pickupRigs = new Map<number, PickupRig>();
+  /** Real people if they loaded; plain figures, one rig each, if not. */
+  private crowd: Crowd | null = null;
   private readonly pedRigs = new Map<number, PedestrianRig>();
   private crossingsGroup: { group: THREE.Group; dispose(): void } | null = null;
   private readonly downAnim = new Map<number, number>();
@@ -424,7 +427,10 @@ export class GameView {
     this.crossingsGroup = buildCrossings(world.track, world.crossings);
     this.scene.add(this.crossingsGroup.group);
 
-    for (const ped of world.pedestrians) {
+    if (this.models.crowd) {
+      this.crowd = new Crowd(this.models.crowd, world.pedestrians, kerbHeight(world.track, world.biomes), makeFlag);
+      this.scene.add(this.crowd.group);
+    } else for (const ped of world.pedestrians) {
       const rig = createPedestrianMesh(ped.colour, ped.kind, ped.id);
       rig.root.visible = false;
       this.pedRigs.set(ped.id, rig);
@@ -532,6 +538,9 @@ export class GameView {
       rig.dispose();
     }
     this.pedRigs.clear();
+    this.crowd?.group.removeFromParent();
+    this.crowd?.dispose();
+    this.crowd = null;
 
     if (this.crossingsGroup) {
       this.scene.remove(this.crossingsGroup.group);
@@ -1118,6 +1127,13 @@ export class GameView {
   /** Position and animate the crowd near the player. */
   private syncPedestrians(dt: number): void {
     const playerS = this.world.localRacer.s;
+    if (this.crowd) {
+      this.crowd.update(
+        this.world.pedestrians, this.world.track, this.camera, playerS,
+        { behind: 60, ahead: PED.activeRange }, dt,
+      );
+      return;
+    }
     for (const ped of this.world.pedestrians) {
       const rig = this.pedRigs.get(ped.id);
       if (!rig) continue;
