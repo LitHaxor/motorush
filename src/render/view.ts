@@ -53,6 +53,7 @@ import { loadTownKit, type TownKit } from './city/kit';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { Post } from './post';
+import { rehearse } from './rehearsal';
 import { Struggling } from './struggling';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
@@ -535,6 +536,19 @@ export class GameView {
     this.render(0);
     everybody();
     this.scenery?.towns?.prepare(() => this.post.prepare(this.scene, this.camera, true));
+    rehearse(this.scene, (all, reflected) => {
+      this.post.prepare(this.scene, all, true);
+      this.water?.prepare(this.renderer, this.scene, reflected);
+    });
+    // And the plain picture's, if this machine might yet be given it. Everything lit
+    // is built differently without shadows, and the moment for finding that out is
+    // not mid-race on a machine that cannot keep up as it is. Nothing here uses them,
+    // so nothing waits: the driver gets on with it by itself.
+    if (this.autoQuality && this.quality === 'high') {
+      this.setShadows(false);
+      this.post.prepare(this.scene, this.camera);
+      this.setShadows(true);
+    }
     this.render(0);
   }
 
@@ -673,11 +687,15 @@ export class GameView {
   }
 
   // -------------------------------------------------------------- quality
+  private setShadows(on: boolean): void {
+    this.renderer.shadowMap.enabled = on;
+    this.sun.castShadow = on;
+  }
+
   private applyQuality(): void {
     const high = this.quality === 'high';
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, high ? 1.75 : 1));
-    this.renderer.shadowMap.enabled = high;
-    this.sun.castShadow = high;
+    this.setShadows(high);
     this.sun.shadow.mapSize.set(SHADOW.size, SHADOW.size);
     this.post.bloom.enabled = high;
     this.post.setFull(high);

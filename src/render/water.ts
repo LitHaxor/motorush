@@ -289,6 +289,7 @@ export function buildWater(track: Track, ground: Ground, preset: SkyPreset): Wat
     renderer: THREE.WebGLRenderer, scene: THREE.Scene, main: THREE.PerspectiveCamera, level: number,
   ): void => {
     mirrorCamera(main, level, camera, lookup.value);
+    camera.layers.mask = main.layers.mask & ~(1 << UNREFLECTED);
     const before = renderer.getRenderTarget();
     const shadows = renderer.shadowMap.autoUpdate;
     // The shadows are the same ones; there is no call to draw them again.
