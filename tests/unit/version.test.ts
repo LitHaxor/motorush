@@ -21,6 +21,8 @@ const FINGERPRINTS: Record<number, string> = {
   3: '6a6c491097d7c7c8',
   // Nearly the same to look at, and ridden by other rules.
   4: '65f61e2929d9867d',
+  // The same road, but corners are ridden otherwise and one race in four is by night.
+  5: '65f61e2929d9867d',
 };
 
 function fingerprint(): string {
