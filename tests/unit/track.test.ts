@@ -95,6 +95,57 @@ describe('Track', () => {
   });
 });
 
+describe('Track: the shape of the road', () => {
+  // Spread across the 32-bit range, because that is what a room hands out.
+  const seeds = Array.from({ length: 200 }, (_, i) => Math.imul(i + 1, 2654435761) >>> 0);
+  const LENGTH = 7600;
+
+  it('does not repeat itself', () => {
+    // How closely the road ahead matches the road already ridden, 1 being
+    // exactly. Summed sine waves scored 0.93: the same corners came round
+    // again every kilometre or so.
+    let total = 0;
+    const sample = seeds.slice(0, 40);
+    for (const seed of sample) {
+      const t = new Track({ seed, length: LENGTH });
+      const bends: number[] = [];
+      for (let s = 300; s < LENGTH; s += 8) bends.push(t.curvatureAt(s));
+      const energy = bends.reduce((a, c) => a + c * c, 0) / bends.length;
+      let closest = 0;
+      for (let lag = 100; lag < 500; lag += 2) {
+        let match = 0;
+        for (let i = 0; i + lag < bends.length; i++) match += bends[i] * bends[i + lag];
+        closest = Math.max(closest, match / (bends.length - lag) / energy);
+      }
+      total += closest;
+    }
+    expect(total / sample.length).toBeLessThan(0.6);
+  });
+
+  it('never doubles back on itself', () => {
+    // Short of a right angle either way the road is always making ground, so
+    // it cannot loop round and run through itself.
+    for (const seed of seeds) {
+      const t = new Track({ seed, length: LENGTH });
+      expect(Math.max(...t.headings.map(Math.abs)), `seed ${seed}`).toBeLessThan(Math.PI / 2);
+    }
+  });
+
+  it('keeps every bend and climb rideable, whatever the seed', () => {
+    for (const seed of seeds) {
+      const t = new Track({ seed, length: LENGTH });
+      let tightest = 0;
+      let steepest = 0;
+      for (let s = 0; s < LENGTH; s += 4) {
+        tightest = Math.max(tightest, Math.abs(t.curvatureAt(s)));
+        steepest = Math.max(steepest, Math.abs(t.slopeAt(s)));
+      }
+      expect(1 / tightest, `seed ${seed} radius`).toBeGreaterThan(150);
+      expect(steepest, `seed ${seed} gradient`).toBeLessThan(0.1);
+    }
+  });
+});
+
 describe('Track: beyond the baked range', () => {
   it('extrapolates behind the start line instead of collapsing to it', () => {
     const t = new Track({ seed: 3, length: 1000 });

@@ -11,7 +11,8 @@
 // so a mesh authored facing -Z is aligned with `mesh.rotation.y = heading`.
 
 import { TRACK } from './config';
-import { makeRng, clamp } from './mathx';
+import { clamp } from './mathx';
+import { makeNoise, type Noise } from './noise';
 import type { TrackSample } from './types';
 import { blendAt, type BiomeSegment, type DividedSection } from './biomes';
 
@@ -19,13 +20,12 @@ import { blendAt, type BiomeSegment, type DividedSection } from './biomes';
 const biomeKindAt = (biomes: readonly BiomeSegment[], s: number): string =>
   biomes.find((b) => s >= b.from && s < b.to)?.kind ?? 'country';
 
-const TWO_PI = Math.PI * 2;
-
-interface WaveTerm {
-  amp: number;
-  wave: number;
-  phase: number;
-}
+/**
+ * One layer of noise along the road. Layers sharing a field each start from
+ * their own `offset` into it, or they would all begin from the same value.
+ */
+const layer = (noise: Noise, { amp, size }: { amp: number; size: number }, s: number, offset = 0): number =>
+  amp * noise.along(s / size + offset);
 
 export interface TrackOptions {
   seed?: number;
@@ -57,8 +57,8 @@ export class Track {
   readonly shoulder: number;
   readonly count: number;
 
-  private readonly curveTerms: WaveTerm[];
-  private readonly hillTerms: WaveTerm[];
+  private readonly bendNoise: Noise;
+  private readonly hillNoise: Noise;
 
   /** Stretches where a median splits the carriageways. */
   readonly divided: readonly DividedSection[];
@@ -80,7 +80,6 @@ export class Track {
     biomes = [],
     divided = [],
   }: TrackOptions = {}) {
-    const rng = makeRng(seed);
     this.biomes = biomes;
     this.divided = divided;
     this.seed = seed;
@@ -89,16 +88,8 @@ export class Track {
     this.halfWidth = TRACK.halfWidth;
     this.shoulder = TRACK.shoulder;
 
-    // Layered sine curvature: one long sweeping term plus two shorter ones.
-    this.curveTerms = [
-      { amp: 0.0032, wave: 180 + rng.range(-30, 30), phase: rng() * TWO_PI },
-      { amp: 0.0019, wave: 71 + rng.range(-12, 12), phase: rng() * TWO_PI },
-      { amp: 0.0012, wave: 33.5 + rng.range(-6, 6), phase: rng() * TWO_PI },
-    ];
-    this.hillTerms = [
-      { amp: 6.0, wave: 230 + rng.range(-40, 40), phase: rng() * TWO_PI },
-      { amp: 2.5, wave: 97 + rng.range(-20, 20), phase: rng() * TWO_PI },
-    ];
+    this.bendNoise = makeNoise(seed ^ 0x51ed);
+    this.hillNoise = makeNoise(seed ^ 0x7a11);
 
     // A sea has to be flat, so each coast section levels the road out and
     // records the water height to sit below it.
@@ -134,19 +125,37 @@ export class Track {
     }
   }
 
+  /**
+   * Which way the road points at `s`, before the start is straightened.
+   *
+   * The noise is the direction, and the bends are read off it - not the other
+   * way round. Curvature made of noise adds up without limit, so a few
+   * kilometres in the road would curl round and cross itself. A direction made
+   * of noise can only swing as far as the noise does.
+   */
+  private rawHeading(s: number): number {
+    const n = this.bendNoise;
+    const lively = 1 + layer(n, TRACK.cornerVariety, s, 500);
+    return layer(n, TRACK.sweepers, s) + layer(n, TRACK.corners, s, 97) * lively;
+  }
+
   /** Curvature (1/radius) of the centreline at distance `s`. */
   rawCurvature(s: number): number {
-    let c = 0;
-    for (const t of this.curveTerms) c += t.amp * Math.sin(s / t.wave + t.phase);
+    const c = (this.rawHeading(s + 2) - this.rawHeading(s - 2)) / 4;
+    // Ease into the tightest radius allowed. Gentle bends pass through all but
+    // untouched; only the few that would be unrideable are opened out.
+    const q = c * TRACK.minRadius;
+    const eased = c / Math.sqrt(Math.sqrt(1 + q * q * q * q));
     // Hold the first stretch straight for the starting grid.
-    return c * smoothstep((s - 40) / 200);
+    return eased * smoothstep((s - 40) / 200);
   }
 
   /** Elevation before any biome levelling. */
   rawElevation(s: number): number {
-    let y = 0;
-    for (const t of this.hillTerms) y += t.amp * Math.sin(s / t.wave + t.phase);
-    return y * smoothstep(s / 120);
+    // Brought in over 400 m: any quicker and the ramp itself is the steepest
+    // hill on the course.
+    const y = layer(this.hillNoise, TRACK.climbs, s) + layer(this.hillNoise, TRACK.crests, s, 97);
+    return y * smoothstep(s / 400);
   }
 
   elevation(s: number): number {

@@ -30,7 +30,7 @@ import { PED } from '../sim/pedestrians';
 import { STANDING, walkPose, type WalkPose } from './walk';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
-import { ParticleField, CameraShake } from './effects';
+import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
   loadFacadeTextures, loadGroundTextures, type FacadeTextures, type GroundTextures,
 } from './assets';
@@ -169,7 +169,9 @@ export class GameView {
   private readonly downAnim = new Map<number, number>();
 
   private readonly particles = new ParticleField();
-  private readonly shake = new CameraShake();
+  private readonly shake = new CameraShake(
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
 
   private camLateral = 0;
   /**
@@ -326,6 +328,7 @@ export class GameView {
     this.scenery = buildScenery(
       world.track, world.seed, this.preset, this.models,
       world.biomes, this.treeVariants, this.grassTuft, this.facades, world.obstacles,
+      this.textures.rock,
     );
     this.scene.add(this.scenery.group);
 
@@ -686,6 +689,7 @@ export class GameView {
     bike.root.position.set(p.x, p.y + r.hop, p.z);
     bike.root.rotation.y = p.heading;
 
+    const offRoad = track.isOffRoad(r.lateral, r.s);
     const wasDown = (this.downAnim.get(r.id) ?? 0) > 0.5;
     const isDown = r.state === 'down';
     const down = damp(this.downAnim.get(r.id) ?? 0, isDown ? 1 : 0, isDown ? 12 : 5, dt);
@@ -716,7 +720,10 @@ export class GameView {
       bike.chassis.rotation.x = 0;
       bike.chassis.rotation.y = 0;
       // Lean: positive lean tips to the rider's right, which is -Z rotation.
-      bike.chassis.rotation.z = -r.lean * (1 - down);
+      const wobble = barWobble(
+        this.time, r.id, roughness(clamp(r.speed / BIKE.maxSpeed, 0, 1), offRoad),
+      );
+      bike.chassis.rotation.z = -r.lean * (1 - down) + wobble * 0.3;
       // Fork dive under braking and from the weight transfer of hard accel.
       const braking = r.id === this.world.localRacer.id ? this.playerBrake : 0;
       const dive = clamp(braking * 0.85 + (r.stagger > 0 ? 0.3 : 0), 0, 1);
@@ -724,7 +731,7 @@ export class GameView {
       fx.standT = damp(fx.standT, dive, 9, dt);
       bike.setDive(fx.standT);
       // Counter-steer the front wheel into the corner.
-      bike.steering.rotation.y = clamp(-r.lean * 0.35, -0.3, 0.3);
+      bike.steering.rotation.y = clamp(-r.lean * 0.35, -0.3, 0.3) + wobble;
     }
 
     if (bike.lightBar) {
@@ -781,7 +788,7 @@ export class GameView {
     // Only spend particles on riders the camera can actually see.
     const visible = Math.abs(r.s - this.world.localRacer.s) < 70;
     if (visible) {
-      if (r.state === 'ride' && track.isOffRoad(r.lateral) && r.speed > 6 && Math.random() < 0.55) {
+      if (r.state === 'ride' && offRoad && r.speed > 6 && Math.random() < 0.55) {
         this.particles.dust(this.worldPos(r, 0.15), 2);
       } else if (isDown && r.speed > 5 && Math.random() < 0.6) {
         this.particles.sparks(this.worldPos(r, 0.25), 3, 0xffb066);
@@ -1092,6 +1099,8 @@ export class GameView {
     const ahead = track.toWorld(p.s + CAM.lookAhead, lookLateral, this.tmpSample);
     this.tmpVec2.set(ahead.x, ahead.y + CAM.lookHeight, ahead.z);
 
+    const riding = p.state !== 'down';
+    this.shake.ride(riding ? roughness(speedNorm, track.isOffRoad(p.lateral, p.s)) : 0, dt);
     const shakeOffset = this.shake.offset(this.tmpVec);
     this.camera.position.add(shakeOffset);
     this.camera.lookAt(this.tmpVec2);

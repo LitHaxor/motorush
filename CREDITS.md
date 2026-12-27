@@ -9,6 +9,7 @@ attribution, but the sources deserve it anyway.
 | -------------------------- | ----------------------------------------------- | ------- |
 | Asphalt (road surface)     | [Poly Haven — Asphalt Track](https://polyhaven.com/a/asphalt_track) | CC0 |
 | Gravel (shoulders)         | [Poly Haven — Bicolour Gravel](https://polyhaven.com/a/bicolour_gravel) | CC0 |
+| Rock (slopes, boulders)    | [Poly Haven — Marble Cliff 05](https://polyhaven.com/a/marble_cliff_05) | CC0 |
 | Grass (terrain)            | [ambientCG — Grass005](https://ambientcg.com/view?id=Grass005) | CC0 |
 | Conifer branches (trees)   | [ambientCG — LeafSet019](https://ambientcg.com/view?id=LeafSet019) | CC0 |
 | Broadleaf leaves (trees)   | [ambientCG — LeafSet005](https://ambientcg.com/view?id=LeafSet005) | CC0 |

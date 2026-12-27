@@ -3,7 +3,8 @@
 
 import * as THREE from 'three';
 import { makeGlowTexture } from './textures';
-import { clamp } from '../sim/mathx';
+import { clamp, damp } from '../sim/mathx';
+import { makeNoise } from '../sim/noise';
 
 const MAX_PARTICLES = 700;
 const GRAVITY = -16;
@@ -172,13 +173,42 @@ export class ParticleField {
   }
 }
 
-/** Trauma-based camera shake: add trauma on impact, it decays on its own. */
+/** One field for everything that shivers; each user reads its own line of it. */
+const tremor = makeNoise(0x7e11);
+
+/**
+ * How rough the ride is, 0..1, for a speed as a fraction of flat out. Tarmac
+ * only starts to buzz near the top end; dirt is rough almost at once.
+ */
+export const roughness = (speedNorm: number, offRoad: boolean): number =>
+  offRoad ? clamp(speedNorm * 1.6, 0, 1) : speedNorm * speedNorm * 0.14;
+
+/** Front wheel shimmy in radians. `id` keeps the field from shaking in step. */
+export const barWobble = (time: number, id: number, rough: number): number =>
+  tremor.at(time * 9, id * 7.3 + 0.5) * rough * 0.1;
+
+/**
+ * Camera shake from two sources: trauma, added on impact and decaying on its
+ * own, and a steady tremble from the road that follows how rough it is.
+ *
+ * `steady` drops the tremble for riders whose system asks for reduced motion.
+ * Impacts stay: they are over in a second, and they are how you know you were
+ * hit.
+ */
 export class CameraShake {
   private trauma = 0;
+  private rumble = 0;
   private time = 0;
+
+  constructor(private readonly steady = false) {}
 
   add(amount: number): void {
     this.trauma = clamp(this.trauma + amount, 0, 1);
+  }
+
+  /** Follow the road surface. Eased, so leaving the tarmac is not a jolt. */
+  ride(rough: number, dt: number): void {
+    this.rumble = this.steady ? 0 : damp(this.rumble, rough, 7, dt);
   }
 
   update(dt: number): void {
@@ -193,20 +223,23 @@ export class CameraShake {
 
   offset(out: THREE.Vector3): THREE.Vector3 {
     const a = this.amount;
-    if (a <= 0) return out.set(0, 0, 0);
-    const t = this.time * 34;
+    const r = this.rumble;
+    if (a <= 0 && r <= 0) return out.set(0, 0, 0);
+    const t = this.time * 17;
     return out.set(
-      Math.sin(t * 1.7) * a * 0.55,
-      Math.sin(t * 2.3 + 1.1) * a * 0.42,
-      Math.sin(t * 1.3 + 2.4) * a * 0.3,
+      tremor.at(t, 100.5) * (a * 0.95 + r * 0.05),
+      // Mostly up and down: that is the way a road shakes you.
+      tremor.at(t, 200.5) * (a * 0.75 + r * 0.11),
+      tremor.at(t, 300.5) * a * 0.5,
     );
   }
 
   get roll(): number {
-    return Math.sin(this.time * 27) * this.amount * 0.06;
+    return tremor.at(this.time * 8, 400.5) * (this.amount * 0.1 + this.rumble * 0.012);
   }
 
   reset(): void {
     this.trauma = 0;
+    this.rumble = 0;
   }
 }

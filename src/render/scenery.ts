@@ -7,13 +7,15 @@ import type { Track } from '../sim/track';
 import { CITY } from '../sim/config';
 import type { Rng, PickupKind } from '../sim/types';
 import type { SkyPreset } from './palette';
-import { makeTerrainElevation, ribbonGeometry, START_RUNUP, type Band } from './roadmesh';
+import { stoneBoulder } from './boulders';
+import { isRocky } from './groundpatches';
+import { groundNormal, makeGroundHeight, ribbonGeometry, START_RUNUP, type Band } from './roadmesh';
 import {
   makeSignTexture, makeFacadeTexture, makeWindowLightsTexture, makeCheckerTexture,
   makeZebraTexture, makeBarkTexture,
 } from './textures';
 import { instanceModel, FIRST_BROADLEAF, type ModelLibrary } from './models';
-import type { FacadeSet, FacadeTextures } from './assets';
+import type { FacadeSet, FacadeTextures, PbrSet } from './assets';
 import type { Obstacle } from '../sim/obstacles';
 import { makeRng } from '../sim/mathx';
 import { chordBow, islandDepth, maxChordLength } from './siting';
@@ -147,6 +149,8 @@ export function buildScenery(
   facades: FacadeTextures = { sets: [], pbr: false, dispose() {} },
   /** Where the simulation says the trees are. Drawn, not decided, here. */
   obstacles: readonly Obstacle[] = [],
+  /** The cliff photograph, for the boulders. Null leaves them as modelled. */
+  rock: PbrSet | null = null,
 ): SceneryHandle {
   const rng: Rng = makeRng((seed ^ SCENERY_SALT) >>> 0);
   // Appearance only - species, tint, which way a trunk faces. Positions and
@@ -159,7 +163,7 @@ export function buildScenery(
   const maxMedian = track.divided.reduce((m, d) => Math.max(m, d.halfWidth), 0);
   const edge = track.halfWidth + track.shoulder + maxMedian;
   const edgeAt = (s: number) => track.edgeAt(s) + track.shoulder;
-  const elevate = makeTerrainElevation(biomes);
+  const elevate = makeGroundHeight(track, biomes);
 
   // ---------------------------------------------------------------- trees
   // What grows where. Each biome draws from its own list of species, which is
@@ -325,11 +329,16 @@ export function buildScenery(
       roughness: 1,
       metalness: 0,
     });
-    const mesh = new THREE.InstancedMesh(grassTuft.geometry, mat, tufts.length);
+    // Weeded afterwards, not skipped above: a draw the generator does not make
+    // would move everything placed after it.
+    const rooted = tufts.filter(
+      (t) => Math.abs(t.lateral) < 20 || !isRocky(groundNormal(track, elevate, t.s, t.lateral).y),
+    );
+    const mesh = new THREE.InstancedMesh(grassTuft.geometry, mat, rooted.length);
     mesh.castShadow = false;
     mesh.frustumCulled = false;
     const tintColour = new THREE.Color();
-    tufts.forEach((tuft, i) => {
+    rooted.forEach((tuft, i) => {
       const pos = groundAt(track, tuft.s, tuft.lateral, elevate);
       dummy.position.copy(pos);
       dummy.rotation.set(0, tuft.rot, 0);
@@ -366,19 +375,24 @@ export function buildScenery(
     const v = new THREE.Vector3();
     const sc = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
+    const tilt = new THREE.Quaternion();
     rockPlacements.forEach((r, i) => {
       const idx = i % models.rocks.length;
       const model = models.rocks[idx];
       const pos = groundAt(track, r.s, r.lateral, elevate);
       const unit = model.size.y > 0.001 ? (r.scale * 1.4) / model.size.y : 1;
       v.set(pos.x, pos.y, pos.z);
-      q.setFromAxisAngle(up, r.rot);
+      // Laid on the slope, or the downhill side hangs in the air.
+      tilt.setFromUnitVectors(up, groundNormal(track, elevate, r.s, r.lateral));
+      q.setFromAxisAngle(up, r.rot).premultiply(tilt);
       sc.setScalar(unit);
       buckets[idx].push(m4.compose(v, q, sc).clone());
     });
     models.rocks.forEach((model, i) => {
       if (!buckets[i].length) return;
-      instancedMeshes.push(...instanceModel(model, buckets[i], { receiveShadow: true }));
+      const dressed = rock ? stoneBoulder(model, rock) : model;
+      instancedMeshes.push(...instanceModel(dressed, buckets[i], { receiveShadow: true }));
+      if (rock) for (const p of dressed.parts) disposables.push(p.geometry, p.material);
     });
   } else {
     const rockGeo = new THREE.IcosahedronGeometry(1, 0);

@@ -365,13 +365,17 @@ describe('physics: a split opening underneath you', () => {
     throw new Error('no fork generated');
   };
 
+  /** Just enough steering to hold a line, so any sideways move is the split's. */
+  const holdLine = (r: Parameters<typeof stepRacer>[0], tk: Track) =>
+    -corneringDrift(tk.curvatureAt(r.s), r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
+
   it('carries a rider out with their lane as the median opens', () => {
     const { track: tk, fork } = forkTrack();
     const r = createRacer({ id: 1, speed: 55, lateral: 4.5 });
     // Start well before the split and ride straight through the ramp.
     r.s = fork.from - TRACK.medianRamp - 60;
     for (let i = 0; i < 60 * 12; i++) {
-      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1 }, 1 / 60);
+      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: holdLine(r, tk) }, 1 / 60);
       if (r.s > fork.from + 60) break;
     }
     // Still on tarmac, on the same side, rather than stranded on the island.
@@ -397,7 +401,7 @@ describe('physics: a split opening underneath you', () => {
     const r = createRacer({ id: 1, speed: 55, lateral: -4.5 });
     r.s = fork.from - TRACK.medianRamp - 60;
     for (let i = 0; i < 60 * 12; i++) {
-      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1 }, 1 / 60);
+      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: holdLine(r, tk) }, 1 / 60);
       if (r.s > fork.from + 60) break;
     }
     expect(r.lateral).toBeLessThan(-tk.medianAt(r.s));
@@ -412,12 +416,27 @@ describe('physics: getting going again', () => {
     // Stopped, hard against the rail, throttle pinned. This used to leave the
     // bike revving on the spot: the out-of-bounds branch returned before the
     // odometry ran, so speed climbed but distance never did.
-    const r = createRacer({ id: 1, speed: 0, lateral: edge + 0.5, s: 400 });
+    //
+    // On the inside of the bend, so the corner carries them off the rail rather
+    // than back into it: nobody is steering here.
+    const inside = -Math.sign(track.curvatureAt(400));
+    const r = createRacer({ id: 1, speed: 0, lateral: inside * (edge + 0.5), s: 400 });
     const startS = r.s;
     run(r, input({ throttle: 1 }), 3);
     expect(r.state).toBe('ride');
     expect(r.s).toBeGreaterThan(startS + 10);
     expect(r.speed).toBeGreaterThan(5);
+  });
+
+  it('lets a rider steer off either rail, wherever the road bends', () => {
+    for (let s = 300; s < 2600; s += 100) {
+      for (const side of [-1, 1]) {
+        const r = createRacer({ id: 1, speed: 0, lateral: side * (edge + 0.5), s });
+        run(r, input({ throttle: 1, steer: -side * 0.6 }), 3);
+        expect(r.state, `${side > 0 ? 'right' : 'left'} rail at ${s} m`).toBe('ride');
+        expect(r.s).toBeGreaterThan(s + 10);
+      }
+    }
   });
 
   it('pulls away from a standstill out on the verge', () => {

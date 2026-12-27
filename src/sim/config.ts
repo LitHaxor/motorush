@@ -30,6 +30,22 @@ export const TRACK = {
   shoulder: 4.5,
   /** Centreline is sampled at this spacing and interpolated in between. */
   sampleStep: 4,
+
+  // --- the shape of the road ----------------------------------------------
+  // Layers of noise. `size` is roughly how many metres of road one swing
+  // takes; `amp` is how far it swings - radians of direction for the bends (see
+  // `rawHeading` in track.ts for why), metres of height for the hills.
+  sweepers: { amp: 0.75, size: 420 },
+  corners: { amp: 0.5, size: 200 },
+  /**
+   * How much the corners swell and fade along the road. This is what puts a
+   * twisty stretch next to a fast one instead of spreading them evenly.
+   */
+  cornerVariety: { amp: 0.6, size: 900 },
+  /** No corner is ever tighter than this, in metres. */
+  minRadius: 159,
+  climbs: { amp: 14, size: 620 },
+  crests: { amp: 4, size: 260 },
   laneCentres: [-6.75, -2.25, 2.25, 6.75],
 
   // --- divided sections ---------------------------------------------------

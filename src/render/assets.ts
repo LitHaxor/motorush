@@ -56,6 +56,8 @@ export interface GroundTextures {
   asphalt: PbrSet;
   grass: PbrSet;
   gravel: PbrSet;
+  /** For slopes too steep for grass. Null if it did not load: they stay green. */
+  rock: PbrSet | null;
   /** False when we fell back to the procedural set. */
   pbr: boolean;
   dispose(): void;
@@ -106,6 +108,7 @@ function fallback(grass: string, grassAccent: string): GroundTextures {
     asphalt: { map: asphalt, normalMap: null, armMap: null },
     grass: { map: grassTex, normalMap: null, armMap: null },
     gravel: { map: gravel, normalMap: null, armMap: null },
+    rock: null,
     pbr: false,
     dispose() {
       asphalt.dispose();
@@ -122,18 +125,25 @@ export async function loadGroundTextures(
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const loader = new THREE.TextureLoader();
   try {
-    const [asphalt, grassSet, gravel] = await Promise.all([
+    const [asphalt, grassSet, gravel, rock] = await Promise.all([
       // Road UVs run 0..1 across the full 18 m width, so repeat to land the
       // asphalt grain at roughly 4 m per tile.
       loadSet(loader, 'asphalt', new THREE.Vector2(4.5, 4.5), aniso),
       loadSet(loader, 'grass', new THREE.Vector2(6, 6), aniso),
       loadSet(loader, 'gravel', new THREE.Vector2(1.5, 6), aniso),
+      // Sized by the geometry instead (`rockUv`), and caught on its own: green
+      // cliffs are no reason to give up the photographed road with them.
+      loadSet(loader, 'rock', new THREE.Vector2(1, 1), aniso).catch((err) => {
+        console.warn('[motorush] rock textures unavailable, leaving slopes green', err);
+        return null;
+      }),
     ]);
-    const all = [asphalt, grassSet, gravel];
+    const all = rock ? [asphalt, grassSet, gravel, rock] : [asphalt, grassSet, gravel];
     return {
       asphalt,
       grass: grassSet,
       gravel,
+      rock,
       pbr: true,
       dispose() {
         for (const set of all) {

@@ -3,12 +3,14 @@
 
 import * as THREE from 'three';
 import { CITY, TRACK } from '../sim/config';
+import { makeNoise } from '../sim/noise';
 import type { Track } from '../sim/track';
 import type { SkyPreset } from './palette';
 import {
   makeMarkingsTexture, makeCheckerTexture, makeGuardrailTexture, makePavementTexture,
 } from './textures';
 import { applyPbr, type GroundTextures } from './assets';
+import { makePatchTexture, patchGround, PATCH_TINTS } from './groundpatches';
 import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
 
 /**
@@ -120,22 +122,12 @@ export function ribbonGeometry(
 }
 
 /**
- * Rolling hills that grow the further you get from the tarmac. Squaring the
- * falloff keeps the verge beside the road flat and rideable while letting the
- * landscape climb properly further out.
+ * 0 on the verge, 1 once you are `over` metres past `from`. Squared, so the
+ * ground beside the road stays flat and the landscape climbs further out.
  */
-export const terrainElevation: ElevateFn = (s, lateral) => {
-  // Stay well clear of the road: the verge beside the tarmac is flat, and the
-  // landscape only starts to lift further out.
-  const d = Math.max(0, Math.abs(lateral) - 16);
-  const falloff = Math.min(1, d / 45);
-  const along =
-    Math.sin(s * 0.0041 + 2.1) * 7 +
-    Math.sin(s * 0.0165) * 2.2 +
-    Math.sin(s * 0.0092 + 1.3) * 1.6;
-  // Vary across the track too, or the hills read as parallel walls.
-  const across = Math.sin(lateral * 0.0075) * 6 + Math.sin(lateral * 0.021 + s * 0.0033) * 2.5;
-  return (along + across) * falloff * falloff;
+const rise = (lateral: number, from: number, over: number): number => {
+  const t = Math.min(1, Math.max(0, Math.abs(lateral) - from) / over);
+  return t * t;
 };
 
 /** Stepped paddy terraces: flat platforms falling away from the road. */
@@ -160,10 +152,20 @@ function coastProfile(lateral: number, side: number, drop: number): number {
 /**
  * Terrain height for the whole track, blended between biomes. Returns an
  * offset from the road surface, so 0 is level with the tarmac.
+ *
+ * Every feature is broad sideways and busier along the road. The mesh has only
+ * a handful of bands across it, so sideways detail would be lost anyway.
  */
-export function makeTerrainElevation(biomes: readonly BiomeSegment[]): ElevateFn {
+export function makeTerrainElevation(biomes: readonly BiomeSegment[], seed: number): ElevateFn {
+  const land = makeNoise(seed ^ 0x1a4d);
+  const rock = makeNoise(seed ^ 0xc4a6);
+  /** Folding noise at zero turns its smooth crossings into sharp crests. */
+  const crest = (s: number, lateral: number): number =>
+    1 - 2 * Math.abs(rock.at(s / 210, lateral / 330));
+
   return (s, lateral) => {
-    const rolling = terrainElevation(s, lateral);
+    const rolling = rise(lateral, 16, 45)
+      * (land.at(s / 230, lateral / 300) * 18 + land.at(s / 90 + 40, lateral / 260 + 7) * 6);
 
     const city = blendAt(biomes, s, 'city');
     const hills = blendAt(biomes, s, 'hills');
@@ -176,13 +178,9 @@ export function makeTerrainElevation(biomes: readonly BiomeSegment[]): ElevateFn
     // Country rolling, flattened through town, the paddies and the village.
     let h = rolling * (1 - city) * (1 - paddy * 0.9) * (1 - village * 0.55);
 
-    // Hills: the same profile, considerably louder, plus a second ridge.
+    // Hills: the same land, considerably louder, with a line of crests on it.
     if (hills > 0) {
-      const ridge =
-        Math.sin(s * 0.0062 + 1.7) * 16 + Math.sin(lateral * 0.011 + s * 0.002) * 9;
-      const d = Math.max(0, Math.abs(lateral) - 18);
-      const falloff = Math.min(1, d / 40);
-      h += (rolling * 1.6 + ridge * falloff * falloff) * hills;
+      h += (rolling * 1.4 + crest(s, lateral) * 20 * rise(lateral, 18, 40)) * hills;
     }
 
     // Jungle sits in a shallow valley, which closes the sightlines in.
@@ -196,9 +194,8 @@ export function makeTerrainElevation(biomes: readonly BiomeSegment[]): ElevateFn
     if (mountain > 0) {
       const d = Math.max(0, Math.abs(lateral) - 20);
       const climb = Math.min(1, d / 55);
-      const wall = climb * climb * (46 + Math.sin(s * 0.0035 + 0.7) * 26);
-      const ridge = Math.sin(s * 0.0021 + 2.4) * 22 + Math.sin(lateral * 0.006) * 14;
-      h += (wall + ridge * climb) * mountain;
+      const wall = climb * climb * (52 + rock.along(s / 300 + 60) * 24);
+      h += (wall + crest(s, lateral) * 20 * climb) * mountain;
     }
 
     if (paddy > 0) h += (paddyProfile(s, lateral) - h) * paddy;
@@ -207,6 +204,89 @@ export function makeTerrainElevation(biomes: readonly BiomeSegment[]): ElevateFn
     }
     return h;
   };
+}
+
+/** The strips of ground on one side of the road, from the shoulder outward. */
+export function terrainBands(track: Track, sign: number): Band[] {
+  const shoulderEdge = track.halfWidth + track.shoulder;
+  return [
+    // Inner edge tracks the road, so it stays put against the shoulder
+    // however far a fork pushes the carriageways apart.
+    { lateral: (s: number) => sign * (track.edgeAt(s) + track.shoulder + 0.4), u: (shoulderEdge + 0.4) / 40 },
+    // Extra bands near the road keep the hills from looking like folded paper.
+    ...[26, 36, 50, 70, 100, 145, 200, 260].map((v) => ({
+      lateral: (s: number) => sign * Math.max(v, track.edgeAt(s) + track.shoulder + 2),
+      u: v / 40,
+    })),
+  ];
+}
+
+/** How much cliff one rock texture covers, in metres. It is a photo of 20 m. */
+export const ROCK_TILE = 20;
+
+/**
+ * Give a terrain ribbon texture coordinates for rock, measured over the ground
+ * itself rather than across the map, so a steep face is not a stretched one.
+ *
+ * Counted outward from the road, because that is the end people see up close:
+ * the far end is where any unevenness from row to row adds up.
+ */
+export function addRockUvs(geo: THREE.BufferGeometry, cols: number, innermost: 'first' | 'last'): void {
+  const at = geo.getAttribute('position');
+  const rows = at.count / cols;
+  const uvs = new Float32Array(at.count * 2);
+  const inner = innermost === 'first' ? 0 : cols - 1;
+  const outward = innermost === 'first' ? 1 : -1;
+  const here = new THREE.Vector3();
+  const last = new THREE.Vector3();
+  let along = 0;
+  for (let r = 0; r < rows; r++) {
+    const start = r * cols + inner;
+    if (r > 0) {
+      along += here.fromBufferAttribute(at, start).distanceTo(last.fromBufferAttribute(at, start - cols));
+    }
+    let up = 0;
+    for (let c = 0; c < cols; c++) {
+      const i = start + c * outward;
+      here.fromBufferAttribute(at, i);
+      if (c > 0) up += here.distanceTo(last);
+      last.copy(here);
+      uvs[i * 2] = along / ROCK_TILE;
+      uvs[i * 2 + 1] = up / ROCK_TILE;
+    }
+  }
+  geo.setAttribute('rockUv', new THREE.BufferAttribute(uvs, 2));
+}
+
+/**
+ * Height of the ground as it is DRAWN, which is what anything standing on it
+ * needs. The mesh runs straight between its bands, and in the hills that is
+ * metres away from the curve it is approximating.
+ */
+export function makeGroundHeight(track: Track, biomes: readonly BiomeSegment[]): ElevateFn {
+  const elevate = makeTerrainElevation(biomes, track.seed);
+  const sides = { left: terrainBands(track, -1), right: terrainBands(track, 1) };
+  return (s, lateral) => {
+    const bands = lateral < 0 ? sides.left : sides.right;
+    const outer = bands.findIndex((b) => Math.abs(bandAt(b, s)) > Math.abs(lateral));
+    // Inside the first band is road and island, past the last is out of sight.
+    if (outer < 1) return elevate(s, lateral);
+    const a = bandAt(bands[outer - 1], s);
+    const b = bandAt(bands[outer], s);
+    const from = elevate(s, a);
+    return from + (elevate(s, b) - from) * ((lateral - a) / (b - a));
+  };
+}
+
+/** Straight up out of the ground at this spot, for things that lie on a slope. */
+export function groundNormal(track: Track, ground: ElevateFn, s: number, lateral: number): THREE.Vector3 {
+  const at = (ds: number, dl: number): THREE.Vector3 => {
+    const p = track.toWorld(s + ds, lateral + dl);
+    return new THREE.Vector3(p.x, p.y + ground(s + ds, lateral + dl), p.z);
+  };
+  const along = at(1, 0).sub(at(-1, 0));
+  const across = at(0, 1).sub(at(0, -1));
+  return across.cross(along).normalize();
 }
 
 export interface RoadHandle {
@@ -265,13 +345,13 @@ export function buildRoad(
   textures: GroundTextures,
   biomes: readonly BiomeSegment[] = [],
 ): RoadHandle {
-  const elevate = makeTerrainElevation(biomes);
+  const elevate = makeTerrainElevation(biomes, track.seed);
   const group = new THREE.Group();
   group.name = 'road';
-  const disposables: { dispose(): void }[] = [];
+  const patches = makePatchTexture(track.seed);
+  const disposables: { dispose(): void }[] = [patches];
 
   const half = track.halfWidth;
-  const shoulderEdge = half + track.shoulder;
   // Anything whose width changes along the road - the carriageways, the
   // median, the shoulders, the rails - needs finer sampling than the 4 m
   // centreline spacing, or the ramp into a split shows up as a jagged wedge.
@@ -332,6 +412,7 @@ export function buildRoad(
   // --- gravel shoulders -------------------------------------------------
   const dirtMat = new THREE.MeshStandardMaterial({ roughness: 1 });
   applyPbr(dirtMat, textures.gravel, { normalScale: 1.2, roughness: 1 });
+  patchGround(dirtMat, patches, PATCH_TINTS.gravel);
   for (const sign of [-1, 1]) {
     const inner = (s: number) => sign * (track.edgeAt(s) - 0.05);
     const outer = (s: number) => sign * (track.edgeAt(s) + track.shoulder + 0.6);
@@ -352,6 +433,7 @@ export function buildRoad(
   if (track.divided.length) {
     const medianMat = new THREE.MeshStandardMaterial({ roughness: 1 });
     applyPbr(medianMat, textures.grass, { normalScale: 0.9, roughness: 1 });
+    patchGround(medianMat, patches, PATCH_TINTS.grass);
     // Several columns across, so a wide island is not two long thin triangles.
     const columns = 6;
     const top: Band[] = Array.from({ length: columns + 1 }, (_, i) => {
@@ -458,20 +540,12 @@ export function buildRoad(
   // --- terrain ------------------------------------------------------------
   const grassMat = new THREE.MeshStandardMaterial({ roughness: 1 });
   applyPbr(grassMat, textures.grass, { normalScale: 0.9, roughness: 1 });
-  const far = 260;
+  patchGround(grassMat, patches, PATCH_TINTS.grass, textures.rock);
   for (const sign of [-1, 1]) {
-    // Extra bands near the road keep the hills from looking like folded paper.
-    const bands: Band[] = [
-      // Inner edge tracks the road, so it stays put against the shoulder
-      // however far a fork pushes the carriageways apart.
-      { lateral: (s: number) => sign * (track.edgeAt(s) + track.shoulder + 0.4), u: (shoulderEdge + 0.4) / 40 },
-      ...[26, 36, 50, 70, 100, 145, 200, far].map((v) => ({
-        lateral: (s: number) => sign * Math.max(v, track.edgeAt(s) + track.shoulder + 2),
-        u: v / 40,
-      })),
-    ];
+    const bands = terrainBands(track, sign);
     if (sign < 0) bands.reverse();
     const geo = ribbonGeometry(track, bands, 40, elevate, SPLIT_STEP * 2);
+    addRockUvs(geo, bands.length, sign < 0 ? 'last' : 'first');
     const mesh = new THREE.Mesh(geo, grassMat);
     mesh.receiveShadow = true;
     group.add(mesh);

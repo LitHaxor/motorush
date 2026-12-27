@@ -57,6 +57,7 @@ The game is split in two, and the split is the important design decision:
 ```
 src/
 ├── sim/        Headless simulation. No DOM, no Three.js, no rendering.
+│   ├── noise.ts      Seeded noise behind the road, hills, ground and camera
 │   ├── track.ts      Procedural centreline baked into flat arrays
 │   ├── physics.ts    Arcade handling: speed, steering, cornering drift
 │   ├── combat.ts     Wind-up → strike → recovery melee
