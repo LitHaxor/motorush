@@ -11,7 +11,7 @@ import { swingProgress } from '../sim/combat';
 import { isBoosting } from '../sim/racer';
 
 import { pickSky, type SkyPreset, SKY_PRESETS } from './palette';
-import { createSky, loadSkies, type SkyHandle, type SkyPhotos } from './sky';
+import { createSky, loadSkies, type SkyHandle, type SkyPhotos, photographSky } from './sky';
 import {
   buildRoad, buildPaddies, buildPavements, kerbHeight,
   buildFinishLine, buildStartLine, type RoadHandle,
@@ -151,6 +151,14 @@ export function fovScaleFor(aspect: number): number {
   return Math.min(MAX_FOV_SCALE, Math.sqrt(REFERENCE_ASPECT / aspect));
 }
 
+/** How much of the light of the sky reaches the ground. */
+const SKY_LIGHT = 0.65;
+/**
+ * What is left of the plain light from above and below that stood in for it: some
+ * comes off the land and the buildings round about, which are not in the picture.
+ */
+const FILL = 0.5;
+
 export class GameView {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -262,6 +270,7 @@ export class GameView {
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpVec2 = new THREE.Vector3();
   private readonly toSun = new THREE.Vector3();
+  private skyLight: THREE.WebGLRenderTarget | null = null;
   private readonly tmpSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
   private readonly tmpSlope = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
@@ -336,7 +345,7 @@ export class GameView {
     this.sky = createSky(p, this.skies.get(p.photo.key) ?? null);
     this.scene.add(this.sky.mesh);
 
-    this.hemi = new THREE.HemisphereLight(p.ambient, p.hemiGround, p.ambientIntensity);
+    this.hemi = new THREE.HemisphereLight(p.ambient, p.hemiGround, p.ambientIntensity * FILL);
     this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight(p.sun, p.sunIntensity);
@@ -369,21 +378,23 @@ export class GameView {
     this.scene.add(this.exhausts.group);
     this.lightParticles();
 
-    // Reflections come from the sky itself, so they match the time of day.
+    this.lightFromSky();
+    this.post = new Post(this.renderer, p);
+  }
+
+  /** Light everything with the sky there is now. */
+  private lightFromSky(): void {
+    const was = this.skyLight;
     try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const envScene = new THREE.Scene();
-      const skyClone = this.sky.mesh.clone();
-      (skyClone.material as THREE.Material).depthTest = true;
-      envScene.add(skyClone);
-      this.scene.environment = pmrem.fromScene(envScene, 0, 0.1, 1000).texture;
-      this.scene.environmentIntensity = 0.65;
-      pmrem.dispose();
+      const camera = new THREE.PMREMGenerator(this.renderer);
+      this.skyLight = photographSky(camera, this.sky, this.preset);
+      camera.dispose();
+      this.scene.environment = this.skyLight.texture;
+      this.scene.environmentIntensity = SKY_LIGHT;
+      was?.dispose();
     } catch (err) {
       console.warn('[motorush] environment map unavailable', err);
     }
-
-    this.post = new Post(this.renderer, p);
   }
 
   /** Build everything that depends on the current track. */
@@ -500,6 +511,7 @@ export class GameView {
       this.sky.dispose();
       this.sky = createSky(this.preset, this.skies.get(this.preset.photo.key) ?? null);
       this.scene.add(this.sky.mesh);
+      this.lightFromSky();
       (this.scene.fog as THREE.FogExp2).color.set(this.preset.fog);
       (this.scene.fog as THREE.FogExp2).density = this.preset.fogDensity;
       this.cullRadius = cullRadius(this.preset.fogDensity);
@@ -507,6 +519,7 @@ export class GameView {
       this.sun.intensity = this.preset.sunIntensity;
       this.hemi.color.set(this.preset.ambient);
       this.hemi.groundColor.set(this.preset.hemiGround);
+      this.hemi.intensity = this.preset.ambientIntensity * FILL;
       this.post.setSky(this.preset);
       this.air.setSky(this.preset);
       this.lightParticles();
@@ -1413,6 +1426,7 @@ export class GameView {
     this.air.dispose();
     this.rain.dispose();
     this.sky.dispose();
+    this.skyLight?.dispose();
     this.textures.dispose();
     this.facades.dispose();
     this.models.dispose();

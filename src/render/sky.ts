@@ -162,3 +162,39 @@ export function createSky(preset: SkyPreset, photo: THREE.Texture | null = null,
     },
   };
 }
+
+/** The part of three's PMREMGenerator this needs. */
+interface Photographer {
+  fromScene(scene: THREE.Scene, blur: number, near: number, far: number): THREE.WebGLRenderTarget;
+}
+
+/**
+ * The sky as a light: what everything that is not in the sun is lit by, and what
+ * wet and polished things show.
+ *
+ * Taken again whenever the hour or the weather changes, with the ground in the
+ * bottom half, since what faces down does not see sky, and without the sun's own
+ * disc, which has a light to itself and would be counted twice.
+ */
+export function photographSky(camera: Photographer, sky: SkyHandle, preset: SkyPreset): THREE.WebGLRenderTarget {
+  const { uDisc } = (sky.mesh.material as THREE.ShaderMaterial).uniforms;
+  const { radius } = (sky.mesh.geometry as THREE.SphereGeometry).parameters;
+  const dome = new THREE.Mesh(sky.mesh.geometry, sky.mesh.material);
+  dome.name = 'sky';
+  dome.frustumCulled = false;
+  const ground = new THREE.Mesh(
+    new THREE.CircleGeometry(radius * 0.9, 24).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: preset.hemiGround, toneMapped: false, fog: false }),
+  );
+  ground.position.y = -30;
+  const scene = new THREE.Scene().add(dome, ground);
+  const disc = uDisc!.value as number;
+  uDisc!.value = 0;
+  try {
+    return camera.fromScene(scene, 0, 0.1, radius * 2);
+  } finally {
+    uDisc!.value = disc;
+    ground.geometry.dispose();
+    ground.material.dispose();
+  }
+}
