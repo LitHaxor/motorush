@@ -8,6 +8,7 @@ import type { Car, Racer, RacerInput, SimEvent } from '../sim/types';
 import { clamp, damp, makeRng } from '../sim/mathx';
 import { BIKE, COMBAT } from '../sim/config';
 import { swingProgress } from '../sim/combat';
+import { isBoosting } from '../sim/racer';
 
 import { pickSky, type SkyPreset, SKY_PRESETS } from './palette';
 import { createSky, loadSkies, type SkyHandle, type SkyPhotos } from './sky';
@@ -33,6 +34,7 @@ import { wetness } from './bodywork';
 import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
+import { Exhausts } from './exhaust';
 import { GrassField } from './grass';
 import { installHeadlamps } from './headlamps';
 import { Lights } from './lights';
@@ -106,7 +108,9 @@ const CAM = {
   sideRate: 2.2,
   baseFov: 62,
   speedFov: 14,
-  boostFov: 5,
+  /** Nitrous: a little wider and a little rougher. */
+  boostFov: 6,
+  boostShake: 0.22,
 };
 
 /** The aspect the camera's field of view was tuned against. */
@@ -210,6 +214,8 @@ export class GameView {
 
   private readonly line = new RacingLine();
   private readonly particles = new ParticleField();
+  /** Read by the sound, so that what is heard is what is seen. */
+  readonly exhausts = new Exhausts();
   private readonly shake = new CameraShake(
     window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -356,6 +362,8 @@ export class GameView {
     this.scene.add(this.air.group);
     hideFromMirror(this.rain.group);
     this.scene.add(this.rain.group);
+    hideFromMirror(this.exhausts.group);
+    this.scene.add(this.exhausts.group);
     this.lightParticles();
 
     // Reflections come from the sky itself, so they match the time of day.
@@ -490,6 +498,7 @@ export class GameView {
       this.renderer.toneMappingExposure = this.preset.exposure;
     }
     this.shake.reset();
+    this.exhausts.reset();
     this.buildWorld();
     this.warm();
   }
@@ -702,6 +711,9 @@ export class GameView {
     this.updateSun();
     this.water?.update(this.time);
     this.lights?.update(this.bikeRigs, this.carRigs.values(), this.world.localRacer.id, this.playerBrake, this.camera);
+    this.exhausts.update(
+      dt, this.time, this.world, this.bikeRigs, this.camera, playerInput?.throttle ?? 0, this.particles,
+    );
     this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
@@ -714,6 +726,7 @@ export class GameView {
       camera: this.camera,
       sun: this.sun,
       beams: this.lights?.beams ?? null,
+      fire: this.exhausts,
       toSun: this.tmpVec2.set(...this.preset.sunDir).normalize(),
       dt,
       time: this.time,
@@ -1251,13 +1264,15 @@ export class GameView {
     this.tmpVec2.set(ahead.x, ahead.y + CAM.lookHeight, ahead.z);
 
     const riding = p.state !== 'down';
-    this.shake.ride(riding ? roughness(speedNorm, track.isOffRoad(p.lateral, p.s)) : 0, dt);
+    const boost = riding && isBoosting(p) ? 1 : 0;
+    this.shake.ride(
+      riding ? roughness(speedNorm, track.isOffRoad(p.lateral, p.s)) + boost * CAM.boostShake : 0, dt,
+    );
     const shakeOffset = this.shake.offset(this.tmpVec);
     this.camera.position.add(shakeOffset);
     this.camera.lookAt(this.tmpVec2);
     this.camera.rotateZ(this.shake.roll);
 
-    const boost = p.boostTimer > 0 ? 1 : 0;
     const targetFov =
       (CAM.baseFov + speedNorm * CAM.speedFov + boost * CAM.boostFov) * this.fovScale;
     this.camera.fov = damp(this.camera.fov, targetFov, 4, dt);
@@ -1373,6 +1388,7 @@ export class GameView {
     this.teardownWorld();
     this.line.dispose();
     this.particles.dispose();
+    this.exhausts.dispose();
     this.air.dispose();
     this.rain.dispose();
     this.sky.dispose();

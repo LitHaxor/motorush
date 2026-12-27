@@ -165,11 +165,15 @@ export class ParticleField {
     }
   }
 
-  /** Tyre smoke, or the haze off something hot. */
-  smoke(at: THREE.Vector3, count = 2, tint = 0xc9ccd2): void {
+  /**
+   * Tyre smoke, or the haze off something hot. `carried` is how fast whatever it
+   * came off was going.
+   */
+  smoke(at: THREE.Vector3, count = 2, tint = 0xc9ccd2, carried?: THREE.Vector3): void {
     for (let i = 0; i < count; i++) {
       const p = this.emit(false, at, tint, -Infinity);
       p.going.set((Math.random() - 0.5) * 1.1, 0.5 + Math.random() * 0.9, (Math.random() - 0.5) * 1.1);
+      if (carried) p.going.add(carried);
       this.start(p, 0.7 + Math.random() * 0.8, 0.28 + Math.random() * 0.3, 1.2);
     }
   }

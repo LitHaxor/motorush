@@ -23,6 +23,9 @@ const THROW = 75;
 /** Metres in front of a vehicle that its lights are brightest. */
 const POOL = 14;
 
+/** Exhaust flames that light what is round them at once, nearest first. */
+export const FLAMES = 4;
+
 const HEAD_POWER = 40;
 const TAIL_POWER = 1.8;
 
@@ -32,9 +35,13 @@ const blank = (length = LAMPS): THREE.Vector4[] => Array.from({ length }, () => 
  * `at` and `tail` hold a place and a strength, `toward` a direction and half the
  * gap between a pair. `block` is where the thing in the way stands and how tall it
  * is, 0 for nothing; `size` is which way that points, half its width and half its
- * length.
+ * length. `flame` is a place and a strength, and exhaust.ts fills it in: fire is
+ * worth its light at noon as well.
  */
-export const SHINE = { at: blank(), toward: blank(), tail: blank(), block: blank(), size: blank(), posts: blank(POSTS) };
+export const SHINE = {
+  at: blank(), toward: blank(), tail: blank(), block: blank(), size: blank(), posts: blank(POSTS),
+  flame: blank(FLAMES),
+};
 
 const DECLARE = /* glsl */ `
 uniform vec4 lampAt[ ${LAMPS} ];
@@ -44,6 +51,7 @@ uniform vec4 lampBlock[ ${LAMPS} ];
 uniform vec4 lampSize[ ${LAMPS} ];
 /** Street lamps: where, and how bright. They all point straight down. */
 uniform vec4 lampPost[ ${POSTS} ];
+uniform vec4 flameAt[ ${FLAMES} ];
 /** How much of a dipped beam goes this way. v is from the lamp, in the world. */
 float dipped( const in vec3 v, const in vec3 ahead, const in vec3 side ) {
 	float x = dot( v, ahead );
@@ -135,6 +143,15 @@ const APPLY = /* glsl */ `
 				RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 			}
 		}
+		for ( int i = 0; i < ${FLAMES}; i ++ ) {
+			if ( flameAt[ i ].w <= 0.0 ) break;
+			vec3 v = flameAt[ i ].xyz - lampHere;
+			float d2 = dot( v, v );
+			if ( d2 > 64.0 ) continue;
+			lampLight.direction = normalize( ( viewMatrix * vec4( v, 0.0 ) ).xyz );
+			lampLight.color = vec3( 1.0, 0.45, 0.19 ) * flameAt[ i ].w * smoothstep( 64.0, 4.0, d2 ) / ( 0.3 + d2 );
+			RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+		}
 	}
 #endif
 `;
@@ -163,7 +180,7 @@ export function installHeadlamps(): void {
     Object.assign(THREE.ShaderLib[kind]!.uniforms, {
       lampAt: { value: SHINE.at }, lampToward: { value: SHINE.toward }, lampTail: { value: SHINE.tail },
       lampBlock: { value: SHINE.block }, lampSize: { value: SHINE.size },
-      lampPost: { value: SHINE.posts },
+      lampPost: { value: SHINE.posts }, flameAt: { value: SHINE.flame },
     });
   }
 }

@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { type Exhausts, HOT_SPOTS, SHIMMER } from './exhaust';
 import { BEAMS, type BeamList } from './lights';
 import type { SkyPreset } from './palette';
 
@@ -477,6 +478,7 @@ const FINISH = /* glsl */ `
   uniform float time;
   uniform vec3 low;
   uniform vec3 high;
+  ${SHIMMER}
   ${GRAIN}
   const mat3 INTO = ${glslMatrix(AGX_IN)};
   const mat3 OUT_OF = ${glslMatrix(AGX_OUT)};
@@ -509,9 +511,10 @@ const FINISH = /* glsl */ `
     float edge = dot(out_, out_);
     // A wide lens pulls the colours apart a little at its corners.
     vec2 split = out_ * edge * (0.006 + 0.010 * rush);
-    vec3 c = vec3(texture2D(picture, vUv - split).r, texture2D(picture, vUv).g, texture2D(picture, vUv + split).b);
-    vec3 round = (texture2D(picture, vUv + vec2(texel.x, 0.0)).rgb + texture2D(picture, vUv - vec2(texel.x, 0.0)).rgb
-      + texture2D(picture, vUv + vec2(0.0, texel.y)).rgb + texture2D(picture, vUv - vec2(0.0, texel.y)).rgb) * 0.25;
+    vec2 at = vUv + shimmer(vUv);
+    vec3 c = vec3(texture2D(picture, at - split).r, texture2D(picture, at).g, texture2D(picture, at + split).b);
+    vec3 round = (texture2D(picture, at + vec2(texel.x, 0.0)).rgb + texture2D(picture, at - vec2(texel.x, 0.0)).rgb
+      + texture2D(picture, at + vec2(0.0, texel.y)).rgb + texture2D(picture, at - vec2(0.0, texel.y)).rgb) * 0.25;
     c = max(c + clamp((c - round) * 0.45, -0.12 * c - 0.02, 0.12 * c + 0.02), 0.0);
     c = agx(c * exposure);
     // Shadows one way and highlights the other, which is most of what a grade is.
@@ -533,6 +536,8 @@ export interface PostFrame {
   toSun: THREE.Vector3;
   /** Headlights and lamps, for the haze to be lit by. */
   beams: BeamList | null;
+  /** Flames, which go on after the blur, and the hot air behind them. */
+  fire: Exhausts | null;
   dt: number;
   time: number;
   /** Height of the road by the rider, which is where the mist lies. */
@@ -605,6 +610,7 @@ export class Post {
   private readonly finishPass = pass(FINISH, {
     picture: { value: null }, texel: { value: new THREE.Vector2() }, exposure: { value: 1 }, rush: { value: 0 }, rain: { value: 0 },
     time: { value: 0 }, low: { value: new THREE.Vector3() }, high: { value: new THREE.Vector3() },
+    heatCount: { value: 0 }, heat: { value: Array.from({ length: HOT_SPOTS }, () => new THREE.Vector4()) },
   });
 
   private readonly projected = new THREE.Matrix4();
@@ -765,12 +771,16 @@ export class Post {
       picture = this.second;
     }
 
+    // Before the glow, so that it glows.
+    frame.fire?.draw(renderer, picture, camera, picture === this.world ? null : depths);
     if (this.bloom.enabled) this.bloom.render(renderer, this.first, picture, dt, false);
     const finish = uniformsOf(this.finishPass);
     finish.picture!.value = picture.texture;
     finish.rush!.value = this.full ? frame.rush : 0;
     finish.time!.value = time;
     finish.rain!.value = frame.rain;
+    finish.heatCount!.value = frame.fire?.heat.count ?? 0;
+    if (frame.fire) finish.heat!.value = frame.fire.heat.at;
     this.draw(this.finishPass, null);
 
     this.wasProjected.copy(this.projected);
