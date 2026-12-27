@@ -56,7 +56,7 @@ export const TRACK = {
    */
   medianHalfWidth: 1.7,
   medianLength: [420, 900] as [number, number],
-  medianGap: [600, 1500] as [number, number],
+  medianGap: [800, 1700] as [number, number],
   /**
    * Some splits are wide enough to be an island, with a route either side of
    * it. The carriageways move outward to make room, so each keeps its full
@@ -375,7 +375,8 @@ export const POLICE = {
   hitHeat: 7,
   crashHeat: 5,
   copHitHeat: 20,
-  heatDecay: 3.0,
+  // Slowly, or every corner is an amnesty: nobody is speeding on the way round one.
+  heatDecay: 2.1,
   spawnBehind: 65,
   /**
    * How it actually works: the patrol shadows you and waits. Go down anywhere

@@ -19,30 +19,57 @@ export interface SignSpot {
   turn?: number;
 }
 
+/** Somewhere on the map rather than along the race, and which way it faces. */
+export interface MapSpot {
+  x: number;
+  y: number;
+  z: number;
+  facing: number;
+}
+
+interface Plate extends MapSpot {
+  width: number;
+  tall: number;
+}
+
 const THICK = 0.035;
+const PROUD = 0.06;
 
 export class SignYard {
-  private readonly faces = new Map<string, { texture: () => THREE.Texture; spots: SignSpot[] }>();
-  private readonly poles: { s: number; lateral: number; tall: number }[] = [];
+  private readonly faces = new Map<string, { texture: () => THREE.Texture; spots: Plate[] }>();
+  private readonly poles: { x: number; y: number; z: number; tall: number }[] = [];
 
   constructor(private readonly track: Track) {}
 
   /** Put up a plate. Faces with the same name share a picture. */
   add(name: string, texture: () => THREE.Texture, spot: SignSpot): void {
-    let entry = this.faces.get(name);
-    if (!entry) this.faces.set(name, entry = { texture, spots: [] });
-    entry.spots.push(spot);
+    const p = this.track.toWorld(spot.s, spot.lateral);
+    this.world(
+      name, texture, { x: p.x, y: p.y + spot.height, z: p.z, facing: p.heading + (spot.turn ?? 0) },
+      spot.width, spot.tall,
+    );
   }
 
   pole(s: number, lateral: number, tall: number): void {
-    this.poles.push({ s, lateral, tall });
+    this.worldPole(this.track.toWorld(s, lateral), tall);
+  }
+
+  world(name: string, texture: () => THREE.Texture, at: MapSpot, width: number, tall: number): void {
+    let entry = this.faces.get(name);
+    if (!entry) this.faces.set(name, entry = { texture, spots: [] });
+    // On the front of its pole, not through the middle of it.
+    entry.spots.push({
+      ...at, x: at.x + Math.sin(at.facing) * PROUD, z: at.z + Math.cos(at.facing) * PROUD, width, tall,
+    });
+  }
+
+  worldPole({ x, y, z }: { x: number; y: number; z: number }, tall: number): void {
+    this.poles.push({ x, y, z, tall });
   }
 
   build(disposables: { dispose(): void }[]): THREE.Object3D[] {
-    const { track } = this;
     const out: THREE.Object3D[] = [];
     const place = new THREE.Object3D();
-    const p = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
     const steel = new THREE.MeshStandardMaterial({ color: 0x9da3a8, roughness: 0.48, metalness: 0.75 });
     const back = new THREE.MeshStandardMaterial({ color: 0x7d8287, roughness: 0.6, metalness: 0.6 });
@@ -66,9 +93,8 @@ export class SignYard {
       // +z is the side that faces whoever is riding toward it.
       const mesh = new THREE.InstancedMesh(sheet, [back, back, back, back, print, back], spots.length);
       spots.forEach((spot, i) => {
-        track.toWorld(spot.s, spot.lateral, p);
-        place.position.set(p.x, p.y + spot.height, p.z);
-        place.rotation.set(0, p.heading + (spot.turn ?? 0), 0);
+        place.position.set(spot.x, spot.y, spot.z);
+        place.rotation.set(0, spot.facing, 0);
         place.scale.set(spot.width, spot.tall, 1);
         place.updateMatrix();
         mesh.setMatrixAt(i, place.matrix);
@@ -84,8 +110,7 @@ export class SignYard {
       disposables.push(tube);
       const mesh = new THREE.InstancedMesh(tube, steel, this.poles.length);
       this.poles.forEach((pole, i) => {
-        track.toWorld(pole.s, pole.lateral, p);
-        place.position.set(p.x, p.y - 0.4, p.z);
+        place.position.set(pole.x, pole.y - 0.4, pole.z);
         place.rotation.set(0, 0, 0);
         place.scale.set(1, pole.tall + 0.4, 1);
         place.updateMatrix();

@@ -65,7 +65,8 @@ src/
 ├── sim/        Headless simulation. No DOM, no Three.js, no rendering.
 │   ├── noise.ts      Seeded noise behind the road, hills, ground and camera
 │   ├── centreline.ts Bends turned into points on the ground, and whose ground is whose
-│   ├── features.ts   Corners: where they go, and keeping the road off itself
+│   ├── features.ts   Corners and roundabouts: where they go, and keeping the road off itself
+│   ├── roundabout.ts The shape of the way through a roundabout
 │   ├── track.ts      Procedural centreline baked into flat arrays
 │   ├── pace.ts       How fast each metre can be ridden, and by what line
 │   ├── physics.ts    Arcade handling: speed, steering, cornering drift
@@ -96,6 +97,13 @@ earlier part, turns the last corner before it the other way (or takes it out), a
 tries again. Beside the road, `track.ownGround(s, side)` says how far out is still
 this bit of road's land rather than the next bit's, and the terrain, trees and
 buildings all stop there.
+
+**Roundabouts.** Everybody keeps right, so a roundabout is one-way. The race goes
+round part of a real ring; on the way in it loses the left half of the road and
+gets it back on the way out (`lanesThrough` in `roundabout.ts`), and `edgeAt` and
+`limitAt` take a side because the two are no longer the same. Oncoming traffic
+goes round the far side: it still has an `s` and a lane, and `track.oncoming` says
+where on the ground that is.
 
 **One pace.** `track.pace` is worked out once from the same sums the handling
 uses. Rivals and patrols ride to it, traffic drives to a share of it, and the

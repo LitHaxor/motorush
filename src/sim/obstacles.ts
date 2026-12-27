@@ -51,6 +51,9 @@ const RUNUP = 120;
  */
 const STANDOFF = 1.2;
 
+/** Room for a verge or a pavement round anything built beside the road. */
+const WORKS = 7;
+
 export interface Obstacle {
   id: number;
   /** Distance along the centreline. */
@@ -136,6 +139,8 @@ export function generateObstacles(
         : rng.range(nearest, Math.max(nearest + 4, density.reach));
       // Past the middle of a bend this is somewhere else entirely.
       if (distance > track.ownGround(s, sign) - radius) continue;
+      // And somebody has built a roundabout on this one.
+      if (track.clearance(s, sign * distance) < radius + WORKS) continue;
 
       out.push({ id: id++, s, lateral: sign * distance, radius, height, onIsland: false });
     }

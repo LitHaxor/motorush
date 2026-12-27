@@ -39,6 +39,7 @@ import {
 } from './weather';
 import { RacingLine } from './racingline';
 import { buildRoadFeatures, type FeatureHandle } from './roadfeatures';
+import { loadMasonry, type MasonryTextures } from './masonry';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { Post } from './post';
@@ -243,6 +244,7 @@ export class GameView {
   private treeVariants: TreeVariant[] = [];
   private turf: TurfKit | null = null;
   private plants: PlantLibrary | null = null;
+  private masonry: MasonryTextures = { concrete: null, setts: null };
   private skies: SkyPhotos = new Map();
 
   // Scratch objects reused every frame to keep the GC quiet.
@@ -287,19 +289,21 @@ export class GameView {
     const view = new GameView(canvas, world, opts);
     const preset = view.preset;
     // Ground textures and props load in parallel; both fall back gracefully.
-    const [textures, models, foliage, facades, plants, skies] = await Promise.all([
+    const [textures, models, foliage, facades, plants, skies, masonry] = await Promise.all([
       loadGroundTextures(view.renderer, { grass: preset.grass, grassAccent: preset.grassAccent }),
       loadModels(),
       loadFoliageAtlas(),
       loadFacadeTextures(view.renderer),
       loadPlants(view.renderer),
       loadSkies([...SKY_PRESETS.map((s) => s.key), 'overcast', 'storm', 'mist']),
+      loadMasonry(view.renderer),
     ]);
     view.textures = textures;
     view.models = models;
     view.facades = facades;
     view.plants = plants;
     view.skies = skies;
+    view.masonry = masonry;
     const foliageRng = makeRng(world.seed ^ 0x5eed);
     view.treeVariants = buildTreeVariants(foliage, foliageRng);
     view.turf = buildTurf(foliage, foliageRng);
@@ -395,7 +399,7 @@ export class GameView {
     this.water.setMirror(this.quality === 'high');
     this.scene.add(this.water.group);
 
-    this.features = buildRoadFeatures(world.track);
+    this.features = buildRoadFeatures(world.track, ground, this.road.materials, this.masonry);
     this.scene.add(this.features.group);
 
     this.paddies = buildPaddies(world.track, world.biomes);
@@ -1077,6 +1081,13 @@ export class GameView {
   }
 
   private poseCar(rig: CarRig, car: Car): void {
+    // Its half of the road may be the far side of a roundabout from ours.
+    const far = car.dir === -1 ? this.world.track.oncoming(car.s, car.lateral) : null;
+    if (far) {
+      rig.root.position.set(far.x, far.y, far.z);
+      rig.root.rotation.y = far.heading;
+      return;
+    }
     const p = this.world.track.toWorld(car.s, car.lateral, this.tmpSample);
     rig.root.position.set(p.x, p.y, p.z);
     // Oncoming cars face the other way down the track, and a hill the other way up.

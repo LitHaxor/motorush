@@ -18,7 +18,7 @@ import {
   buildBiomes, buildRoadLayout, citySegments,
   type BiomeSegment, type CitySegment, type DividedSection,
 } from './biomes';
-import { siteFeatures, type RoadFeature } from './features';
+import { crossingsFor, siteFeatures, type RoadFeature } from './features';
 import { generatePedestrians, stepPedestrians, type Crossing, type Pedestrian } from './pedestrians';
 import { collideObstacles, generateObstacles, type Obstacle } from './obstacles';
 import type {
@@ -251,7 +251,9 @@ export class World implements AiWorldView {
     this.pickups = generatePickups(this.track, this.rng, this.raceDistance);
     this.obstacles = generateObstacles(this.track, this.biomes, seed);
     this.citySegments = citySegments(this.biomes);
-    const crowd = generatePedestrians(this.citySegments, this.rng, this.track);
+    const crowd = generatePedestrians(
+      this.citySegments, this.rng, this.track, crossingsFor(this.track),
+    );
     this.crossings = crowd.crossings;
     this.pedestrians = crowd.pedestrians;
 
@@ -685,7 +687,8 @@ export class World implements AiWorldView {
     if (Math.abs(claim.s - r.s) > reach + CLAIM_SLACK) return false;
     if (claim.speed > BIKE.maxSpeed * CLAIM_SPEED_SLACK || claim.speed < -1) return false;
     // Off the road entirely is a claim to be somewhere there is no road.
-    if (Math.abs(claim.lateral) > this.track.limitAt(claim.s, claim.lateral) + CLAIM_SLACK) {
+    if (claim.lateral > this.track.limitAt(claim.s, 1) + CLAIM_SLACK
+      || -claim.lateral > this.track.limitAt(claim.s, -1) + CLAIM_SLACK) {
       return false;
     }
 

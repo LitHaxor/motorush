@@ -74,7 +74,7 @@ export interface Footprint {
 }
 
 /** Corners, and points along each wall no further apart than a doorway. */
-function outline(f: Footprint): [number, number][] {
+export function outline(f: Footprint): [number, number][] {
   const cos = Math.cos(f.turn);
   const sin = Math.sin(f.turn);
   const out: [number, number][] = [];

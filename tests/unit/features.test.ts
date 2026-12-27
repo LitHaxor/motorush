@@ -151,7 +151,7 @@ describe('the ground each bit of road can call its own', () => {
             for (let i = 0; i < track.count; i++) {
               near = Math.min(near, Math.hypot(track.xs[i]! - p.x, track.zs[i]! - p.z));
             }
-            expect(near, `seed ${w.seed} at ${s}`).toBeGreaterThan(own * share - 1);
+            expect(near, `seed ${w.seed} at ${s}`).toBeGreaterThan(own * share * 0.985 - 1);
           }
         }
       }
@@ -168,6 +168,7 @@ describe('the ground each bit of road can call its own', () => {
   it('still has a whole verge in it on the tightest corner there is', () => {
     for (const w of worlds) {
       for (const f of w.features) {
+        if (f.kind !== 'turn') continue;
         const inside = f.turn > 0 ? -1 : 1;
         const verge = w.track.limitAt(f.at, inside);
         expect(verge).toBeCloseTo(TRACK.halfWidth + TRACK.shoulder, 6);

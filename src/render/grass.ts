@@ -25,6 +25,8 @@ export const GRASS = {
   /** How far out from the shoulder. */
   out: 22,
 };
+/** Nothing grows this near the kerb of a side road or a roundabout. */
+const VERGE = 5.4;
 /** Length of road one cell covers. A multiple of the land's own rows. */
 export const CELL = 12;
 
@@ -280,7 +282,8 @@ export class GrassField {
         grid[i * 3 + 1] = p.y + (side === 0 ? 0.06 : this.ground.heightAt(at, lateral));
         grid[i * 3 + 2] = p.z;
         bare[i] = side !== 0 && (this.ground.normalAt(at, lateral).y < 0.84
-          || grid[i * 3 + 1] < this.ground.waterAt(at, side) + 0.25) ? 1 : 0;
+          || grid[i * 3 + 1] < this.ground.waterAt(at, side) + 0.25
+          || track.clearance(at, lateral) < VERGE) ? 1 : 0;
       }
     }
 

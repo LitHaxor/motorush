@@ -141,8 +141,7 @@ export function remount(r: Racer, track: Track): void {
   // Drag the rider back onto the asphalt so they do not respawn in the trees.
   // Back onto a carriageway - which for a fork means one side or the other.
   r.lateral = track.clampLateral(r.lateral, r.s);
-  const limit = track.edgeAt(r.s) - 1.5;
-  r.lateral = clamp(r.lateral, -limit, limit);
+  r.lateral = clamp(r.lateral, 1.5 - track.edgeAt(r.s, -1), track.edgeAt(r.s, 1) - 1.5);
   const median = track.medianAt(r.s);
   if (median > 0 && Math.abs(r.lateral) < median + 1) {
     r.lateral = Math.sign(r.lateral || 1) * (median + 1.5);

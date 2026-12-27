@@ -85,6 +85,17 @@ export function arcCurvature(arc: Arc, s: number): number {
 }
 
 /**
+ * An arc's average over one sample's worth of road. Read at a point instead, a
+ * short one comes round by a degree or two more or less than it was asked for.
+ */
+export function arcOver(arc: Arc, s: number, step: number): number {
+  if (s + step < arc.from || s - step > arc.to) return 0;
+  let sum = 0;
+  for (let k = 0; k < 8; k++) sum += arcCurvature(arc, s + ((k + 0.5) / 8 - 0.5) * step);
+  return sum / 8;
+}
+
+/**
  * Lay the road out on the ground from how it bends.
  *
  * `x`, `z` and `heading` are where it starts; the rest follows.

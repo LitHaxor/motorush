@@ -17,6 +17,7 @@ import type { TrackSample } from './types';
 import { blendAt, type BiomeSegment, type DividedSection } from './biomes';
 import { layer, OwnGround, smoothstep } from './centreline';
 import { layOut, levelled, type RoadFeature } from './features';
+import { carried, exitArm, farSweep, lanesThrough, laneThrough, ROUNDABOUT, type Lanes } from './roundabout';
 import { Pace } from './pace';
 
 /** Which biome covers this point, or open country if none says otherwise. */
@@ -51,6 +52,40 @@ export interface TrackOptions {
 
 const TMP: TrackSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
+/** A roundabout as it lies on the ground, once the road has been laid out. */
+export interface Ring {
+  feature: RoadFeature;
+  /** Middle of it, and the height of the ring. */
+  x: number;
+  y: number;
+  z: number;
+  /** Radius where the route's own zero runs. */
+  radius: number;
+  /** From the middle out to where the arms start to open into it. */
+  reach: number;
+  /** Where the way in starts to bend, meets the ring, leaves it, and is straight again. */
+  enter: number;
+  on: number;
+  off: number;
+  leave: number;
+  /** Unit vectors outward along each arm there is, and which it is. */
+  arms: { x: number; z: number; use: 'in' | 'out' | 'closed'; length: number }[];
+}
+
+/** Somewhere built on: a bar with round ends, or a disc if it has no length. */
+export interface Plot {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  length: number;
+  half: number;
+}
+
+/** How near another part of the road a side road may come before it stops. */
+const ARM_CLEAR = 62;
+const ARM_LONGEST = 210;
+
 export class Track {
   readonly seed: number;
   readonly step: number;
@@ -78,6 +113,11 @@ export class Track {
   /** Unit vector the way the road runs, at each sample. */
   readonly dx: Float64Array;
   readonly dz: Float64Array;
+
+  /** Roundabouts, in order. */
+  readonly rings: readonly Ring[];
+  /** Ground taken up by something other than this road. Nothing may stand there. */
+  readonly plots: Plot[] = [];
 
   /** Water surface height for each coast segment, keyed by its start. */
   readonly seaLevels = new Map<number, number>();
@@ -131,6 +171,194 @@ export class Track {
 
     this.ys = new Float64Array(this.count);
     for (let i = 0; i < this.count; i++) this.ys[i] = this.elevation(i * step);
+
+    this.rings = features.filter((f) => f.ring).map((f) => this.layRing(f));
+    for (const { x, z, radius, reach, arms } of this.rings) {
+      this.plots.push({ x, z, dx: 0, dz: 0, length: 0, half: radius + this.halfWidth });
+      for (const arm of arms) {
+        // Every arm is wide where it meets the ring. Ours stay so until both
+        // halves of the road are back together.
+        const wide = reach + (arm.use === 'closed' ? 20 : ROUNDABOUT.going);
+        this.plots.push({
+          x, z, dx: arm.x, dz: arm.z, length: wide, half: this.halfWidth + ROUNDABOUT.splitter,
+        });
+        if (arm.use !== 'closed') continue;
+        this.plots.push({ x, z, dx: arm.x, dz: arm.z, length: arm.length, half: ROUNDABOUT.arm });
+      }
+    }
+  }
+
+  private layRing(f: RoadFeature): Ring {
+    const [entry, round, exit] = f.arcs as [RoadFeature['arcs'][0], RoadFeature['arcs'][0], RoadFeature['arcs'][0]];
+    const i = Math.round(f.at / this.step);
+    // To the left of the way it is running, by the radius.
+    const x = this.xs[i] + this.dz[i] * f.radius;
+    const z = this.zs[i] - this.dx[i] * f.radius;
+    const back = Math.floor(entry.from / this.step);
+    // Out along the way in is back the way we came.
+    let ax = -this.dx[back];
+    let az = -this.dz[back];
+    const arms: Ring['arms'] = [];
+    for (let k = 0; k < 4; k++) {
+      if (f.ring!.arms.includes(k)) {
+        const use = k === 0 ? 'in' : k === exitArm(f.ring!.way) ? 'out' : 'closed';
+        arms.push({
+          x: ax, z: az, use,
+          length: use === 'closed' ? this.openGround(x, z, ax, az, f) : ARM_LONGEST,
+        });
+      }
+      // A quarter turn round to the left, which is the way everybody goes.
+      [ax, az] = [az, -ax];
+    }
+    return {
+      feature: f, x, z, y: this.sampleAt(f.at).y, radius: f.radius, arms,
+      reach: Math.sqrt((this.xs[back] - x) ** 2 + (this.zs[back] - z) ** 2),
+      enter: entry.from, on: round.from, off: round.to, leave: exit.to,
+    };
+  }
+
+  /** How far a side road can run from here before it is near our road again. */
+  private openGround(x: number, z: number, dx: number, dz: number, f: RoadFeature): number {
+    const every = Math.round(8 / this.step);
+    for (let out = 40; out < ARM_LONGEST; out += 8) {
+      const px = x + dx * out;
+      const pz = z + dz * out;
+      for (let i = 0; i < this.count; i += every) {
+        const s = i * this.step;
+        if (s > f.from - 60 && s < f.to + 60) continue;
+        const ax = this.xs[i] - px;
+        const az = this.zs[i] - pz;
+        if (ax * ax + az * az < ARM_CLEAR * ARM_CLEAR) return out;
+      }
+    }
+    return ARM_LONGEST;
+  }
+
+  /** Metres from a point beside the road to the nearest ground built on. */
+  clearance(s: number, lateral: number): number {
+    if (!this.plots.length) return Infinity;
+    const { i, t } = this.indexAt(s);
+    const j = i + 1;
+    const dx = this.dx[i] + (this.dx[j] - this.dx[i]) * t;
+    const dz = this.dz[i] + (this.dz[j] - this.dz[i]) * t;
+    return this.clearanceAt(
+      this.xs[i] + (this.xs[j] - this.xs[i]) * t - dz * lateral,
+      this.zs[i] + (this.zs[j] - this.zs[i]) * t + dx * lateral,
+    );
+  }
+
+  /** The same for a point on the map. */
+  clearanceAt(x: number, z: number): number {
+    let least = Infinity;
+    for (const p of this.plots) {
+      const ax = x - p.x;
+      const az = z - p.z;
+      const along = clamp(ax * p.dx + az * p.dz, 0, p.length);
+      const ex = ax - p.dx * along;
+      const ez = az - p.dz * along;
+      least = Math.min(least, Math.sqrt(ex * ex + ez * ez) - p.half);
+    }
+    return least;
+  }
+
+  /** The roundabout the road is being squeezed for at `s`, if it is. */
+  ringAt(s: number): Ring | null {
+    for (const ring of this.rings) {
+      if (s >= ring.enter - ROUNDABOUT.going && s <= ring.leave + ROUNDABOUT.going) return ring;
+    }
+    return null;
+  }
+
+  /** What is left of the road at a roundabout, or null where it is all there. */
+  private lanes(s: number): Lanes | null {
+    const ring = this.ringAt(s);
+    return ring && lanesThrough(ring.feature.arcs, s);
+  }
+
+  /** Whether both kerbs run along beside the road here, to walk on and cross from. */
+  walkable(s: number): boolean {
+    return !this.ringAt(s) && Math.abs(this.curvatureAt(s)) < 0.012;
+  }
+
+  /** Whether the other half of the road is somewhere else entirely. */
+  partedAt(s: number): boolean {
+    const ring = this.ringAt(s);
+    return ring !== null && s > ring.enter && s < ring.leave;
+  }
+
+  /**
+   * How far a car coming the other way travels for each metre of `s`. Round a
+   * roundabout it goes by the far side, which is not the same length.
+   */
+  stretchAgainst(s: number, lateral: number): number {
+    const ring = this.ringAt(s);
+    if (!ring || s <= ring.on || s >= ring.off) return this.stretch(s, this.partedAt(s) ? -lateral : lateral);
+    const { feature: f, radius } = ring;
+    return (farSweep(f.ring!.swing, f.ring!.way) * (radius - lateral)) / (ring.off - ring.on);
+  }
+
+  /**
+   * Where something coming the other way is, and which way it is pointing,
+   * while its half of the road is somewhere else. Null where it is not.
+   *
+   * The way in is our own reflected in the arm it is on, and so is the way
+   * out; between them it follows the ring.
+   */
+  oncoming(s: number, lateral: number): TrackSample | null {
+    const ring = this.ringAt(s);
+    if (!ring || s <= ring.enter || s >= ring.leave) return null;
+    const mirrored = (at: number, arm: { x: number; z: number }): TrackSample => {
+      const p = this.toWorld(at, -lateral);
+      const dx = p.x - ring.x;
+      const dz = p.z - ring.z;
+      const twice = 2 * (dx * arm.x + dz * arm.z);
+      const fx = -Math.sin(p.heading);
+      const fz = -Math.cos(p.heading);
+      const back = 2 * (fx * arm.x + fz * arm.z);
+      // Coming, not going.
+      const hx = -(back * arm.x - fx);
+      const hz = -(back * arm.z - fz);
+      return {
+        x: ring.x + twice * arm.x - dx, y: p.y, z: ring.z + twice * arm.z - dz,
+        heading: Math.atan2(-hx, -hz), curvature: 0,
+      };
+    };
+    const arm = (use: 'in' | 'out') => ring.arms.find((a) => a.use === use)!;
+    if (s <= ring.on) return mirrored(s, arm('in'));
+    if (s >= ring.off) return mirrored(s, arm('out'));
+    const first = mirrored(ring.on, arm('in'));
+    const last = mirrored(ring.off, arm('out'));
+    const from = Math.atan2(first.z - ring.z, first.x - ring.x);
+    const to = Math.atan2(last.z - ring.z, last.x - ring.x);
+    const { feature: f } = ring;
+    const share = (s - ring.on) / (ring.off - ring.on);
+    const reach = Math.hypot(first.x - ring.x, first.z - ring.z) * (1 - share)
+      + Math.hypot(last.x - ring.x, last.z - ring.z) * share;
+    // Angles here run clockwise seen from above, and going on up the road from
+    // the way in is going round that way on this side. How far is known; what
+    // it is out by, from there being no perfect circles, is taken up as it goes.
+    const sweep = farSweep(f.ring!.swing, f.ring!.way);
+    const out = Math.sin(to - from - sweep);
+    const angle = from + share * (sweep + out);
+    const x = Math.cos(angle);
+    const z = Math.sin(angle);
+    return {
+      x: ring.x + x * reach, y: ring.y, z: ring.z + z * reach,
+      // Round to the left, with the middle on the left hand.
+      heading: Math.atan2(-z, x), curvature: 1 / reach,
+    };
+  }
+
+  /**
+   * How far the road changing width under them moves somebody sideways between
+   * one point and the next.
+   */
+  carry(from: number, to: number, lateral: number): number {
+    const was = this.lanes(from);
+    const is = this.lanes(to);
+    if (was && is) return carried(lateral, was, is) - lateral;
+    const spread = this.medianAt(to) - this.medianAt(from);
+    return spread === 0 ? 0 : Math.sign(lateral || 1) * spread;
   }
 
   private naturalElevation(s: number): number {
@@ -291,22 +519,40 @@ export class Track {
   }
 
   /**
-   * Outer edge of the tarmac. The carriageways move outward around a median,
-   * so each keeps its full width however wide the split gets.
+   * Outer edge of the tarmac on one side, as a distance out. The carriageways
+   * move outward around a median, so each keeps its full width however wide the
+   * split gets.
+   *
+   * On the left of the way into a roundabout it can be less than nothing: there
+   * the whole of our half is to the right of the middle.
    */
-  edgeAt(s: number): number {
+  edgeAt(s: number, side = 1): number {
+    const lanes = this.lanes(s);
+    if (lanes) return side < 0 ? this.halfWidth * lanes.other - lanes.inner : lanes.outer;
     return this.halfWidth + this.medianAt(s);
+  }
+
+  /** Lateral of the left-hand edge of our own half of the road. */
+  innerAt(s: number): number {
+    return this.lanes(s)?.inner ?? this.medianAt(s);
   }
 
   /** Centre of a traffic lane here, shifted out around any median. */
   laneAt(lane: number, s: number): number {
+    const lanes = this.lanes(s);
+    if (lanes) return laneThrough(lanes, lane);
     const median = this.medianAt(s);
     return lane + Math.sign(lane) * median;
   }
 
+  /** Which edge of the road somebody is nearer to: -1 the left, 1 the right. */
+  sideOf(lateral: number, s: number): -1 | 1 {
+    return lateral * 2 < this.edgeAt(s, 1) - this.edgeAt(s, -1) ? -1 : 1;
+  }
+
   /** True once the given lateral offset has both wheels off the asphalt. */
   isOffRoad(lateral: number, s = 0): boolean {
-    if (Math.abs(lateral) > this.edgeAt(s)) return true;
+    if (lateral > this.edgeAt(s, 1) || -lateral > this.edgeAt(s, -1)) return true;
 
     // The median is grass, not tarmac - but only once there is actually a
     // strip wide enough to be in. Treating the hairline at the very start of
@@ -349,7 +595,7 @@ export class Track {
   }
 
   isOutOfBounds(lateral: number, s = 0): boolean {
-    return Math.abs(lateral) > this.limitAt(s, lateral);
+    return lateral > this.limitAt(s, 1) || -lateral > this.limitAt(s, -1);
   }
 
   /**
@@ -357,7 +603,13 @@ export class Track {
    * middle of the bend if that is nearer.
    */
   limitAt(s: number, side: number): number {
-    const out = this.edgeAt(s) + this.shoulder;
+    const lanes = side < 0 ? this.lanes(s) : null;
+    if (lanes) {
+      // An island with a kerb round it, and no verge between the two.
+      const { kerb } = ROUNDABOUT;
+      return this.edgeAt(s, -1) + kerb + (this.shoulder - kerb) * lanes.other;
+    }
+    const out = this.edgeAt(s, side) + this.shoulder;
     const inward = side < 0 ? this.curvatureAt(s) : -this.curvatureAt(s);
     return inward * out > INSIDE ? INSIDE / inward : out;
   }

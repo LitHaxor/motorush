@@ -84,7 +84,7 @@ function arrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, size: nu
   ctx.restore();
 }
 
-export type Warning = 'left' | 'right';
+export type Warning = 'left' | 'right' | 'round';
 
 /** A yellow diamond with what is coming on it. */
 export const warningFace = (what: Warning): THREE.CanvasTexture => face(384, 384, (ctx, w, h) => {
@@ -99,6 +99,20 @@ export const warningFace = (what: Warning): THREE.CanvasTexture => face(384, 384
   ctx.fillStyle = BLACK;
   ctx.lineWidth = w * 0.085;
   ctx.lineJoin = 'miter';
+  if (what === 'round') {
+    // Three arrows chasing each other to the left.
+    const r = w * 0.145;
+    ctx.lineWidth = w * 0.055;
+    for (let k = 0; k < 3; k++) {
+      const from = (k * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.arc(mid, h / 2, r, from, from - Math.PI * 0.42, true);
+      ctx.stroke();
+      const tip = from - Math.PI * 0.5;
+      arrowHead(ctx, mid + Math.cos(tip) * r, h / 2 + Math.sin(tip) * r, w * 0.07, tip - Math.PI / 2);
+    }
+    return;
+  }
   const way = what === 'left' ? -1 : 1;
   ctx.beginPath();
   ctx.moveTo(mid - way * w * 0.12, h * 0.75);
@@ -120,4 +134,77 @@ export const speedPlate = (kmh: number): THREE.CanvasTexture => face(256, 256, (
   ctx.fillText('km/h', w / 2, h * 0.79);
 });
 
-export const SIGN_INKS = { YELLOW, BLACK, WHITE, RED, BLUE, GREEN };
+/** White on blue: pass this side. */
+export const keepRightFace = (): THREE.CanvasTexture => face(256, 256, (ctx, w, h) => {
+  ctx.fillStyle = WHITE;
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, w * 0.49, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = BLUE;
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, w * 0.455, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = WHITE;
+  ctx.fillStyle = WHITE;
+  ctx.lineWidth = w * 0.13;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.28, h * 0.28);
+  ctx.lineTo(w * 0.62, h * 0.62);
+  ctx.stroke();
+  arrowHead(ctx, w * 0.6, h * 0.6, w * 0.2, Math.PI / 4);
+});
+
+/** The triangle standing on its point. */
+export const giveWayFace = (): THREE.CanvasTexture => face(288, 256, (ctx, w, h) => {
+  const triangle = (inset: number, colour: string): void => {
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    ctx.moveTo(w * inset * 1.7, h * inset);
+    ctx.lineTo(w * (1 - inset * 1.7), h * inset);
+    ctx.lineTo(w / 2, h * (1 - inset * 2));
+    ctx.fill();
+  };
+  triangle(0.004, RED);
+  triangle(0.13, WHITE);
+});
+
+/** Places that are not anywhere, for boards to point at. */
+const PLACES = [
+  'RUSTWATER', 'CINDER BAY', 'THORNE', 'HOLLOW PASS', 'NORTH MOLE', 'GRIT HARBOUR', 'SALLOW FIELDS', 'ASHLINE',
+  'IRON FERRY', 'DUSTON', 'BRACKEN', 'LOW TOWER',
+];
+
+/** The big board before a roundabout: a plan of it, with where each arm goes. */
+export const roundaboutBoard = (arms: readonly number[], way: number, pick: number): THREE.CanvasTexture =>
+  face(1024, 640, (ctx, w, h) => {
+    plate(ctx, w, h, GREEN, WHITE, 0.05);
+    const x = w * 0.5;
+    const y = h * 0.56;
+    const r = h * 0.15;
+    ctx.strokeStyle = WHITE;
+    ctx.fillStyle = WHITE;
+    ctx.lineCap = 'butt';
+    ctx.lineWidth = h * 0.062;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    // Arms count round to the left from the one you are on: down, right, up, left.
+    const out = [[0, 1], [1, 0], [0, -1], [-1, 0]] as const;
+    ctx.textBaseline = 'middle';
+    for (const k of arms) {
+      const [dx, dy] = out[k]!;
+      const far = k === 0 ? h * 0.38 : dx ? w * 0.2 : h * 0.29;
+      ctx.lineWidth = h * (k === 0 || k === way ? 0.075 : 0.045);
+      ctx.beginPath();
+      ctx.moveTo(x + dx * r, y + dy * r);
+      ctx.lineTo(x + dx * far, y + dy * far);
+      ctx.stroke();
+      if (k === 0) continue;
+      arrowHead(ctx, x + dx * far, y + dy * far, h * 0.06, Math.atan2(dy, dx));
+      ctx.font = `700 ${h * 0.082}px "Arial Narrow", Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      const name = PLACES[(pick * 5 + k * 3) % PLACES.length]!;
+      if (dx) ctx.fillText(name, x + dx * w * 0.325, y - h * 0.13, w * 0.29);
+      else ctx.fillText(name, x, h * 0.12);
+    }
+  });

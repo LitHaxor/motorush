@@ -204,12 +204,13 @@ export function stepRacer(
   if (r.speed > r.bestSpeed) r.bestSpeed = r.speed;
 
   // --- lateral ---------------------------------------------------------
-  // A median opening ahead pushes the carriageways apart. Carry the rider out
-  // with their lane, or the island simply appears underneath someone who never
-  // moved - they lose grip and start throwing up dust in the middle of what,
-  // a moment ago, was their lane.
-  const spread = track.medianAt(r.s + r.speed * dt) - track.medianAt(r.s);
-  if (spread !== 0) r.lateral += Math.sign(r.lateral || 1) * spread;
+  // A median opening ahead pushes the carriageways apart, and a roundabout
+  // squeezes ours to one side. Carry the rider with their lane, or the island
+  // simply appears underneath someone who never moved - they lose grip and start
+  // throwing up dust in the middle of what, a moment ago, was their lane.
+  r.lateral += track.carry(
+    r.s, r.s + (r.speed * dt) / track.stretch(r.s, r.lateral), r.lateral,
+  );
 
   // The hop from clipping somebody: straight up, then gravity takes it back.
   // Purely vertical - it does not steer the bike, it just makes the moment
@@ -262,7 +263,7 @@ export function stepRacer(
 
   // Barrier / scenery strike at the very edge of the corridor.
   if (track.isOutOfBounds(r.lateral, r.s)) {
-    const into = Math.sign(r.lateral || 1);
+    const into = track.sideOf(r.lateral, r.s);
     r.lateral = track.clampLateral(r.lateral, r.s);
 
     if (r.speed > CRASH.barrierCrashSpeed) {

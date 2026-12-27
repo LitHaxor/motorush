@@ -91,7 +91,7 @@ export function createAiState(rng: Rng): AiState {
 function clearAhead(s: number, lateral: number, traffic: TrafficSystem): number {
   let best = 120;
   for (const car of traffic.cars) {
-    if (!car.active) continue;
+    if (!car.active || traffic.isElsewhere(car)) continue;
     if (Math.abs(car.lateral - lateral) > 2.6) continue;
     const gap = car.s - s;
     if (gap < -6 || gap > 120) continue;
@@ -117,7 +117,6 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
   // put the AI's idea of a clear lane metres away from where the cars are.
   const median = track.medianAt(r.s);
   const ahead = Math.max(median, track.medianAt(r.s + LOOKAHEAD));
-  const edge = track.edgeAt(r.s);
   // Commit to the side already being ridden; near the middle, take the right,
   // which is the side the race runs on.
   const committed = ahead > 0 ? (r.lateral < -3 ? -1 : 1) : 0;
@@ -128,11 +127,11 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
     (track.pace.speedAt(r.s + r.speed * 0.5) - CORNER_PACE[0]) / (CORNER_PACE[1] - CORNER_PACE[0]),
   );
   const line = track.pace.lineAt(r.s + r.speed * 0.35);
-  const lanes = LANE_CANDIDATES.map((base) => base + Math.sign(base) * median);
+  const lanes = LANE_CANDIDATES.map((base) => track.laneAt(base, r.s));
   if (cornering > 0) lanes.push(line);
 
   for (const cand of lanes) {
-    if (Math.abs(cand) > edge - 1.2) continue;
+    if (cand > track.edgeAt(r.s, 1) - 1.2 || -cand > track.edgeAt(r.s, -1) - 1.2) continue;
     if (median > 0 && Math.abs(cand) < median + 1.2) continue;
     if (committed !== 0 && Math.sign(cand) !== committed && Math.abs(cand) > 0.5) continue;
     let score = clearAhead(r.s, cand, traffic);
@@ -236,8 +235,8 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
   let desired = ai.desiredLateral;
   if (r.kind === 'cop') {
     // Follow the player onto whichever side of a fork they took.
-    const edge = world.track.edgeAt(r.s) - 1;
-    desired = clamp(world.chased.lateral, -edge, edge);
+    const { track } = world;
+    desired = clamp(world.chased.lateral, 1 - track.edgeAt(r.s, -1), track.edgeAt(r.s, 1) - 1);
   }
   // Hold the bike against the corner first, then steer for the lane.
   const bend = world.track.curvatureAt(r.s) / world.track.stretch(r.s, r.lateral);

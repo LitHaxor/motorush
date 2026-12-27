@@ -12,7 +12,9 @@ import { isRocky } from './groundpatches';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type Ground } from './ground';
 import { forest, plantTrees, type PlantLibrary } from './plants';
-import { ribbonGeometry, type Band } from './roadmesh';
+import { elsewhere, ribbonGeometry, type Band } from './roadmesh';
+import { cornerBlocks, sideStreets, type Block } from './ringblocks';
+import { islandPlants } from './roundabouts';
 import { hideFromMirror } from './water';
 import {
   makeSignTexture, makeFacadeTexture, makeWindowLightsTexture, makeCheckerTexture,
@@ -23,7 +25,7 @@ import type { FacadeSet, FacadeTextures, PbrSet } from './assets';
 import type { Obstacle } from '../sim/obstacles';
 import { makeRng } from '../sim/mathx';
 import {
-  chordBow, islandDepth, maxChordLength, overlaps, wallToRoad, type Footprint,
+  chordBow, islandDepth, maxChordLength, outline, overlaps, wallToRoad, type Footprint,
 } from './siting';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { inCity, biomeAt, coastAt, type BiomeSegment } from '../sim/biomes';
@@ -184,7 +186,8 @@ export function buildScenery(
   const edgeAt = (s: number) => track.edgeAt(s) + track.shoulder;
   /** Is this spot beside this bit of road, with `room` to spare, and no other? */
   const ours = (s: number, lateral: number, room: number): boolean =>
-    Math.abs(lateral) + room < track.ownGround(s, lateral);
+    Math.abs(lateral) + room < track.ownGround(s, lateral)
+    && track.clearance(s, lateral) > room + 5.4;
   const elevate = ground.heightAt;
   const submerged = (s: number, lateral: number): boolean =>
     track.sampleAt(s).y + elevate(s, lateral) < ground.waterAt(s, lateral < 0 ? -1 : 1) + 0.2;
@@ -281,6 +284,7 @@ export function buildScenery(
         ...t, pick: (t.rot * 1.7) % 1, at: groundAt(track, t.s, t.lateral, elevate),
       })),
       ...woods.map((t) => ({ ...t, at: groundAt(track, t.s, t.lateral, elevate) })),
+      ...islandPlants(track, ground),
     ]);
     instancedMeshes.push(...planted.meshes);
     disposables.push(planted);
@@ -451,9 +455,11 @@ export function buildScenery(
   const postMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.5, metalness: 0.65 });
   const posts = new THREE.InstancedMesh(postGeo, postMat, postCount);
   let pi = 0;
+  const away = [elsewhere(track, -1), elsewhere(track, 1)];
   for (let s = -START_RUNUP; s < track.length && pi < postCount; s += postSpacing) {
     for (const sign of [-1, 1]) {
       if (pi >= postCount) break;
+      if (away[sign < 0 ? 0 : 1].some((g) => s > g.from && s < g.to)) continue;
       // Same line as the guardrail beam in roadmesh.ts.
       const p = track.toWorld(s, sign * track.limitAt(s, sign));
       dummy.position.set(p.x, p.y + 0.42, p.z);
@@ -626,6 +632,15 @@ export function buildScenery(
     // Buildings belong to the city, not to every biome.
     if (seg.kind !== 'city') continue;
     const standing: Footprint[] = [];
+    const raise = (blocks: readonly Block[]): void => {
+      for (const { kind, plan, y, long, tall } of blocks) {
+        bv.set(plan.x, y + (PROTOTYPES[kind].h * tall) / 2 - 0.4, plan.z);
+        bq.setFromAxisAngle(up, plan.turn);
+        bs.set(long, tall, 1);
+        buildingSlots[kind].push(bm.compose(bv, bq, bs).clone());
+      }
+    };
+    raise(cornerBlocks(track, seg, PROTOTYPES, standing, rng));
     for (const sign of [-1, 1]) {
       // Walk the block, packing buildings shoulder to shoulder along the kerb.
       let s = seg.from;
@@ -639,6 +654,13 @@ export function buildScenery(
         // corner that is a good deal gentler than down the middle, and longer.
         const line = sign * (track.edgeAt(s) + CITY.buildingSetback);
         const round = Math.max(0.3, 1 + track.curvatureAt(s) * line);
+        // The inside of a street corner is all kerb. What would fit there is a
+        // sliver of a building, so it is left open and the blocks either side
+        // of it make the corner.
+        if (round < 0.6) {
+          s += 4;
+          continue;
+        }
         const curve = track.curvatureAt(s) / round;
         const longest = maxChordLength(curve, FOLLOW_BOW);
         const lengthScale = Math.max(0.35, Math.min(rng.range(0.85, 1.2), longest / proto.w));
@@ -658,17 +680,25 @@ export function buildScenery(
         const plan: Footprint = {
           x: at.x, z: at.z, turn, halfLength: width / 2, halfDepth: proto.d / 2,
         };
-        s += (width + rng.range(1.5, 6)) / round;
         // On the inside of a street corner the two rows want the same plot.
         // Whoever was there first keeps it, and nobody builds on the pavement.
-        if (wallToRoad(track, plan, s) < CITY.pavementWidth - 0.6) continue;
-        if (standing.some((other) => overlaps(plan, other))) continue;
+        // What will not do is stepped past a little at a time, or it would leave
+        // a gap the length of the building that was not built.
+        if (wallToRoad(track, plan, s) < CITY.pavementWidth - 0.6
+          || outline(plan).some(([x, z]) => track.clearanceAt(x, z) < CITY.pavementWidth - 0.6)
+          || standing.some((other) => overlaps(plan, other))) {
+          s += 6;
+          continue;
+        }
+        s += (width + rng.range(1.5, 6)) / round;
         standing.push(plan);
         bq.setFromAxisAngle(up, turn);
         bs.set(lengthScale, tallScale, 1);
         buildingSlots[idx].push(bm.compose(bv, bq, bs).clone());
       }
     }
+
+    raise(sideStreets(track, ground, seg, PROTOTYPES, standing, rng));
   }
 
   // Nobody has the lights on at midday. The old drawn facades got away with

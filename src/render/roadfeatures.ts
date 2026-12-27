@@ -1,5 +1,5 @@
-// Everything built because of what the road is doing: the boards round a
-// corner and the warning before it.
+// Everything built because of what the road is doing: roundabouts, the boards
+// round a corner, and the warning before either.
 //
 // One group for each feature, hidden as a whole once the fog has it.
 
@@ -7,8 +7,13 @@ import * as THREE from 'three';
 import type { RoadFeature } from '../sim/features';
 import type { Track } from '../sim/track';
 import type { DistanceCull } from './cull';
+import type { Ground } from './ground';
+import { makeMasonry, type MasonryTextures } from './masonry';
+import { Works } from './paving';
+import type { RoadMaterials } from './roadmesh';
 import { SignYard } from './roadsigns';
-import { chevronFace, speedPlate, warningFace } from './signfaces';
+import { buildRoundabout, roundaboutMaterials } from './roundabouts';
+import { chevronFace, roundaboutBoard, speedPlate, warningFace } from './signfaces';
 
 export interface FeatureHandle {
   group: THREE.Group;
@@ -61,16 +66,42 @@ function buildTurn(track: Track, f: RoadFeature, yard: SignYard): void {
   }
 }
 
-export function buildRoadFeatures(track: Track): FeatureHandle {
+function signRoundabout(track: Track, f: RoadFeature, yard: SignYard): void {
+  const [entry] = f.arcs;
+  warn(yard, track, entry!.from - WARNED, 'round', () => warningFace('round'), advised(track, entry!.from, f.arcs[2]!.to));
+  // The plan of it, big enough to read at speed, on legs behind the barrier.
+  const s = entry!.from - 86;
+  const lateral = track.limitAt(s, 1) + 3.9;
+  const { arms, way } = f.ring!;
+  const pick = Math.round(f.at);
+  yard.add(`plan-${pick}`, () => roundaboutBoard(arms, way ? 3 : 2, pick), {
+    s, lateral, height: 4.2, width: 6, tall: 3.75, turn: 0.06,
+  });
+  for (const off of [-2.1, 2.1]) yard.pole(s, lateral + off, 5.9);
+}
+
+export function buildRoadFeatures(
+  track: Track, ground: Ground, road: RoadMaterials, textures: MasonryTextures,
+): FeatureHandle {
   const group = new THREE.Group();
   group.name = 'road-features';
   const disposables: { dispose(): void }[] = [];
   const parts: { group: THREE.Group; x: number; z: number; reach: number }[] = [];
+  const masonry = makeMasonry(textures);
+  disposables.push(masonry);
+  const extra = roundaboutMaterials(disposables);
 
   for (const f of track.features) {
     const part = new THREE.Group();
     const yard = new SignYard(track);
-    buildTurn(track, f, yard);
+    if (f.kind === 'turn') buildTurn(track, f, yard);
+    const ring = track.rings.find((r) => r.feature === f);
+    if (ring) {
+      const works = new Works();
+      signRoundabout(track, f, yard);
+      buildRoundabout({ track, ground, road, masonry, works, yard, extra }, ring);
+      part.add(...works.build(disposables));
+    }
     part.add(...yard.build(disposables));
     group.add(part);
     const mid = track.sampleAt(f.at);

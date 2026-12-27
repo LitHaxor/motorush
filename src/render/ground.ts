@@ -13,6 +13,7 @@ import { TRACK } from '../sim/config';
 import { clamp, makeRng } from '../sim/mathx';
 import { makeNoise } from '../sim/noise';
 import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
+import { groundworks, type SideRoad } from './groundworks';
 import type { Track } from '../sim/track';
 
 /**
@@ -169,6 +170,11 @@ export function siteLakes(track: Track, biomes: readonly BiomeSegment[]): Lake[]
     let room = Infinity;
     for (let at = from; at <= to; at += 20) room = Math.min(room, track.ownGround(at, side));
     if (room < LAKES.near + LAKES.wide * 1.7) continue;
+    let built = false;
+    for (let at = from; at <= to; at += 20) {
+      for (const out of [LAKES.near, 60, 95, 130]) built ||= track.clearance(at, side * out) < 12;
+    }
+    if (built) continue;
     found.push({
       s, half, side, near: LAKES.near, far: LAKES.near + LAKES.wide, level: low - 1.3, fall: high - low,
     });
@@ -307,6 +313,8 @@ export interface GroundSection {
 export interface Ground {
   chunks: GroundSection[];
   lakes: Lake[];
+  /** The roads leading away from the race, and how high they run. */
+  sides: SideRoad[];
   /** Level of the water beside the road here, or -Infinity if there is none. */
   waterAt(s: number, side: number): number;
   heightAt: ElevateFn;
@@ -362,7 +370,7 @@ export function buildGround(
   const lakes = siteLakes(track, biomes);
   const shore = makeNoise(track.seed ^ 0x5b0e);
   /** The same land with the lakes dug out of it and their banks smoothed off. */
-  const elevate: ElevateFn = (s, lateral) => {
+  const dugOut: ElevateFn = (s, lateral) => {
     const h = dry(s, lateral);
     const side = lateral < 0 ? -1 : 1;
     const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 2.5);
@@ -378,6 +386,29 @@ export function buildGround(
     const land = h + (bank - h) * near * near * (3 - 2 * near);
     const wet = 1 - clamp((edge - 0.74) / 0.26, 0, 1);
     return land + (water - 2.8 - land) * wet * wet * (3 - 2 * wet);
+  };
+  /** What the land would be at a point on the map, by the road nearest to it. */
+  const natural = (x: number, z: number): number => {
+    let best = Infinity;
+    let i = 0;
+    for (let k = 0; k < track.count; k += 2) {
+      const d = (track.xs[k] - x) ** 2 + (track.zs[k] - z) ** 2;
+      if (d < best) {
+        best = d;
+        i = k;
+      }
+    }
+    const side = (track.xs[i] - x) * track.dz[i] - (track.zs[i] - z) * track.dx[i];
+    return track.ys[i] + dugOut(i * track.step, Math.sign(side || 1) * Math.sqrt(best));
+  };
+  const works = groundworks(track, natural);
+  const built = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+  /** And last of all, flattened wherever something has been built. */
+  const elevate: ElevateFn = track.plots.length === 0 ? dugOut : (s, lateral) => {
+    const h = dugOut(s, lateral);
+    if (track.clearance(s, lateral) > 45) return h;
+    track.toWorld(s, lateral, built);
+    return works.settle(built.x, built.z, built.y + h) - built.y;
   };
   const buttress = makeNoise(track.seed ^ 0xb077);
   const total = Math.ceil((track.length + START_RUNUP) / ROW);
@@ -607,6 +638,7 @@ export function buildGround(
   return {
     chunks,
     lakes,
+    sides: works.sides,
     waterAt(s, side) {
       const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 1.12);
       if (lake) return lake.level;

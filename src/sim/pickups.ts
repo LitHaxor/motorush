@@ -2,6 +2,7 @@
 
 import { PICKUPS, TRACK, HEALTH } from './config';
 import { isRiding, giveWeapon, giveBoost } from './racer';
+import { clamp } from './mathx';
 import type { Track } from './track';
 import type { Pickup, PickupKind, Racer, Rng, SimEvent } from './types';
 
@@ -18,12 +19,16 @@ function rollType(rng: Rng): PickupKind {
   return 'health';
 }
 
-export function generatePickups(_track: Track, rng: Rng, raceDistance: number): Pickup[] {
+export function generatePickups(track: Track, rng: Rng, raceDistance: number): Pickup[] {
   const items: Pickup[] = [];
   let s = 180;
   let id = 0;
   while (s < raceDistance - 80) {
-    const lateral = rng.range(-(TRACK.halfWidth - 1.6), TRACK.halfWidth - 1.6);
+    let lateral = rng.range(-(TRACK.halfWidth - 1.6), TRACK.halfWidth - 1.6);
+    // Not on the island in the middle of a roundabout.
+    if (track.ringAt(s)) {
+      lateral = clamp(lateral, 1.6 - track.edgeAt(s, -1), track.edgeAt(s, 1) - 1.6);
+    }
     items.push({ id: id++, s, lateral, type: rollType(rng), taken: false });
     s += rng.range(PICKUPS.spacing[0], PICKUPS.spacing[1]);
   }

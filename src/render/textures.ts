@@ -687,7 +687,7 @@ export function makeBarkTexture({ size = 256 } = {}): THREE.CanvasTexture {
 }
 
 /** City pavement: concrete slabs with joints, and a kerb along one edge. */
-export function makePavementTexture({ size = 512, slabs = 6 } = {}): THREE.CanvasTexture {
+export function makePavementTexture({ size = 512, slabs = 6, kerb = true } = {}): THREE.CanvasTexture {
   const c = canvas(size, size);
   const ctx = ctx2d(c);
   ctx.fillStyle = '#9a9791';
@@ -727,10 +727,12 @@ export function makePavementTexture({ size = 512, slabs = 6 } = {}): THREE.Canva
   ctx.globalAlpha = 1;
 
   // Kerb along the road edge (u = 0), lighter with a shadow line.
-  ctx.fillStyle = '#c8c5be';
-  ctx.fillRect(0, 0, size * 0.09, size);
-  ctx.fillStyle = '#5f5c57';
-  ctx.fillRect(size * 0.09, 0, size * 0.018, size);
+  if (kerb) {
+    ctx.fillStyle = '#c8c5be';
+    ctx.fillRect(0, 0, size * 0.09, size);
+    ctx.fillStyle = '#5f5c57';
+    ctx.fillRect(size * 0.09, 0, size * 0.018, size);
+  }
 
   grain(ctx, size, size, 18);
   return finish(c, { repeatX: 1, repeatY: 1, aniso: 8 });

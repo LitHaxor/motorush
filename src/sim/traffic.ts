@@ -69,6 +69,17 @@ export class TrafficSystem {
     for (const car of this.cars) this.respawn(car, playerS, true);
   }
 
+  /** Going round the far side of a roundabout, where nobody racing can be. */
+  isElsewhere(car: Car): boolean {
+    return car.dir === -1 && this.track.partedAt(car.s);
+  }
+
+  /** Metres of its own lane for each metre of `s`. */
+  private stretch(car: Car): number {
+    return car.dir === 1
+      ? this.track.stretch(car.s, car.lateral) : this.track.stretchAgainst(car.s, car.lateral);
+  }
+
   laneFor(dir: 1 | -1): number {
     // Lanes 0/1 carry oncoming traffic, 2/3 run with the player.
     const pool = dir === 1 ? [2, 3] : [0, 1];
@@ -341,7 +352,7 @@ export class TrafficSystem {
         if (Math.abs(other.lateral - car.lateral) > sideClearance(car, other)) continue;
         // Along the direction this car is travelling, and as the road runs in
         // this lane: round the inside of a bend it is shorter.
-        const ahead = (other.s - car.s) * car.dir * this.track.stretch(car.s, car.lateral);
+        const ahead = (other.s - car.s) * car.dir * this.stretch(car);
         // Whoever is behind is watching out for us, not the other way round. A
         // driver who stopped for them would stop them too, and so on back.
         if (ahead < 0 || (ahead === 0 && other.id > car.id)) continue;
@@ -365,7 +376,7 @@ export class TrafficSystem {
       }
       if (car.speed > cruise) car.speed = Math.max(cruise, car.speed - TRAFFIC.brakeDecel * dt);
 
-      car.s += (car.speed * car.dir * dt) / this.track.stretch(car.s, car.lateral);
+      car.s += (car.speed * car.dir * dt) / this.stretch(car);
       // Lazy lane drift so traffic does not look like it is on rails. The
       // lane itself moves outward where a median splits the carriageways.
       const lane = this.track.laneAt(TRACK.laneCentres[car.laneIndex], car.s);
@@ -438,8 +449,7 @@ export class TrafficSystem {
         // Resolve each pair once, from the trailing car's point of view.
         if (ahead <= 0) continue;
         if (Math.abs(other.lateral - car.lateral) > sideClearance(car, other)) continue;
-        const minGap = ((car.type.length + other.type.length) / 2 + 0.6)
-          / this.track.stretch(car.s, car.lateral);
+        const minGap = ((car.type.length + other.type.length) / 2 + 0.6) / this.stretch(car);
         if (ahead >= minGap) continue;
         car.s = other.s - car.dir * minGap;
         if (car.speed > other.speed) car.speed = other.speed;
@@ -478,7 +488,7 @@ export function collideWithTraffic(racers: readonly Racer[], traffic: TrafficSys
   for (const r of racers) {
     if (!isRiding(r)) continue;
     for (const car of traffic.cars) {
-      if (!car.active) continue;
+      if (!car.active || traffic.isElsewhere(car)) continue;
       const ds = (car.s - r.s) * traffic.track.stretch(car.s, car.lateral);
       const halfLen = car.type.length / 2 + BIKE_HALF.length;
       if (Math.abs(ds) > halfLen) continue;

@@ -2,6 +2,17 @@
 
 import { arcLength } from '../../src/sim/centreline';
 import type { RoadFeature } from '../../src/sim/features';
+import { ringArcs, ringSwing } from '../../src/sim/roundabout';
+
+/** A roundabout whose way in starts to bend at `enter`. */
+export function roundabout(enter: number, radius: number, turn: 0 | 1): RoadFeature {
+  const swing = ringSwing(radius);
+  const arcs = ringArcs(enter, radius, swing, turn);
+  return {
+    kind: 'roundabout', from: enter - 120, to: arcs[2]!.to + 95, at: (arcs[1]!.from + arcs[1]!.to) / 2,
+    turn, radius, biome: 'city', arcs, ring: { swing, way: turn, arms: [0, 1, 2, 3], centre: 0 },
+  };
+}
 
 /** A quarter turn of a known radius with its middle at `at`. */
 export function corner(at: number, radius: number, turn: 1 | -1): RoadFeature {

@@ -10,6 +10,8 @@ credited, and are, under Models; the rest do not, but deserve it anyway.
 | Asphalt (road surface)     | [Poly Haven — Asphalt Track](https://polyhaven.com/a/asphalt_track) | CC0 |
 | Gravel (shoulders)         | [Poly Haven — Bicolour Gravel](https://polyhaven.com/a/bicolour_gravel) | CC0 |
 | Rock (slopes, boulders)    | [Poly Haven — Marble Cliff 05](https://polyhaven.com/a/marble_cliff_05) | CC0 |
+| Concrete (kerbs, islands)  | [Poly Haven — Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) | CC0 |
+| Setts (islands)            | [Poly Haven — Cobblestone Floor 08](https://polyhaven.com/a/cobblestone_floor_08) | CC0 |
 | Turf (terrain)             | [Poly Haven — Leafy Grass](https://polyhaven.com/a/leafy_grass), [Withered Grass](https://polyhaven.com/a/withered_grass) | CC0 |
 | Skies                      | [Poly Haven](https://polyhaven.com) — Kloofendal 48d Partly Cloudy, Kloppenheim 06, Belfast Sunset, Kloofendal Overcast, Overcast Soil, Kloofendal Misty Morning (pure sky versions) | CC0 |
 | Trees and bushes           | [Poly Haven](https://polyhaven.com) — Fir Sapling Medium, Jacaranda Tree, Island Tree 01 and 02, Tree Small 02, Searsia Burchellii, Searsia Lucida | CC0 |
