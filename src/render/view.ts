@@ -34,6 +34,7 @@ import { wetness } from './bodywork';
 import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
+import { Director } from './cinema';
 import { Exhausts } from './exhaust';
 import { Crashes } from './physics/crashes';
 import { pitchAt } from './physics/place';
@@ -160,6 +161,9 @@ export function fovScaleFor(aspect: number): number {
   return Math.min(MAX_FOV_SCALE, Math.sqrt(REFERENCE_ASPECT / aspect));
 }
 
+/** As wide as this for its height, and the menu is down one side: see style.css. */
+const WIDE = 4 / 3;
+
 /** How much of the light of the sky reaches the ground. */
 const SKY_LIGHT = 0.65;
 /**
@@ -267,6 +271,7 @@ export class GameView {
   private readonly struggling = new Struggling();
   /** Whether somebody is racing on what is drawn. Loading and menus are not judged. */
   riding = false;
+  private director: Director | null = null;
   /** The browser has taken the graphics away, and nothing that is drawn will be seen. */
   blind = false;
   private losses = 0;
@@ -860,6 +865,7 @@ export class GameView {
     this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
+    if (this.director) this.line.mesh.visible = false;
 
     this.models.fleet.update(this.camera);
     sendShine();
@@ -938,7 +944,7 @@ export class GameView {
         updateNameTag(
           tag,
           Math.abs(r.s - this.world.localRacer.s),
-          !isMe && r.state !== 'down',
+          !isMe && r.state !== 'down' && !this.director,
         );
         tag.sprite.position.copy(bike.root.position);
         tag.sprite.position.y += TAG_HEIGHT;
@@ -1277,7 +1283,7 @@ export class GameView {
       }
       // Only animate the ones you can actually see.
       const ds = pickup.s - this.world.localRacer.s;
-      const visible = ds > -30 && ds < 320;
+      const visible = ds > -30 && ds < 320 && !this.director;
       rig.root.visible = visible;
       if (visible) {
         rig.spin.rotation.y += dt * 2.2;
@@ -1360,7 +1366,42 @@ export class GameView {
     }
   }
 
+  /**
+   * Film the ride rather than follow it, for the menu to be in front of. Whatever is
+   * there to help somebody ride is put away meanwhile.
+   */
+  setFilming(on: boolean): void {
+    if (on === (this.director !== null)) return;
+    this.director = on ? new Director() : null;
+    this.camera.fov = CAM.baseFov * this.fovScale;
+    this.shake.reset();
+    this.post.cut();
+  }
+
+  private film(director: Director, dt: number): void {
+    const p = this.world.localRacer;
+    const { s, lateral } = this.crashes?.seen(p) ?? p;
+    const { at, look, fov, cut } = director.film({ s, lateral, speed: p.speed, height: p.hop }, this.world.track, dt);
+    if (cut) this.post.cut();
+    this.camera.position.copy(at);
+    this.camera.lookAt(look);
+    this.camera.fov = fov * this.fovScale;
+    this.camera.updateProjectionMatrix();
+    // The menu has the left of a wide screen and the bottom of a tall one, so what is
+    // being filmed goes in the rest. Slid across, not turned to: nothing leans.
+    const [across, up] = this.camera.aspect >= WIDE ? [0.36, 0.04] : [0, 0.36];
+    const { projectionMatrix, projectionMatrixInverse } = this.camera;
+    projectionMatrix.elements[8] = -across;
+    projectionMatrix.elements[9] = -up;
+    projectionMatrixInverse.copy(projectionMatrix).invert();
+    this.surround();
+  }
+
   private updateCamera(dt: number, playerInput?: Readonly<RacerInput>): void {
+    if (this.director) {
+      this.film(this.director, dt);
+      return;
+    }
     const world = this.world;
     const p = world.localRacer;
     // Where they are drawn, which after a crash is not quite where they are.
@@ -1430,6 +1471,18 @@ export class GameView {
     this.camera.fov = damp(this.camera.fov, targetFov, 4, dt);
     this.camera.updateProjectionMatrix();
 
+    this.surround();
+
+    // Brake lights follow the player's actual input.
+    const playerRig = this.bikeRigs.get(p.id);
+    if (playerRig) {
+      const braking = (playerInput?.brake ?? 0) > 0.1;
+      playerRig.brakeLight.emissiveIntensity = braking ? 2.6 : 0.25;
+    }
+  }
+
+  /** Bring round the camera what goes with it, and leave out what is too far off to see. */
+  private surround(): void {
     // Sky and distant ridges ride along so they never gain parallax.
     this.sky.mesh.position.copy(this.camera.position);
     if (this.scenery) {
@@ -1437,13 +1490,6 @@ export class GameView {
       this.scenery.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
       this.road?.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
       this.features?.cull(this.camera.position.x, this.camera.position.z, this.cullRadius);
-    }
-
-    // Brake lights follow the player's actual input.
-    const playerRig = this.bikeRigs.get(p.id);
-    if (playerRig) {
-      const braking = (playerInput?.brake ?? 0) > 0.1;
-      playerRig.brakeLight.emissiveIntensity = braking ? 2.6 : 0.25;
     }
   }
 

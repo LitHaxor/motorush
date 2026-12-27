@@ -17,6 +17,7 @@ import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
 import { GRID_SLOTS, VersionMismatch } from './net/lobby';
 import { DIFFICULTY, RIVALS } from './sim/config';
+import { Intro } from './intro';
 import { GuestNews } from './net/guestnews';
 import {
   applyCars, applyPeds, applyPickups, applyRacers, reconcileLocalRacer,
@@ -237,8 +238,15 @@ class Game {
    */
   private worldRound: number | null = null;
 
+  /**
+   * The ride behind the menu. For anybody who has asked not to be shown things
+   * rushing past, there is the painting there always was.
+   */
+  private readonly films = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  private intro: Intro | null = this.films ? new Intro() : null;
+
   constructor(private readonly canvas: HTMLCanvasElement) {
-    this.world = new World({ seed: Game.newSeed(), difficulty: 'normal' });
+    this.world = this.intro?.world ?? new World({ seed: Game.newSeed(), difficulty: 'normal' });
     this.lastInput = this.input.sample();
     this.screens = new Screens({
       onStart: (opts) => void this.startRace(opts),
@@ -311,6 +319,7 @@ class Game {
     this.hud.enableTouch(this.input);
     this.mode = 'menu';
     this.screens.show('splash');
+    this.raiseCurtain();
     this.lastFrame = performance.now();
     this.rafId = requestAnimationFrame(this.frame);
 
@@ -582,6 +591,7 @@ class Game {
     this.hud.clearTransient();
     this.hud.setLink(null);
     this.drawRoom();
+    this.raiseCurtain();
   }
 
   private async leaveRoom(note = ''): Promise<void> {
@@ -592,6 +602,7 @@ class Game {
     this.mode = 'menu';
     this.screens.show('splash');
     this.screens.setOnlineNote(note);
+    this.raiseCurtain();
   }
 
   /** The flag dropped. Build the world on the room's seed and go. */
@@ -629,6 +640,9 @@ class Game {
       this.online = null;
     }
 
+    // Not before the wait: until this moment it is still the menu, and the menu
+    // would only put it straight back up.
+    this.dropCurtain();
     this.world = new World({
       // Every rider in a room must rebuild the identical track, so the seed
       // comes from the room rather than from this browser.
@@ -778,6 +792,39 @@ class Game {
     this.hud.setVisible(false);
     this.hud.clearTransient();
     this.screens.show('splash');
+    this.raiseCurtain();
+  }
+
+  /** Film a ride behind the menu, starting with whatever race was left there. */
+  private raiseCurtain(): void {
+    if (!this.films || !this.view) return;
+    this.view.setFilming(true);
+    this.screens.setFilm(true);
+    // The owner of a room is still running the race for whoever is out there, and
+    // that one is filmed as it is. See `playBehind` for when they are home.
+    if (this.servesOthers()) return;
+    this.intro ??= new Intro(this.world);
+    // It is nobody's race now. An owner who took it for the room's would go back to
+    // sending it to everybody.
+    this.worldRound = null;
+  }
+
+  private dropCurtain(): void {
+    this.intro = null;
+    this.view?.setFilming(false);
+    this.screens.setFilm(false);
+  }
+
+  /** Keep something going on behind the menus. */
+  private playBehind(dt: number): void {
+    if (!this.films) {
+      if (this.mode === 'menu') this.world.step(dt, NEUTRAL);
+      return;
+    }
+    if (!this.intro) this.raiseCurtain();
+    const events = this.intro?.step(dt);
+    // Sparks and falls, but nothing for the HUD to say or the speakers to play.
+    if (events?.length) this.view?.handleEvents(events);
   }
 
   private toggleMute(): void {
@@ -814,8 +861,10 @@ class Game {
         // simulating the moment it crossed the line took every other rider's
         // road away with it, and they simply stopped dead where they were.
         this.stepSimulation(dt, NEUTRAL, now);
-      } else if (this.mode === 'menu' || this.mode === 'over') {
-        // Keep the scene alive behind the menus and end screens.
+      } else if (this.mode === 'menu' || this.mode === 'lobby') {
+        this.playBehind(dt);
+      } else if (this.mode === 'over') {
+        // Keep the scene alive behind the end screens.
         this.world.step(dt, NEUTRAL);
       }
 
@@ -840,14 +889,16 @@ class Game {
 
     const cop = this.world.cop;
     const me = this.world.localRacer;
+    // Nobody asked to hear the one behind the menu.
+    const heard = this.intro === null;
     this.audio.update(
-      me.speed,
-      input.throttle,
+      heard ? me.speed : 0,
+      heard ? input.throttle : 0,
       isRiding(me),
-      cop ? Math.abs(me.s - cop.s) : null,
-      isBoosting(me) && this.mode !== 'paused',
+      heard && cop ? Math.abs(me.s - cop.s) : null,
+      heard && isBoosting(me) && this.mode !== 'paused',
     );
-    this.view?.exhausts.hear(this.onBang);
+    if (heard) this.view?.exhausts.hear(this.onBang);
   };
 
   /**

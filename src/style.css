@@ -478,6 +478,54 @@ button { font-family: inherit; cursor: pointer; }
 .screen--splash.has-art .splash { padding-bottom: 2vh; }
 .screen.has-art .verdict { margin-top: auto; }
 
+/* A ride on film behind the menu, instead of the painting. A fifth of the way to
+   frosted glass: soft enough to read a menu over, and still plainly a race. */
+body.is-film { --frosted: 20px; }
+body.is-film #stage {
+  filter: blur(calc(var(--frosted) * 0.2)) saturate(1.06);
+  /* The blur fades the edges, so they are put out of sight. */
+  transform: scale(1.02);
+}
+body.is-film .art--splash {
+  /* The other screens frost whatever is behind them. This one is there to be seen. */
+  background-color: transparent;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  background-size: cover;
+  background-position: center;
+  background-image:
+    radial-gradient(ellipse 46% 52% at 50% 72%, rgba(6,5,12,0.62) 0%, rgba(6,5,12,0) 100%),
+    linear-gradient(180deg, rgba(8,6,14,0.38) 0%, rgba(8,6,14,0.02) 30%, rgba(8,6,14,0.06) 60%, rgba(6,4,11,0.58) 100%);
+}
+/* The painting carried the title, so here it is again. */
+body.is-film .screen--splash .splash {
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-height: min(100%, 940px);
+}
+body.is-film .screen--splash .logo { display: flex; font-size: clamp(28px, 9.4vmin, 60px); margin-top: 1.5vh; }
+/* A phone on its side has no height to spare: the name goes beside the menu. */
+@media (max-height: 520px) and (min-aspect-ratio: 4/3) {
+  body.is-film .screen--splash .splash {
+    flex-direction: row-reverse; align-items: flex-start; gap: 24px; width: 100%; max-width: none;
+  }
+  body.is-film .screen--splash .logo { font-size: 26px; flex: 1; margin-top: 4px; }
+  body.is-film .screen--splash .menu,
+  body.is-film .screen--splash .controls-card { width: min(440px, 56vw); margin-inline: 0; }
+}
+/* Down the left, with the ride in the rest of the picture. The camera frames whoever
+   it is filming to the right by the same rule: see `film` in view.ts. */
+@media (min-width: 900px) and (min-aspect-ratio: 4/3) {
+  body.is-film .screen--splash { justify-content: flex-start; padding-left: clamp(28px, 6vw, 120px); }
+  body.is-film .screen--splash .splash { width: min(600px, 44vw); }
+  body.is-film .screen--splash .menu,
+  body.is-film .screen--splash .controls-card { width: min(520px, 100%); }
+  body.is-film .screen--splash .logo { justify-content: flex-start; }
+  body.is-film .screen--splash.art--splash {
+    background-image:
+      linear-gradient(90deg, rgba(6,5,12,0.80) 0%, rgba(6,5,12,0.58) 34%, rgba(6,5,12,0.08) 62%, rgba(6,5,12,0) 100%),
+      linear-gradient(180deg, rgba(8,6,14,0.22) 0%, rgba(8,6,14,0) 30%, rgba(8,6,14,0) 70%, rgba(6,4,11,0.40) 100%);
+  }
+}
+
 /* --- loading --- */
 .loader { text-align: center; }
 .loader__mark {

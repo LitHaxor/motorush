@@ -806,6 +806,11 @@ export class Post {
     this.fresh = true;
   }
 
+  /** The next picture has nothing to do with the last: do not blur or average across the two. */
+  cut(): void {
+    this.wasEye.set(Infinity, 0, 0);
+  }
+
   /** In real pixels. */
   setSize(width: number, height: number): void {
     const halfW = Math.max(1, Math.floor(width / 2));

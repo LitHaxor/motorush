@@ -428,6 +428,11 @@ export class Screens {
     }
   }
 
+  /** Whether there is a ride on film behind the menu, in place of the painting. */
+  setFilm(on: boolean): void {
+    document.body.classList.toggle('is-film', on);
+  }
+
   hideAll(): void {
     this.current = null;
     for (const id of Object.values(SCREEN_IDS)) $(id).hidden = true;
