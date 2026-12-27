@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import type { Between } from '../between';
 import type { Track } from '../sim/track';
 import type { World } from '../sim/world';
-import type { Car, Racer, RacerInput, SimEvent } from '../sim/types';
+import type { Car, EndReason, Racer, RacerInput, SimEvent } from '../sim/types';
 import { clamp, damp, makeRng } from '../sim/mathx';
 import { BIKE, COMBAT } from '../sim/config';
 import { swingProgress } from '../sim/combat';
@@ -35,7 +35,8 @@ import { wetness } from './bodywork';
 import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
-import { AFTERMATH, Aftermath, slowness, type Stage } from './aftermath';
+import { AFTERMATH, Aftermath, type Stage } from './aftermath';
+import { Arrest, type Ending, Flag } from './endings';
 import { Director } from './cinema';
 import { Exhausts } from './exhaust';
 import { Crashes } from './physics/crashes';
@@ -88,6 +89,8 @@ interface CrashFx {
   /** Where across the road they were, and how far round from straight along it they point. */
   lateral: number;
   yaw: number;
+  /** How far off the bars their hands are, 0..1. */
+  arms: number;
   runPhase: number;
 }
 
@@ -250,7 +253,10 @@ export class GameView {
   /** How far the camera has gone over with the bike, in radians. */
   private tilt = 0;
   private readonly steady = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  private aftermath: Aftermath | null = null;
+  private ending: { how: EndReason; shot: Ending } | null = null;
+  private readonly cast = { body: new THREE.Vector3(), bike: new THREE.Vector3(), cop: new THREE.Vector3() };
+  /** When there was last something thrown for the winner. */
+  private flung = 0;
   /** Whether the tank has gone up yet, once. */
   private blown = false;
   private burning = false;
@@ -896,7 +902,7 @@ export class GameView {
     this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
-    if (this.director || this.aftermath) this.line.mesh.visible = false;
+    if (this.director || this.ending) this.line.mesh.visible = false;
 
     this.models.fleet.update(this.camera);
     sendShine();
@@ -941,7 +947,7 @@ export class GameView {
         rider.root.position.copy(bike.seatOffset);
 
         this.ragdolls.set(r.id, new Ragdoll());
-        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0, hop: 0, nose: 0, speed: r.speed, surge: 0, lateral: r.lateral, yaw: 0 });
+        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0, hop: 0, nose: 0, speed: r.speed, surge: 0, lateral: r.lateral, yaw: 0, arms: 0 });
 
         // Hung off the root rather than the chassis so the name stays upright
         // while the bike leans and cartwheels underneath it.
@@ -975,7 +981,7 @@ export class GameView {
         updateNameTag(
           tag,
           Math.abs(r.s - this.world.localRacer.s),
-          !isMe && r.state !== 'down' && !this.director && !this.aftermath,
+          !isMe && r.state !== 'down' && !this.director && !this.ending,
         );
         tag.sprite.position.copy(bike.root.position);
         tag.sprite.position.y += TAG_HEIGHT;
@@ -1136,7 +1142,12 @@ export class GameView {
 
       const speedNorm = clamp(r.speed / BIKE.maxSpeed, 0, 1);
       const braking = r.id === this.world.localRacer.id ? this.playerBrake : 0;
+      // Spread wide for having won it, and up for the police.
+      const free = (r.state === 'finished' && r.place === 1 && r.speed > 3) || (r.state === 'busted' && r.kind !== 'cop');
+      fx.arms = damp(fx.arms, free ? 1 : 0, 9, dt);
       poseRiding(rider.skeleton, {
+        arms: fx.arms,
+        raised: r.state === 'busted' ? 1 : 0,
         tuck: speedNorm * speedNorm,
         lean: clamp(r.lean / BIKE.leanMax, -1, 1),
         brake: braking,
@@ -1344,7 +1355,7 @@ export class GameView {
       }
       // Only animate the ones you can actually see.
       const ds = pickup.s - this.world.localRacer.s;
-      const visible = ds > -30 && ds < 320 && !this.director && !this.aftermath;
+      const visible = ds > -30 && ds < 320 && !this.director && !this.ending;
       rig.root.visible = visible;
       if (visible) {
         rig.spin.rotation.y += dt * 2.2;
@@ -1440,44 +1451,66 @@ export class GameView {
   }
 
   /**
-   * Leave the chase for the last look at whoever this screen belongs to. Whatever is
-   * there to help somebody ride is put away, as it is for the menu's film.
+   * Leave the chase for the last look at whoever this screen belongs to, by how it ended
+   * for them. Whatever is there to help somebody ride is put away, as it is for the
+   * menu's film.
    */
-  setMourning(on: boolean): void {
-    if (on === (this.aftermath !== null)) return;
-    this.aftermath = on ? new Aftermath(this.camera.position.clone()) : null;
+  setEnding(how: EndReason | null): void {
+    const kind = this.ending?.how ?? null;
+    if (how === kind) return;
+    const eye = this.camera.position.clone();
+    this.ending = how && { how, shot: how === 'wasted' ? new Aftermath(eye) : how === 'busted' ? new Arrest(eye) : new Flag(eye) };
     this.blown = false;
+    this.flung = 0;
     this.camera.fov = CAM.baseFov * this.fovScale;
+    // A new shot, and not the end of the last one.
+    if (how === 'busted') this.post.cut();
+  }
+
+  /** Where on the road whoever this screen belongs to has got to, on or off their bike. */
+  whereabouts(): { s: number; lateral: number } {
+    const { localRacer: me, track } = this.world;
+    const body = this.crashes?.thrown(me, this.tmpVec);
+    return body ? { ...locate(track, body.x, body.z, me.s) } : { s: me.s, lateral: me.lateral };
   }
 
   /** How far the last look has got, if there is one. */
-  get mourning(): Stage | null {
-    return this.aftermath?.stage ?? null;
+  get endingStage(): Stage | null {
+    return this.ending?.shot.stage ?? null;
   }
 
   /** How fast the world should be going by, for the film's sake. */
   get pace(): number {
-    return this.aftermath ? slowness(this.aftermath.seconds) : 1;
+    return this.ending?.shot.pace ?? 1;
   }
 
-  private mourn(aftermath: Aftermath, dt: number): void {
+  private filmEnding({ how, shot }: { how: EndReason; shot: Ending }, dt: number): void {
     const me = this.world.localRacer;
     const { track } = this.world;
     const rider = this.riderRigs.get(me.id);
     const wreck = this.bikeRigs.get(me.id);
     if (!rider || !wreck) return;
-    const body = this.crashes?.thrown(me, this.tmpVec) ?? rider.root.getWorldPosition(this.tmpVec);
-    const bike = wreck.chassis.getWorldPosition(this.tmpVec2);
-    const isOpen = (x: number, z: number): boolean => {
-      const { s, lateral } = locate(track, x, z, me.s);
-      return lateral < track.limitAt(s, 1) - 0.3 && -lateral < track.limitAt(s, -1) - 0.3;
-    };
-    const { at, look } = aftermath.film(body, bike, isOpen, this.realTime);
-    this.exhausts.followBlaze(bike, dt);
-    if (!this.blown && aftermath.seconds > AFTERMATH.blast) {
-      this.blown = true;
-      this.exhausts.blast(bike, this.particles);
-      this.shake.add(0.8);
+    const { body, bike, cop } = this.cast;
+    if (!this.crashes?.thrown(me, body)) rider.root.getWorldPosition(body);
+    wreck.chassis.getWorldPosition(bike);
+    const law = this.world.cop && this.bikeRigs.get(this.world.cop.id);
+    if (law) law.chassis.getWorldPosition(cop);
+    const { at, look } = shot.film({ body, bike, cop: law ? cop : null, isOpen: this.isOpen, ahead: this.ahead }, this.realTime);
+    if (how === 'wasted') {
+      this.exhausts.followBlaze(bike, dt);
+      if (!this.blown && shot.seconds > AFTERMATH.blast) {
+        this.blown = true;
+        this.exhausts.blast(bike, this.particles);
+        this.shake.add(0.8);
+      }
+    }
+    // Something for the winner, off both ends of the banner.
+    if (how === 'finished' && me.place === 1 && shot.seconds < 3 && shot.seconds > this.flung) {
+      this.flung = shot.seconds + 0.11;
+      for (const side of [-1, 1]) {
+        const p = track.toWorld(this.world.raceDistance, side * (track.edgeAt(this.world.raceDistance, side) - 0.5), this.tmpSample);
+        this.particles.sparks(this.tmpVec.set(p.x, p.y + 4.4, p.z), 26, [0xffc23d, 0xff6a2a, 0xffe9a8][Math.floor(Math.random() * 3)]);
+      }
     }
     this.camera.position.copy(at).add(this.shake.offset(this.tmpVec));
     this.camera.lookAt(look);
@@ -1486,6 +1519,21 @@ export class GameView {
     this.camera.updateProjectionMatrix();
     this.surround();
   }
+
+  /** Whether there is only road here, and nothing to put a camera behind. */
+  private readonly isOpen = (x: number, z: number): boolean => {
+    const { track, localRacer } = this.world;
+    const { s, lateral } = locate(track, x, z, localRacer.s);
+    return lateral < track.limitAt(s, 1) - 0.3 && -lateral < track.limitAt(s, -1) - 0.3;
+  };
+
+  /** So far along the road from whoever this screen belongs to. */
+  private readonly ahead = (along: number, across: number, up: number, out: THREE.Vector3): THREE.Vector3 => {
+    const { track, localRacer: me } = this.world;
+    const s = me.s + along;
+    const p = track.toWorld(s, clamp(me.lateral + across, 0.4 - track.limitAt(s, -1), track.limitAt(s, 1) - 0.4), this.tmpSample);
+    return out.set(p.x, p.y + up, p.z);
+  };
 
   /** On to another scene of the menu's film, with nothing left over from the last. */
   beginScene(angles: readonly string[], weather: WeatherKind): void {
@@ -1543,8 +1591,8 @@ export class GameView {
   }
 
   private updateCamera(dt: number, playerInput?: Readonly<RacerInput>): void {
-    if (this.aftermath) {
-      this.mourn(this.aftermath, dt);
+    if (this.ending) {
+      this.filmEnding(this.ending, dt);
       return;
     }
     if (this.director) {

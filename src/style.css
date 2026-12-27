@@ -726,11 +726,35 @@ body.is-wasted #stage { filter: saturate(0.12) contrast(1.1) brightness(0.96); t
 .epitaph[hidden] { display: none; }
 .epitaph__word {
   font-family: var(--display); font-size: clamp(56px, 13vw, 170px); line-height: 1; letter-spacing: 0.02em;
-  color: var(--danger); text-shadow: 0 0 60px rgba(255,45,61,0.55), 0 5px 0 rgba(0,0,0,0.5);
+  color: var(--ink); text-shadow: 0 5px 0 rgba(0,0,0,0.5);
   animation: slam 0.45s cubic-bezier(0.2, 1.2, 0.3, 1) both;
 }
 @keyframes slam { from { transform: scale(2.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-body.is-wasted .art--wasted {
+/* Red from one side and blue from the other, as it is with them parked next to you. */
+body.is-busted #stage { filter: saturate(0.75) contrast(1.06); transition: filter 1s ease; }
+.epitaph__word--wasted { color: var(--danger); text-shadow: 0 0 60px rgba(255,45,61,0.55), 0 5px 0 rgba(0,0,0,0.5); }
+.epitaph__word--busted { color: var(--cool); text-shadow: 0 0 60px rgba(58,168,255,0.6), 0 5px 0 rgba(0,0,0,0.5); }
+.epitaph__word--win { color: var(--hot-2); text-shadow: 0 0 70px rgba(255,176,32,0.7), 0 5px 0 rgba(0,0,0,0.5); }
+.screens::before {
+  content: ''; position: absolute; inset: 0; opacity: 0;
+  background:
+    radial-gradient(ellipse 60% 90% at 0% 60%, rgba(255,30,40,0.5), transparent 70%),
+    radial-gradient(ellipse 60% 90% at 100% 60%, rgba(40,90,255,0.55), transparent 70%);
+  background-size: 200% 100%;
+}
+body.is-busted .screens::before { animation: beacons 0.72s steps(1) 8; }
+@keyframes beacons {
+  0% { opacity: 0.75; background-position: 0% 0; }
+  25% { opacity: 0.15; background-position: 0% 0; }
+  50% { opacity: 0.75; background-position: 100% 0; }
+  75% { opacity: 0.15; background-position: 100% 0; }
+}
+/* The board over the end of the film, whichever it was: the picture stays, and so does
+   the word, which the paintings used to carry. */
+body.is-busted .screen.has-art .verdict__stamp, body.is-finished .screen.has-art .verdict__stamp { display: block; }
+body.is-busted .screen.has-art .verdict, body.is-finished .screen.has-art .verdict { margin-top: 0; }
+body.is-wasted .art--wasted, body.is-busted .art--busted, body.is-finished .screen--finish {
+  background-size: cover;
   background-image: radial-gradient(ellipse at center, rgba(8,6,12,0.82) 0%, rgba(8,6,12,0.62) 55%, rgba(8,6,12,0.78) 100%);
   background-color: transparent;
   -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);

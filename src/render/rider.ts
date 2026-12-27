@@ -61,6 +61,9 @@ export interface RidingPose {
   swing: number;
   /** How far the bars are turned, radians, so the hands go with them. */
   steer?: number;
+  /** 0..1 off the bars altogether: spread wide, or `raised` 0..1 of the way over their head. */
+  arms?: number;
+  raised?: number;
 }
 
 const X = new THREE.Vector3(1, 0, 0);
@@ -121,7 +124,9 @@ const CROUCH = 0.62;
 
 /** Write the riding pose into `out`, in the space of the seat. */
 export function poseRiding(out: Skeleton, p: RidingPose): Skeleton {
-  const tuck = clamp(p.tuck - p.brake * 1.3, -0.75, 1);
+  const free = p.arms ?? 0;
+  // Nobody lets go of the bars lying on the tank.
+  const tuck = clamp(p.tuck - p.brake * 1.3, -0.75, 1) * (1 - free) - 0.75 * free;
   const down = Math.max(0, tuck);
   const shift = p.lean;
   const swinging = p.swing > 0 && p.swingDir !== 0;
@@ -155,6 +160,11 @@ export function poseRiding(out: Skeleton, p: RidingPose): Skeleton {
       W.copy(shoulder).add(V.set(side * 0.6, 0.03, -0.16));
       hand.multiplyScalar((1 - thrown) ** 2).addScaledVector(U, 2 * thrown * (1 - thrown))
         .addScaledVector(W, thrown * thrown);
+    }
+    if (free > 0) {
+      const up = p.raised ?? 0;
+      const shoulder = out[J[ARM[side][0]]];
+      hand.lerp(U.copy(shoulder).add(V.set(side * (0.56 - 0.3 * up), 0.07 + 0.43 * up, 0.04 - 0.08 * up)), free);
     }
     // Elbows out and down, tucked in a little as they get behind the screen.
     reach(out, ARM[side], U.set(side * (0.95 - down * 0.25), -0.7, 0.25));
@@ -399,6 +409,15 @@ export function createRiderRig(colour: number, accent = 0xf0f0ea, kind = 'rival'
       helmetTex.dispose();
     },
   };
+}
+
+/** Both hands where they can be seen, for somebody already on their feet. */
+export function surrender(out: Skeleton): Skeleton {
+  for (const side of [-1, 1] as const) {
+    out[J[ARM[side][2]]].copy(out[J[ARM[side][0]]]).add(V.set(side * 0.2, 0.42, 0));
+    reach(out, ARM[side], U.set(side, 0, 0.1));
+  }
+  return out;
 }
 
 /**

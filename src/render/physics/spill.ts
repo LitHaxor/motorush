@@ -11,7 +11,7 @@ import type { Racer } from '../../sim/types';
 import type { BikeRig } from '../bikemesh';
 import { GRAVITY } from './bodies';
 import { GRIP } from '../fit';
-import { J, makeSkeleton, poseRiding, type RiderRig, type Skeleton } from '../rider';
+import { J, makeSkeleton, poseRiding, surrender, type RiderRig, type Skeleton } from '../rider';
 import { CRASH } from '../../sim/config';
 import { STEP } from './engine';
 import {
@@ -455,11 +455,11 @@ export class Spill {
   /** Seconds left of getting over whatever it is they are getting over. */
   private over = 0;
 
-  /** Nicked: on their feet, going nowhere. */
+  /** Nicked: on their feet, going nowhere, with their hands up. */
   private wait(r: Racer, dt: number): void {
     this.pace = damp(this.pace, 0, 8, dt);
     this.stand(r, dt);
-    poseStance(target, STANDING);
+    surrender(poseStance(target, STANDING));
     this.toWorld(target);
     blendPose(this.pose, this.pose, target, 1 - Math.exp(-8 * dt));
     this.pose[J.pelvis].copy(target[J.pelvis]);
