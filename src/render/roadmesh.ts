@@ -2,7 +2,6 @@
 // as ribbons that follow the centreline so they hug every crest and corner.
 
 import * as THREE from 'three';
-import { CITY, TRACK } from '../sim/config';
 import { ROUNDABOUT } from '../sim/roundabout';
 import type { Track } from '../sim/track';
 import type { SkyPreset } from './palette';
@@ -149,6 +148,10 @@ export const vergeless = (track: Track, sign: number): { from: number; to: numbe
     return { from: j.feature.at - half, to: j.feature.at + half };
   }),
 ];
+
+/** Cities and villages, where there are kerbs and walls and no crash barrier. */
+export const streets = (biomes: readonly BiomeSegment[]): { from: number; to: number }[] =>
+  biomes.filter((b) => b.kind === 'city' || b.kind === 'village');
 
 /** What the road and its verges are made of, for whatever else is built of the same. */
 export interface RoadMaterials {
@@ -426,7 +429,8 @@ export function buildRoad(
     side: THREE.DoubleSide,
   });
   for (const sign of [-1, 1]) {
-    for (const { from, to } of between(-START_RUNUP, track.length, vergeless(track, sign))) {
+    const none = [...vergeless(track, sign), ...streets(biomes)];
+    for (const { from, to } of between(-START_RUNUP, track.length, none)) {
       const geo = railGeometry(track, (s) => sign * track.limitAt(s, sign), 0.42, 0.95, SPLIT_STEP, from, to);
       const rail = new THREE.Mesh(geo, railMat);
       // The posts cast; the rail does not. It has no thickness, so what it throws
@@ -460,122 +464,6 @@ export function buildRoad(
     cull: cullByDistance(land),
     dispose() {
       for (const d of disposables) d.dispose();
-    },
-  };
-}
-
-/** How far a pavement stands above the road. */
-const KERB = 0.16;
-
-/** How far up a pavement somebody at this place is standing, so their feet are on it. */
-export function kerbHeight(track: Track, biomes: readonly BiomeSegment[]): (s: number, lateral: number) => number {
-  const cities = biomes.filter((b) => b.kind === 'city');
-  // Stepped up over a stride, or everybody crossing the road would twitch.
-  const step = (past: number): number => KERB * Math.min(1, Math.max(0, past / 0.35 + 0.5));
-  return (s, lateral) => {
-    if (!cities.some((c) => s >= c.from - 20 && s <= c.to + 20)) return 0;
-    const out = Math.abs(lateral);
-    const median = track.medianAt(s);
-    const island = median >= CITY.islandMinHalfWidth && out > median - CITY.islandPavement ? step(median - out) : 0;
-    return Math.max(island, step(out - track.edgeAt(s)));
-  };
-}
-
-/**
- * Raised concrete pavement through the city sections, with a kerb along the
- * road edge. Grass verges beside city blocks look like a park; pavement is
- * what makes a street read as a street.
- */
-export function buildPavements(
-  track: Track,
-  biomes: readonly BiomeSegment[],
-): { group: THREE.Group; dispose(): void } {
-  const group = new THREE.Group();
-  group.name = 'pavements';
-  const cities = biomes.filter((b) => b.kind === 'city');
-  if (!cities.length) return { group, dispose() {} };
-
-  const tex = makePavementTexture();
-  tex.repeat.set(1, 1);
-  const material = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0.02 });
-  const geos: THREE.BufferGeometry[] = [];
-  // Out to the building line, so no grass shows between the two.
-  const WIDTH = CITY.pavementWidth - 0.05;
-
-  /**
-   * Where a city street is also a divided one.
-   *
-   * These stretches get a second pair of pavements facing the island, so each
-   * carriageway reads as a street in its own right rather than one road with a
-   * lawn up the middle.
-   */
-  const islands: Array<{ from: number; to: number }> = [];
-  for (const seg of cities) {
-    for (const d of track.divided) {
-      const from = Math.max(seg.from, d.from);
-      const to = Math.min(seg.to, d.to);
-      if (to - from > 40 && track.medianAt((from + to) / 2) >= CITY.islandMinHalfWidth) {
-        islands.push({ from, to });
-      }
-    }
-  }
-
-  for (const seg of cities) {
-    const start = Math.max(0, seg.from - 20);
-    const end = Math.min(track.length, seg.to + 20);
-    for (const sign of [-1, 1]) {
-      // Starts at the kerb, where the gravel shoulder would otherwise be.
-      const inner = (s: number) => sign * (track.edgeAt(s, sign) + 0.05);
-      const outer = (s: number) => sign * (track.edgeAt(s, sign) + CITY.pavementWidth);
-      const bands: Band[] = sign < 0
-        ? [{ lateral: outer, u: 1 }, { lateral: inner, u: 0 }]
-        : [{ lateral: inner, u: 0 }, { lateral: outer, u: 1 }];
-      for (const { from, to } of between(start, end, vergeless(track, sign))) {
-        const geo = ribbonGeometry(
-          track, withKerbFaces(bands, -(KERB + 0.03)), WIDTH, () => KERB, 2, from, to,
-        );
-        const mesh = new THREE.Mesh(geo, material);
-        mesh.receiveShadow = true;
-        mesh.name = 'pavement';
-        group.add(mesh);
-        geos.push(geo);
-      }
-    }
-  }
-
-  // Kerb and pavement along the island, facing each carriageway.
-  for (const seg of islands) {
-    for (const sign of [-1, 1]) {
-      const outer = (s: number) => sign * track.medianAt(s);
-      const inner = (s: number) => sign * Math.max(0, track.medianAt(s) - CITY.islandPavement);
-      // Band order flips with the side so the winding stays consistent and
-      // neither pavement ends up facing away from the camera.
-      const bands: Band[] = sign < 0
-        ? [{ lateral: inner, u: 1 }, { lateral: outer, u: 0 }]
-        : [{ lateral: outer, u: 0 }, { lateral: inner, u: 1 }];
-      const geo = ribbonGeometry(
-        track,
-        withKerbFaces(bands, -(KERB + 0.03)),
-        CITY.islandPavement,
-        () => KERB,
-        2,
-        seg.from,
-        seg.to,
-      );
-      const mesh = new THREE.Mesh(geo, material);
-      mesh.receiveShadow = true;
-      mesh.name = 'pavement-island';
-      group.add(mesh);
-      geos.push(geo);
-    }
-  }
-
-  return {
-    group,
-    dispose() {
-      for (const g of geos) g.dispose();
-      material.dispose();
-      tex.dispose();
     },
   };
 }

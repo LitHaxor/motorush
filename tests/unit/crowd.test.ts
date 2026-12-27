@@ -4,8 +4,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { moveFor, rateOf } from '../../src/render/crowd';
-import { kerbHeight } from '../../src/render/roadmesh';
-import { World } from '../../src/sim/world';
 import { PED, type Pedestrian } from '../../src/sim/pedestrians';
 
 const ped = (p: Partial<Pedestrian>): Pedestrian => ({ id: 1, kind: 'walker', state: 'strolling', speed: 1, ...p }) as Pedestrian;
@@ -75,27 +73,6 @@ describe('the files behind it', () => {
       expect(triangles('person_far1'), f).toBeLessThan(1400);
       expect(g.asset.copyright).toMatch(/Microsoft.*MIT/);
       expect(['male', 'female']).toContain(g.scenes[0].extras.build);
-    }
-  });
-});
-
-describe('kerbs', () => {
-  it('stands people on the pavement in town and on the road elsewhere', () => {
-    const world = new World({ seed: 1 });
-    const city = world.biomes.find((b) => b.kind === 'city')!;
-    const floor = kerbHeight(world.track, world.biomes);
-    const s = (city.from + city.to) / 2;
-    const edge = world.track.edgeAt(s);
-    expect(floor(s, edge + 3)).toBeCloseTo(0.16);
-    expect(floor(s, -edge - 3)).toBeCloseTo(0.16);
-    expect(floor(s, (edge + world.track.medianAt(s)) / 2)).toBe(0);
-    expect(floor(city.from - 200, edge + 3)).toBe(0);
-    // No step in it anywhere as somebody crosses over.
-    let last = floor(s, -edge - 4);
-    for (let x = -edge - 4; x < edge + 4; x += 0.02) {
-      const h = floor(s, x);
-      expect(Math.abs(h - last)).toBeLessThan(0.02);
-      last = h;
     }
   });
 });

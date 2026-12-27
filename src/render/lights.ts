@@ -15,7 +15,7 @@ import type { SkyPreset } from './palette';
 
 /** How far off a street lamp is worth a real light, in metres. */
 export const LAMP_REACH = 170;
-const LAMP_POWER = 520;
+export const LAMP_POWER = 520;
 
 export class LampPool {
   readonly lights: { position: THREE.Vector3; intensity: number }[];
@@ -25,12 +25,16 @@ export class LampPool {
     this.lights = Array.from({ length: count }, () => ({ position: new THREE.Vector3(), intensity: 0 }));
   }
 
-  /** `night` is how much they are needed, 0 by day. */
-  update(at: THREE.Vector3, night: number): void {
+  /**
+   * `night` is how much they are needed, 0 by day. `ahead` is the way you are
+   * looking: a lamp you have passed lights nothing you can see.
+   */
+  update(at: THREE.Vector3, night: number, ahead?: THREE.Vector3): void {
     const { nearest, lights } = this;
     nearest.length = 0;
     for (const lamp of this.lamps) {
-      const gap = lamp.distanceTo(at);
+      const passed = ahead ? Math.max(0, (at.x - lamp.x) * ahead.x + (at.z - lamp.z) * ahead.z - 6) : 0;
+      const gap = lamp.distanceTo(at) + passed * 4;
       if (gap < LAMP_REACH) nearest.push({ lamp, gap });
     }
     nearest.sort((a, b) => a.gap - b.gap);
@@ -114,13 +118,18 @@ export class Lights {
     return size;
   }
 
+  /** The street lamps that are lit for real, and how brightly. */
+  get lampLights(): readonly { position: THREE.Vector3; intensity: number }[] {
+    return this.pool.lights;
+  }
+
   /** `braking` is the player's own, which nobody else is told. */
   update(
     bikes: Iterable<[number, BikeRig]>, cars: Iterable<CarRig>, mine: number, braking: number, camera: THREE.Camera,
   ): void {
     const eye = camera.position;
     this.beams.count = 0;
-    this.pool.update(eye, this.night);
+    this.pool.update(eye, this.night, camera.getWorldDirection(this.toward));
 
     const { shining } = this;
     shining.length = 0;

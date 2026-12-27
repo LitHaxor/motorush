@@ -1,7 +1,6 @@
 # Credits
 
-MotoRush uses CC0, CC-BY and MIT assets. The CC-BY and MIT ones ask to be
-credited, and are, under Models; the rest do not, but deserve it anyway.
+MotoRush uses CC0, CC-BY and MIT assets; the licence is beside each one.
 
 ## Textures
 
@@ -17,19 +16,20 @@ credited, and are, under Models; the rest do not, but deserve it anyway.
 | Trees and bushes           | [Poly Haven](https://polyhaven.com) — Fir Sapling Medium, Jacaranda Tree, Island Tree 01 and 02, Tree Small 02, Searsia Burchellii, Searsia Lucida | CC0 |
 | Conifer branches (trees)   | [ambientCG — LeafSet019](https://ambientcg.com/view?id=LeafSet019) | CC0 |
 | Broadleaf leaves (trees)   | [ambientCG — LeafSet005](https://ambientcg.com/view?id=LeafSet005) | CC0 |
-| City facade (brick)        | [ambientCG — Facade018A](https://ambientcg.com/view?id=Facade018A) | CC0 |
-| City facade (office block) | [ambientCG — Facade019A](https://ambientcg.com/view?id=Facade019A) | CC0 |
-| City facade (glass tower)  | [ambientCG — Facade006](https://ambientcg.com/view?id=Facade006) | CC0 |
+| Walls, roofs, paving       | [Poly Haven](https://polyhaven.com) — see below | CC0 |
+| Rooms behind the windows   | [Poly Haven](https://polyhaven.com) — see below | CC0 |
 
-### City buildings
+### Towns
 
-The buildings wear photographed fronts, tiled by scaling each box's UVs rather
-than the texture, so all five prototypes share one image while carrying their
-own number of storeys. Lights in the windows are a separate emissive map
-generated to the same grid as the photograph (`makeWindowLightsTexture`), which
-is what keeps a lit room behind the glass rather than a glow on the brickwork.
-Colour is kept at 1K and the normal and roughness maps at 512: surface detail
-on a building two hundred metres away is not worth six megabytes on a phone.
+Packed by `tools/town/skins.mjs`. All of it is Poly Haven's and CC0.
+
+- **Walls, roofs and paving:** [red_brick](https://polyhaven.com/a/red_brick), [red_bricks_04](https://polyhaven.com/a/red_bricks_04), [whitewashed_brick](https://polyhaven.com/a/whitewashed_brick), [sandstone_blocks_08](https://polyhaven.com/a/sandstone_blocks_08), [white_plaster_02](https://polyhaven.com/a/white_plaster_02), [concrete_wall_008](https://polyhaven.com/a/concrete_wall_008), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet), [weathered_planks](https://polyhaven.com/a/weathered_planks), [dark_wooden_planks](https://polyhaven.com/a/dark_wooden_planks), [stone_wall_04](https://polyhaven.com/a/stone_wall_04), [roof_slates_03](https://polyhaven.com/a/roof_slates_03), [clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02), [reed_roof_04](https://polyhaven.com/a/reed_roof_04), [concrete_pavement_02](https://polyhaven.com/a/concrete_pavement_02), [cobblestone_square](https://polyhaven.com/a/cobblestone_square), [asphalt_02](https://polyhaven.com/a/asphalt_02), [stony_dirt_path](https://polyhaven.com/a/stony_dirt_path), [concrete_floor_worn_001](https://polyhaven.com/a/concrete_floor_worn_001), [painted_metal_shutter](https://polyhaven.com/a/painted_metal_shutter), [granite_tile](https://polyhaven.com/a/granite_tile)
+- **Rooms**, seen through the windows, from panoramas taken inside them: [lythwood_lounge](https://polyhaven.com/a/lythwood_lounge), [lythwood_room](https://polyhaven.com/a/lythwood_room), [hotel_room](https://polyhaven.com/a/hotel_room), [anniversary_lounge](https://polyhaven.com/a/anniversary_lounge), [wooden_lounge](https://polyhaven.com/a/wooden_lounge), [relax_inn_seaview_suite](https://polyhaven.com/a/relax_inn_seaview_suite), [poly_haven_studio](https://polyhaven.com/a/poly_haven_studio), [small_empty_room_3](https://polyhaven.com/a/small_empty_room_3), [reading_room](https://polyhaven.com/a/reading_room), [comfy_cafe](https://polyhaven.com/a/comfy_cafe), [decor_shop](https://polyhaven.com/a/decor_shop), [gear_store](https://polyhaven.com/a/gear_store), [warm_bar](https://polyhaven.com/a/warm_bar), [warm_restaurant](https://polyhaven.com/a/warm_restaurant), [witsand_woolshop](https://polyhaven.com/a/witsand_woolshop), [phone_shop](https://polyhaven.com/a/phone_shop)
+- **Street furniture**, scanned, and cut down to a few hundred triangles each: [outdoor_table_chair_set_01](https://polyhaven.com/a/outdoor_table_chair_set_01), [plastic_monobloc_chair_01](https://polyhaven.com/a/plastic_monobloc_chair_01), [wooden_picnic_table](https://polyhaven.com/a/wooden_picnic_table), [metal_trash_can](https://polyhaven.com/a/metal_trash_can), [trashbag](https://polyhaven.com/a/trashbag), [fire_hydrant](https://polyhaven.com/a/fire_hydrant), [street_lamp_02](https://polyhaven.com/a/street_lamp_02), [utility_box_01](https://polyhaven.com/a/utility_box_01), [utility_box_02](https://polyhaven.com/a/utility_box_02), [water_manhole_cover](https://polyhaven.com/a/water_manhole_cover), [planter_box_01](https://polyhaven.com/a/planter_box_01), [standing_chalkboard_01](https://polyhaven.com/a/standing_chalkboard_01), [plastic_crate_02](https://polyhaven.com/a/plastic_crate_02), [Barrel_01](https://polyhaven.com/a/Barrel_01), [wine_barrel_01](https://polyhaven.com/a/wine_barrel_01), [concrete_road_barrier_02](https://polyhaven.com/a/concrete_road_barrier_02), [wicker_basket_01](https://polyhaven.com/a/wicker_basket_01), [cardboard_box_01](https://polyhaven.com/a/cardboard_box_01), [round_wooden_table_02](https://polyhaven.com/a/round_wooden_table_02), [potted_plant_02](https://polyhaven.com/a/potted_plant_02), [potted_plant_01](https://polyhaven.com/a/potted_plant_01), [industrial_wall_lamp](https://polyhaven.com/a/industrial_wall_lamp)
+
+A wall is one flat sheet; the depth of each window and the room behind it are
+worked out where they are looked at (`src/render/city/facade.ts`). Every shop
+name and advertisement is made up, and drawn in `src/render/city/signs.ts`.
 
 ### Trees and turf
 
@@ -54,6 +54,7 @@ downscaled and re-encoded for the web (~3.8 MB total).
 | Asset                 | Source                                                    | Licence |
 | --------------------- | --------------------------------------------------------- | ------- |
 | Trees, rocks          | [Kenney — Nature Kit](https://kenney.nl/assets/nature-kit) | CC0 |
+| Townspeople           | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox), (c) 2020 Microsoft, by way of the glTF conversion rocketbox-threejs. Baked by `tools/town/people.mjs`; licence in `public/people/LICENSE.md` | MIT |
 
 ### Bikes, riders and traffic
 

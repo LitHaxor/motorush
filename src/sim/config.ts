@@ -279,16 +279,15 @@ export const CRASH = {
  */
 export const CITY = {
   /** Pavement runs from the kerb out to meet the building line exactly. */
-  pavementWidth: 8,
+  pavementWidth: 10.2,
   /** Nearest building face. Same number, so the two always meet. */
-  buildingSetback: 8,
-  /** Buildings stagger back from the line by up to this much. */
-  buildingJitter: 3,
+  buildingSetback: 10.2,
   /**
-   * Where people on foot walk: outside the barrier at 4.5, inside the
-   * buildings at 8, so they are neither in the road nor in a wall.
+   * Where people on foot walk. A bike can get as far as 4.5; past that is a
+   * lane of parked cars and café tables, then the kerb, then this, then the
+   * buildings at 10.2 - so nobody is in the road, in a car or in a wall.
    */
-  walkway: [5, 7.4] as [number, number],
+  walkway: [7.6, 9.6] as [number, number],
   /**
    * Pavement along the island edge of a divided city street.
    *

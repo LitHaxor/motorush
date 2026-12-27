@@ -13,7 +13,7 @@ import { isBoosting } from '../sim/racer';
 import { pickSky, type SkyPreset, SKY_PRESETS } from './palette';
 import { createSky, loadSkies, type SkyHandle, type SkyPhotos, photographSky } from './sky';
 import {
-  buildRoad, buildPaddies, buildPavements, kerbHeight,
+  buildRoad, buildPaddies,
   buildFinishLine, buildStartLine, type RoadHandle,
 } from './roadmesh';
 import {
@@ -36,13 +36,15 @@ import { Air } from './air';
 import { Exhausts } from './exhaust';
 import { GrassField } from './grass';
 import { installHeadlamps } from './headlamps';
-import { Lights } from './lights';
+import { LAMP_POWER, Lights } from './lights';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
 } from './weather';
 import { RacingLine } from './racingline';
 import { buildRoadFeatures, type FeatureHandle } from './roadfeatures';
 import { loadMasonry, type MasonryTextures } from './masonry';
+import { lampsOnto } from './city/glow';
+import { loadTownKit, type TownKit } from './city/kit';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { Post } from './post';
@@ -50,7 +52,7 @@ import { Struggling } from './struggling';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
-  loadFacadeTextures, loadGroundTextures, type FacadeTextures, type GroundTextures,
+  loadGroundTextures, type GroundTextures,
 } from './assets';
 import { loadModels, type ModelLibrary } from './models';
 import {
@@ -199,7 +201,6 @@ export class GameView {
   private water: Water | null = null;
   private features: FeatureHandle | null = null;
   private paddies: { group: THREE.Group; dispose(): void } | null = null;
-  private pavements: { group: THREE.Group; dispose(): void } | null = null;
 
   private readonly bikeRigs = new Map<number, BikeRig>();
   private readonly nameTags = new Map<number, NameTag>();
@@ -257,8 +258,7 @@ export class GameView {
   riding = false;
 
   private textures!: GroundTextures;
-  /** Photographed building fronts, or an empty set if they did not load. */
-  private facades: FacadeTextures = { sets: [], pbr: false, dispose() {} };
+  private town!: TownKit;
   private models!: ModelLibrary;
   private treeVariants: TreeVariant[] = [];
   private turf: TurfKit | null = null;
@@ -309,18 +309,19 @@ export class GameView {
     const view = new GameView(canvas, world, opts);
     const preset = view.preset;
     // Ground textures and props load in parallel; both fall back gracefully.
-    const [textures, models, foliage, facades, plants, skies, masonry] = await Promise.all([
+    const props = loadModels();
+    const [textures, models, foliage, town, plants, skies, masonry] = await Promise.all([
       loadGroundTextures(view.renderer, { grass: preset.grass, grassAccent: preset.grassAccent }),
-      loadModels(),
+      props,
       loadFoliageAtlas(),
-      loadFacadeTextures(view.renderer),
+      loadTownKit(view.renderer, props),
       loadPlants(view.renderer),
       loadSkies([...SKY_PRESETS.map((s) => s.key), 'overcast', 'storm', 'mist']),
       loadMasonry(view.renderer),
     ]);
     view.textures = textures;
     view.models = models;
-    view.facades = facades;
+    view.town = town;
     view.plants = plants;
     view.skies = skies;
     view.masonry = masonry;
@@ -415,10 +416,11 @@ export class GameView {
     // texture the other had.
     this.scenery = buildScenery(
       world.track, world.seed, this.preset, this.models,
-      world.biomes, ground, this.treeVariants, this.turf, this.facades, world.obstacles,
-      this.textures.rock, this.plants,
+      world.biomes, ground, this.treeVariants, this.turf, world.obstacles,
+      this.textures.rock, this.plants, { kit: this.town, crossings: world.crossings },
     );
     this.scene.add(this.scenery.group);
+    if (this.scenery.towns) lampsOnto(this.road.group, this.scenery.towns.glow);
     this.lights = new Lights(this.scenery.lamps, this.preset);
 
     this.water = buildWater(world.track, world.biomes, ground, this.preset);
@@ -432,9 +434,6 @@ export class GameView {
 
     this.paddies = buildPaddies(world.track, world.biomes);
     this.scene.add(this.paddies.group);
-
-    this.pavements = buildPavements(world.track, world.biomes);
-    this.scene.add(this.pavements.group);
 
     this.trackProps = new THREE.Group();
     this.trackProps.add(buildStartLine(world.track));
@@ -453,7 +452,7 @@ export class GameView {
     this.scene.add(this.crossingsGroup.group);
 
     if (this.models.crowd) {
-      this.crowd = new Crowd(this.models.crowd, world.pedestrians, kerbHeight(world.track, world.biomes), makeFlag);
+      this.crowd = new Crowd(this.models.crowd, world.pedestrians, this.scenery.towns?.liftAt ?? (() => 0), makeFlag);
       this.scene.add(this.crowd.group);
     } else for (const ped of world.pedestrians) {
       const rig = createPedestrianMesh(ped.colour, ped.kind, ped.id);
@@ -619,11 +618,6 @@ export class GameView {
       this.paddies.dispose();
       this.paddies = null;
     }
-    if (this.pavements) {
-      this.scene.remove(this.pavements.group);
-      this.pavements.dispose();
-      this.pavements = null;
-    }
   }
 
   // -------------------------------------------------------------- quality
@@ -747,6 +741,9 @@ export class GameView {
     this.exhausts.update(
       dt, this.time, this.world, this.bikeRigs, this.camera, playerInput?.throttle ?? 0, this.particles,
     );
+    this.scenery?.towns?.update({
+      camera: this.camera, dt, time: this.time, rider: this.worldPos(this.world.localRacer, 0), lit: this.lights?.lampLights ?? [], full: LAMP_POWER,
+    });
     this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
@@ -1196,7 +1193,7 @@ export class GameView {
       if (!visible) continue;
 
       const at = this.world.track.toWorld(ped.s, ped.lateral, this.tmpSample);
-      rig.root.position.set(at.x, at.y + ped.height, at.z);
+      rig.root.position.set(at.x, at.y + ped.height + (this.scenery?.towns?.liftAt(ped.s, ped.lateral) ?? 0), at.z);
 
       if (ped.state === 'flying' || ped.state === 'down') {
         // Cartwheel through the air, then lie there.
@@ -1428,7 +1425,7 @@ export class GameView {
     this.sky.dispose();
     this.skyLight?.dispose();
     this.textures.dispose();
-    this.facades.dispose();
+    this.town.dispose();
     this.models.dispose();
     for (const v of this.treeVariants) {
       v.geometry.dispose();
