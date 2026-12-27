@@ -853,7 +853,10 @@ button { font-family: inherit; cursor: pointer; }
 }
 @media (max-width: 380px) {
   /* Five buttons across the bottom of the narrowest phones. */
-  .touch__btn { width: 52px; }
+  .touch__btn { width: 50px; }
+  .touch__pad, .touch__pad--right { gap: 7px; }
+  .touch__pad--left { left: calc(8px + var(--safe-l)); }
+  .touch__pad--right { right: calc(8px + var(--safe-r)); }
 }
 
 /*

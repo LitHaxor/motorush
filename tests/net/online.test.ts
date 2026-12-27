@@ -13,6 +13,9 @@ import { type OnlineRace, goOnline } from '../../src/net/online';
 import type { PeerLink, PeerLinkOptions } from '../../src/net/peer';
 import type { NetSession } from '../../src/net/session';
 import { GAME_VERSION } from '../../src/net/version';
+import { applyRacers } from '../../src/net/snapshot';
+import { BIKE } from '../../src/sim/config';
+import { World } from '../../src/sim/world';
 import type { RacerInput } from '../../src/sim/types';
 
 let env: RulesTestEnvironment;
@@ -231,6 +234,7 @@ describe('state flowing downhill', () => {
     racers: [{
       id: 0, s: 10, lateral: 0, speed: 30, lean: 0, health: 100, state: 'ride' as const,
       riderPhase: 'standing' as const, attackDir: 0 as const, place: 1,
+      nitrous: 0.4, firing: true, boostTimer: 0,
     }],
     cars: [{
       id: 5, s: 300, lateral: 1, speed: 22, dir: 1 as const, brake: 0, swerve: 0.2,
@@ -239,7 +243,7 @@ describe('state flowing downhill', () => {
     cops: [{
       id: 900, s: 60, lateral: 1, speed: 40, lean: 0, health: 100, hop: 0,
       state: 'ride' as const, riderPhase: 'standing' as const,
-      attackDir: 0 as const, place: 8,
+      attackDir: 0 as const, place: 8, nitrous: 1, firing: false, boostTimer: 0,
     }],
     peds: [],
     pickups: [],
@@ -259,11 +263,11 @@ describe('state flowing downhill', () => {
     await waitFor(() => guest.sample(1000) !== null);
     const drawn = guest.sample(1000)!;
     expect(drawn.phase).toBe('racing');
-    expect(drawn.racers[0]).toMatchObject({ id: 0, s: 10 });
+    expect(drawn.racers[0]).toMatchObject({ id: 0, s: 10, nitrous: 0.4, firing: true });
     // Traffic rides along in the same frame, so a guest sees the same cars.
     expect(drawn.cars[0]).toMatchObject({ id: 5, s: 300, type: 'sedan' });
     // ...and so do patrols, which a guest cannot see any other way.
-    expect(drawn.cops[0]).toMatchObject({ id: 900, s: 60 });
+    expect(drawn.cops[0]).toMatchObject({ id: 900, s: 60, firing: false });
   });
 
   it('rate-limits the broadcast', async () => {
@@ -440,5 +444,74 @@ describe('punches from another browser', () => {
     await online('host', 'HOST');
     const guest = await online('guest', 'GUEST');
     expect(guest.attacks()).toEqual([]);
+  });
+});
+
+describe('nitrous in a room', () => {
+  it('goes up as a held button, and stays held', async () => {
+    const host = await online('host', 'HOST');
+    const guest = await online('guest', 'GUEST');
+    await waitFor(linked('host', 'guest'));
+
+    guest.sendInput({ ...INPUT, nitrous: true }, 1000);
+    await waitFor(() => host.inputs(1000).has(guest.seat));
+    // Unlike a punch, reading it does not use it up.
+    expect(host.inputs(1000).get(guest.seat)!.nitrous).toBe(true);
+    expect(host.inputs(1100).get(guest.seat)!.nitrous).toBe(true);
+
+    guest.sendInput(INPUT, 1200);
+    await waitFor(() => host.inputs(1200).get(guest.seat)?.nitrous === false);
+  });
+
+  it('lights one rider up on everybody else\'s screen', async () => {
+    const host = await online('host', 'HOST');
+    const lit = await online('lit', 'LIT');
+    const watching = await online('watching', 'WATCHING');
+    await waitFor(linked('host', 'lit'));
+    await waitFor(linked('host', 'watching'));
+
+    // The host's world, running for real on what comes down the wire.
+    const world = new World({ seed: host.seed });
+    world.localRacer = world.racers[host.seat]!;
+    const theirs = new World({ seed: watching.seed });
+    while (world.state === 'countdown') world.step(1 / 60);
+    for (const car of world.traffic.cars) car.active = false;
+
+    const bike = world.racers[lit.seat]!;
+    const flatOut = BIKE.maxSpeed * BIKE.boostMultiplier;
+    let believed = 0;
+    let ms = 1000;
+    const ride = (seconds: number, nitrous: boolean, speed: number): void => {
+      for (let i = 0; i < seconds * 60; i++) {
+        ms += 1000 / 60;
+        const s = bike.s + speed / 60;
+        lit.sendInput({ ...INPUT, steer: 0, nitrous }, ms, {
+          s, lateral: bike.lateral, speed, lean: 0, state: 'ride', riderPhase: 'tumble',
+        });
+        world.step(1 / 60, undefined, host.inputs(ms), host.claims(ms));
+        if (bike.speed === speed) believed++;
+        host.broadcast({
+          racers: world.racers, cops: [], cars: [], peds: [], pickups: world.pickups,
+          aroundS: [], time: world.elapsed, phase: world.phase, countdown: 0,
+        }, ms);
+      }
+    };
+    /** What the third rider would draw, once their buffer has caught up. */
+    const seen = () => {
+      applyRacers(theirs.racers, watching.sample(ms + 500)!.racers, watching.seat);
+      return theirs.racers[lit.seat]!;
+    };
+
+    ride(0.2, true, 60);
+    believed = 0;
+    ride(1, true, flatOut);
+    expect(believed).toBeGreaterThan(55);
+    expect(seen().firing).toBe(true);
+    expect(seen().nitrous).toBeLessThan(0.75);
+    // Nobody else on the grid caught fire with them.
+    expect(theirs.racers[host.seat]!.firing).toBe(false);
+
+    ride(0.3, false, 80);
+    expect(seen().firing).toBe(false);
   });
 });

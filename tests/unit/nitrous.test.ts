@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { BIKE, NITROUS } from '../../src/sim/config';
+import { BIKE, COMBAT, NITROUS } from '../../src/sim/config';
 import { aiInput, createAiState } from '../../src/sim/ai';
 import { makeRng } from '../../src/sim/mathx';
 import { NearMisses, fillNitrous, tickNitrous } from '../../src/sim/nitrous';
@@ -101,6 +101,16 @@ describe('what it does to the bike', () => {
     expect(peak - r.speed).toBeLessThan(1);
     for (let i = 0; i < NITROUS.overrun * 60; i++) stepRacer(r, track, GAS, DT);
     expect(r.speed).toBeLessThan(BIKE.maxSpeed * BIKE.downhillOverspeed + 0.1);
+  });
+
+  it('loses what a punch costs when hit just after a burn, not the whole of the burn', () => {
+    const r = flat(rider({ speed: BIKE.maxSpeed }));
+    for (let i = 0; i < 120; i++) stepRacer(r, track, LIT, DT);
+    stepRacer(r, track, GAS, DT);
+    r.stagger = COMBAT.staggerTime;
+    const hit = r.speed;
+    stepRacer(r, track, GAS, DT);
+    expect(hit - r.speed).toBeLessThan(1);
   });
 
   it('opens the throttle by itself, and the brake shuts it', () => {

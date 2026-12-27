@@ -219,6 +219,8 @@ export function stepRacer(
 
   // A descent can carry you past the normal cap, but only so far.
   const ceiling = slope < 0 ? cap * BIKE.downhillOverspeed : cap * 1.02;
+  // Coming down off a burn takes a second or two, even with a fist in the ribs on
+  // the way.
   const burnt = r.nitrousRest < NITROUS.overrun && !track.isOffRoad(r.lateral, r.s);
   const shed = (burnt ? NITROUS.bleed : BIKE.scrub) * dt;
   r.speed = Math.max(0, r.speed > ceiling ? Math.max(ceiling, r.speed - shed) : r.speed);
