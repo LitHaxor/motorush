@@ -250,13 +250,51 @@ const HAZE = /* glsl */ `
 
 const COMBINE = /* glsl */ `
   varying vec2 vUv;
+  uniform mat4 project;
+  uniform mat3 toView;
+  uniform float wet;
   uniform sampler2D scene;
   uniform sampler2D shade;
   uniform sampler2D haze;
   uniform vec2 halfTexel;
   ${VIEW_AT}
+  ${GRAIN}
+  /** What a level wet surface at p shows, found by walking across the picture. */
+  vec4 mirrored(vec3 p, vec3 up) {
+    vec3 ray = reflect(normalize(p), up);
+    // A film of water on tarmac is not quite flat, so what is far off is drawn
+    // out toward you. That stretch is most of what makes a road look wet.
+    float jitter = grain(gl_FragCoord.xy);
+    ray = normalize(ray + up * (jitter - 0.5) * 0.05);
+    float at = 0.25 + jitter * 0.3;
+    float was = 0.0;
+    for (int i = 0; i < 34; i++) {
+      vec3 q = p + ray * at;
+      vec4 c = project * vec4(q, 1.0);
+      vec2 uv = c.xy / c.w * 0.5 + 0.5;
+      if (c.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+      float behind = viewAt(uv).z - q.z;
+      if (behind > 0.0 && behind < 0.6 + at * 0.16) {
+        // Back up to where it went in.
+        float near = was, far = at;
+        for (int k = 0; k < 5; k++) {
+          float mid = (near + far) * 0.5;
+          vec4 m = project * vec4(p + ray * mid, 1.0);
+          uv = m.xy / m.w * 0.5 + 0.5;
+          if (viewAt(uv).z > (p + ray * mid).z) far = mid; else near = mid;
+        }
+        vec2 inset = min(uv, 1.0 - uv);
+        return vec4(min(texture2D(scene, uv).rgb, vec3(12.0)), smoothstep(0.0, 0.08, inset.x) * smoothstep(0.0, 0.04, inset.y));
+      }
+      was = at;
+      at *= 1.18;
+      at += 0.05;
+    }
+    return vec4(0.0);
+  }
   void main() {
-    float away = -viewAt(vUv).z;
+    vec3 here = viewAt(vUv);
+    float away = -here.z;
     // The shade and the haze are half size and grainy. Averaged over their
     // neighbours, but only those at about the same distance, or the shade of a
     // kerb leaks onto the sky behind it.
@@ -273,7 +311,16 @@ const COMBINE = /* glsl */ `
     }
     open /= total;
     air /= total;
-    vec3 colour = texture2D(scene, vUv).rgb;
+    vec4 drawn = texture2D(scene, vUv);
+    vec3 colour = drawn.rgb;
+    // The road says in its alpha how wet it is. Nothing else writes less than 1.
+    float shine = clamp(1.0 - drawn.a, 0.0, 1.0);
+    if (wet > 0.0 && shine > 0.03 && away < 220.0) {
+      vec3 up = normalize(toView * vec3(0.0, 1.0, 0.0));
+      vec4 seen = mirrored(here, up);
+      float glance = 0.04 + 0.96 * pow(1.0 - max(dot(up, -normalize(here)), 0.0), 4.0);
+      colour = mix(colour, seen.rgb, seen.a * glance * shine);
+    }
     // Shade is the absence of sky light. Something lit hard by the sun barely
     // notices it.
     float bright = dot(colour, vec3(0.2126, 0.7152, 0.0722));
@@ -333,6 +380,7 @@ const FINISH = /* glsl */ `
   uniform vec2 texel;
   uniform float exposure;
   uniform float rush;
+  uniform float rain;
   uniform float time;
   uniform vec3 low;
   uniform vec3 high;
@@ -348,7 +396,22 @@ const FINISH = /* glsl */ `
     c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, ${LOOK.saturation});
     return OUT_OF * c;
   }
+  /** Drops on the lens: which way each bends the picture. */
+  vec2 beads(vec2 uv, float size, float rate) {
+    vec2 grid = uv * vec2(size * texel.y / texel.x, size);
+    vec2 cell = floor(grid);
+    vec3 dice = fract(sin(vec3(dot(cell, vec2(127.1, 311.7)), dot(cell, vec2(269.5, 183.3)), dot(cell, vec2(419.2, 371.9)))) * 43758.5453);
+    float age = fract(time * rate * (0.5 + dice.z) + dice.x);
+    // The wind of the ride pushes them outward and off.
+    vec2 off = fract(grid) - 0.3 - dice.xy * 0.4 - normalize(uv - 0.5 + 0.001) * age * age * 0.25 * (0.3 + rush);
+    float d = length(off * vec2(1.0, 0.85));
+    float r = 0.06 + 0.13 * dice.y;
+    // A drop bends light most toward its rim and hardly at all in the middle.
+    float dome = smoothstep(r, r * 0.35, d);
+    return off / r * dome * (1.0 - dome * 0.6) * smoothstep(1.0, 0.7, age) * step(dice.z, rain * 0.3);
+  }
   void main() {
+    vec2 vUv = vUv - (rain > 0.0 ? beads(vUv, 8.0, 0.35) * 0.075 + beads(vUv + 0.37, 15.0, 0.6) * 0.045 : vec2(0.0));
     vec2 out_ = vUv - 0.5;
     float edge = dot(out_, out_);
     // A wide lens pulls the colours apart a little at its corners.
@@ -383,6 +446,9 @@ export interface PostFrame {
   floor: number;
   /** 0 at a standstill to 1 flat out. */
   rush: number;
+  /** How wet the road is, and how hard it is raining on the lens. */
+  wet: number;
+  rain: number;
 }
 
 const blanks = (): THREE.Vector3[] => Array.from({ length: BEAMS }, () => new THREE.Vector3());
@@ -418,6 +484,7 @@ export class Post {
   private readonly combinePass = pass(COMBINE, {
     scene: { value: null }, shade: { value: null }, haze: { value: null }, depths: { value: null },
     unproject: { value: new THREE.Matrix4() }, halfTexel: { value: new THREE.Vector2() },
+    project: { value: new THREE.Matrix4() }, toView: { value: new THREE.Matrix3() }, wet: { value: 0 },
   });
   private readonly blurPass = pass(BLUR, {
     picture: { value: null }, depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() },
@@ -425,7 +492,7 @@ export class Post {
     moverCount: { value: 0 }, shutter: { value: 0 }, texel: { value: new THREE.Vector2() },
   });
   private readonly finishPass = pass(FINISH, {
-    picture: { value: null }, texel: { value: new THREE.Vector2() }, exposure: { value: 1 }, rush: { value: 0 },
+    picture: { value: null }, texel: { value: new THREE.Vector2() }, exposure: { value: 1 }, rush: { value: 0 }, rain: { value: 0 },
     time: { value: 0 }, low: { value: new THREE.Vector3() }, high: { value: new THREE.Vector3() },
   });
 
@@ -543,6 +610,9 @@ export class Post {
       combine.haze!.value = this.haze.texture;
       combine.depths!.value = depths;
       (combine.unproject!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
+      (combine.project!.value as THREE.Matrix4).copy(camera.projectionMatrix);
+      (combine.toView!.value as THREE.Matrix3).setFromMatrix4(camera.matrixWorldInverse);
+      combine.wet!.value = frame.wet;
       this.draw(this.combinePass, this.first);
 
       const blur = uniformsOf(this.blurPass);
@@ -563,6 +633,7 @@ export class Post {
     finish.picture!.value = picture.texture;
     finish.rush!.value = this.full ? frame.rush : 0;
     finish.time!.value = time;
+    finish.rain!.value = frame.rain;
     this.draw(this.finishPass, null);
 
     this.wasProjected.copy(this.projected);

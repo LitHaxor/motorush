@@ -26,6 +26,8 @@ const FRAG = /* glsl */ `
     uniform sampler2D uPhoto;
     uniform float uTurn;
     uniform float uGain;
+    uniform float uDisc;
+    uniform float uFlash;
   #endif
 
   // Cheap value noise - enough for a soft cloud band, no texture needed.
@@ -55,8 +57,8 @@ const FRAG = /* glsl */ `
       // The land ends in fog, and the sky has to start in the same colour.
       seen = mix(uHaze, seen, smoothstep(-0.03, 0.055, h));
       float toSun = max(dot(dir, normalize(uSunDir)), 0.0);
-      seen += uSunColor * pow(toSun, 2600.0) * 26.0;
-      gl_FragColor = vec4(seen, 1.0);
+      seen += uSunColor * pow(toSun, 2600.0) * 26.0 * uDisc;
+      gl_FragColor = vec4(seen * (1.0 + uFlash * 5.0) + uFlash * vec3(0.35, 0.4, 0.55), 1.0);
       return;
     #endif
 
@@ -85,17 +87,18 @@ const FRAG = /* glsl */ `
 
 export interface SkyHandle {
   mesh: THREE.Mesh;
-  update(time: number): void;
+  /** `flash` is lightning, 0..1. */
+  update(time: number, flash?: number): void;
   dispose(): void;
 }
 
 /** Photographs of real skies by preset key; see tools/bake/sky.mjs. */
 export type SkyPhotos = Map<string, THREE.Texture>;
 
-export async function loadSkies(presets: readonly SkyPreset[]): Promise<SkyPhotos> {
+export async function loadSkies(keys: readonly string[]): Promise<SkyPhotos> {
   const loader = new THREE.TextureLoader();
   const photos: SkyPhotos = new Map();
-  await Promise.all(presets.map(async ({ key }) => {
+  await Promise.all(keys.map(async (key) => {
     try {
       const photo = await loader.loadAsync(`/sky/${key}.webp`);
       photo.colorSpace = THREE.NoColorSpace;
@@ -123,6 +126,8 @@ export function createSky(preset: SkyPreset, photo: THREE.Texture | null = null,
     uTime: { value: 0 },
     uPhoto: { value: photo },
     uGain: { value: preset.photo.gain },
+    uDisc: { value: preset.photo.disc },
+    uFlash: { value: 0 },
     uTurn: {
       value: preset.photo.sun / 360 - Math.atan2(preset.sunDir[2], preset.sunDir[0]) / (Math.PI * 2),
     },
@@ -147,8 +152,9 @@ export function createSky(preset: SkyPreset, photo: THREE.Texture | null = null,
 
   return {
     mesh,
-    update(time: number) {
+    update(time: number, flash = 0) {
       uniforms.uTime.value = time;
+      uniforms.uFlash.value = flash;
     },
     dispose() {
       mesh.geometry.dispose();

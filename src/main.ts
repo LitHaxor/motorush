@@ -272,6 +272,8 @@ class Game {
     this.screens.show('loading');
     try {
       this.view = await GameView.create(this.canvas, this.world);
+      this.view.onThunder = (delay) => this.audio.thunder(delay);
+      this.audio.setRain(this.view.rainfall);
     } catch (err) {
       console.error('[motorush] failed to start the renderer', err);
       this.screens.setLoadingText('WEBGL UNAVAILABLE — TRY ANOTHER BROWSER');
@@ -603,6 +605,7 @@ class Game {
     this.applySeatNames();
 
     this.view?.rebuild(this.world);
+    this.audio.setRain(this.view?.rainfall ?? 0);
 
     this.worldRound = this.online ? this.racedAt : null;
     // Whatever was on its way for the last race is about this world's

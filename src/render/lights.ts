@@ -134,7 +134,7 @@ export class Lights {
       }
       this.at.copy(lamps?.tail ?? TAIL).applyMatrix4(bike.chassis.matrixWorld);
       toward.copy(BEHIND).applyQuaternion(this.own);
-      this.beam(this.at, toward, 0.75, 0.9, 1, 0.09, 0.04, 0.55 + hard * 1.8);
+      this.beam(this.at, toward, 0.75, 0.9, 1, 0.09, 0.04, 0.34 + hard * 1.6);
       if (id === mine) {
         this.tail.position.copy(this.at);
         this.tail.position.y += 0.1;

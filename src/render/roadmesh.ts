@@ -9,6 +9,7 @@ import {
   makeMarkingsTexture, makeCheckerTexture, makeGuardrailTexture, makePavementTexture,
 } from './textures';
 import { applyPbr, type GroundTextures } from './assets';
+import { soak, type Soaking } from './weather';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type ElevateFn, type Ground } from './ground';
 import { makePatchTexture, patchGround, PATCH_TINTS } from './groundpatches';
@@ -172,6 +173,7 @@ export function buildRoad(
   _preset: SkyPreset,
   textures: GroundTextures,
   ground: Ground,
+  soaking: Soaking,
   biomes: readonly BiomeSegment[] = [],
 ): RoadHandle {
   const group = new THREE.Group();
@@ -188,6 +190,7 @@ export function buildRoad(
   // --- asphalt ---------------------------------------------------------
   const roadMat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 });
   applyPbr(roadMat, textures.asphalt, { normalScale: 0.7, roughness: 0.95 });
+  soak(roadMat, soaking, patches);
   // Two carriageways with the median between them. Where the road is
   // undivided the median has zero width, so the two ribbons meet in the
   // middle and it reads as one surface.

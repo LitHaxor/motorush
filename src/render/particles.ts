@@ -174,6 +174,13 @@ export class ParticleField {
     }
   }
 
+  /** Water a wheel drags up off a wet road. */
+  spray(at: THREE.Vector3, speed: number): void {
+    const p = this.emit(false, at, 0xd5dce2, -Infinity);
+    p.going.set((Math.random() - 0.5) * 2, 0.9 + Math.random() * speed * 0.035, (Math.random() - 0.5) * 2);
+    this.start(p, 0.45 + Math.random() * 0.5, 0.25 + Math.random() * 0.3, 1.4);
+  }
+
   /** Warm puff when a pickup is collected. */
   burst(at: THREE.Vector3, tint: number, count = 16): void {
     for (let i = 0; i < count; i++) {

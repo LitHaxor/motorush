@@ -17,7 +17,48 @@ function noiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
   return buf;
 }
 
+const RAIN_LEVEL = 0.085;
+
 export class GameAudio {
+  private rainGain: GainNode | null = null;
+  /** How hard it is raining, 0..1, kept for when sound is switched on later. */
+  private raining = 0;
+
+  setRain(amount: number): void {
+    this.raining = amount;
+    if (this.ctx) this.rainGain?.gain.setTargetAtTime(amount * RAIN_LEVEL, this.ctx.currentTime, 0.8);
+  }
+
+  /** A crack if it was close, then a long roll. `delay` is the seconds until it arrives. */
+  thunder(delay: number): void {
+    const { ctx, master, noise } = this;
+    if (!ctx || !master || !noise) return;
+    const at = ctx.currentTime + delay;
+    const near = 1 - Math.min(1, delay / 4);
+    const voice = (from: number, to: number, start: number, lasts: number, loud: number): void => {
+      const source = ctx.createBufferSource();
+      source.buffer = noise;
+      source.loop = true;
+      source.playbackRate.value = 0.35 + Math.random() * 0.2;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.setValueAtTime(from, at + start);
+      low.frequency.exponentialRampToValueAtTime(to, at + start + lasts);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, at + start);
+      gain.gain.linearRampToValueAtTime(loud, at + start + 0.03 + (1 - near) * 0.25);
+      gain.gain.exponentialRampToValueAtTime(0.0005, at + start + lasts);
+      source.connect(low).connect(gain).connect(master);
+      source.start(at + start);
+      source.stop(at + start + lasts + 0.1);
+    };
+    if (near > 0.45) voice(3200, 300, 0, 0.5, 0.35 * near);
+    // It rolls because the far end of the bolt is further away than the near.
+    voice(420, 55, 0.05, 3.2, 0.55);
+    voice(180, 40, 0.7 + Math.random() * 0.5, 4.5, 0.4);
+    voice(240, 45, 1.6 + Math.random() * 0.9, 3.8, 0.25);
+  }
+
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -100,6 +141,21 @@ export class GameAudio {
     windGain.connect(master);
     wind.start();
     this.windGain = windGain;
+
+    // --- rain (silent until it does) -------------------------------------
+    const rain = ctx.createBufferSource();
+    rain.buffer = this.noise;
+    rain.loop = true;
+    // Off the pace of the wind bed, or the two loops line up and phase.
+    rain.playbackRate.value = 0.83;
+    const rainTop = ctx.createBiquadFilter();
+    rainTop.type = 'highpass';
+    rainTop.frequency.value = 1400;
+    const rainGain = ctx.createGain();
+    rainGain.gain.value = this.raining * RAIN_LEVEL;
+    rain.connect(rainTop).connect(rainGain).connect(master);
+    rain.start();
+    this.rainGain = rainGain;
 
     // --- police siren (idle until a cop shows up) -------------------------
     const siren = ctx.createOscillator();

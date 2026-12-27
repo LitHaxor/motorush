@@ -22,8 +22,11 @@ export interface SkyPreset {
   grassAccent: string;
   cloud: number;
   cloudAmount: number;
-  /** Compass bearing of the sun in the photographed sky, and how bright to show it. */
-  photo: { sun: number; gain: number };
+  /**
+   * Which photographed sky, the compass bearing of the sun in it, how bright to
+   * show it, and how much of our own sun to draw over it.
+   */
+  photo: { key: string; sun: number; gain: number; disc: number };
   /** How far the lamps are lit, 0 by day to 1. */
   night: number;
   /** How bright the dust in the air shows. */
@@ -56,7 +59,7 @@ export const SKY_PRESETS: SkyPreset[] = [
     grassAccent: '#4f4a29',
     cloud: 0xffcfa0,
     cloudAmount: 0.45,
-    photo: { sun: 219.04, gain: 0.5 },
+    photo: { key: 'goldenhour', sun: 219.04, gain: 0.5, disc: 1 },
     night: 0.4,
     motes: 1.6,
     mist: { density: 0.0032, lift: 13, shafts: 0.17, glow: 0.3 },
@@ -84,7 +87,7 @@ export const SKY_PRESETS: SkyPreset[] = [
     grassAccent: '#555c31',
     cloud: 0xffffff,
     cloudAmount: 0.55,
-    photo: { sun: 214.21, gain: 0.95 },
+    photo: { key: 'highnoon', sun: 214.21, gain: 0.95, disc: 1 },
     night: 0,
     motes: 0.35,
     mist: { density: 0.0011, lift: 18, shafts: 0.22, glow: 0.35 },
@@ -116,7 +119,7 @@ export const SKY_PRESETS: SkyPreset[] = [
     grassAccent: '#423c28',
     cloud: 0xa886b4,
     cloudAmount: 0.5,
-    photo: { sun: 229.19, gain: 0.36 },
+    photo: { key: 'duskrun', sun: 229.19, gain: 0.36, disc: 1 },
     night: 1,
     motes: 1.1,
     mist: { density: 0.0036, lift: 10, shafts: 0.17, glow: 0.32 },

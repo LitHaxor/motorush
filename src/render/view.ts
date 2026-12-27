@@ -31,6 +31,9 @@ import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
 import { GrassField } from './grass';
 import { Lights } from './lights';
+import {
+  Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
+} from './weather';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { Post } from './post';
@@ -167,6 +170,10 @@ export class GameView {
   private grass: GrassField | null = null;
   private lights: Lights | null = null;
   private air!: Air;
+  private weather: WeatherKind = 'clear';
+  private readonly rain = new Rain();
+  private readonly lightning = new Lightning();
+  private readonly soaking: Soaking = { wet: { value: 0 }, time: { value: 0 }, falling: { value: 0 } };
   private scenery: SceneryHandle | null = null;
   private trackProps: THREE.Group | null = null;
   private water: Water | null = null;
@@ -240,7 +247,8 @@ export class GameView {
   private constructor(canvas: HTMLCanvasElement, world: World, opts: GameViewOptions) {
     this.canvas = canvas;
     this.world = world;
-    this.preset = pickSky(world.seed);
+    this.weather = pickWeather(world.seed);
+    this.preset = underWeather(pickSky(world.seed), this.weather);
     this.autoQuality = (opts.quality ?? 'auto') === 'auto';
     if (opts.quality === 'low' || opts.quality === 'high') this.quality = opts.quality;
 
@@ -276,7 +284,7 @@ export class GameView {
       loadFoliageAtlas(),
       loadFacadeTextures(view.renderer),
       loadPlants(view.renderer),
-      loadSkies(SKY_PRESETS),
+      loadSkies([...SKY_PRESETS.map((s) => s.key), 'overcast', 'storm', 'mist']),
     ]);
     view.textures = textures;
     view.models = models;
@@ -300,7 +308,7 @@ export class GameView {
     this.scene.fog = new THREE.FogExp2(p.fog, p.fogDensity);
     this.cullRadius = cullRadius(p.fogDensity);
 
-    this.sky = createSky(p, this.skies.get(p.key) ?? null);
+    this.sky = createSky(p, this.skies.get(p.photo.key) ?? null);
     this.scene.add(this.sky.mesh);
 
     this.hemi = new THREE.HemisphereLight(p.ambient, p.hemiGround, p.ambientIntensity);
@@ -328,6 +336,8 @@ export class GameView {
     this.air = new Air(p);
     hideFromMirror(this.air.group);
     this.scene.add(this.air.group);
+    hideFromMirror(this.rain.group);
+    this.scene.add(this.rain.group);
     this.lightParticles();
 
     // Reflections come from the sky itself, so they match the time of day.
@@ -351,7 +361,7 @@ export class GameView {
   private buildWorld(): void {
     const world = this.world;
     const ground = buildGround(world.track, world.biomes, this.textures.rock?.relief ?? null);
-    this.road = buildRoad(world.track, this.preset, this.textures, ground, world.biomes);
+    this.road = buildRoad(world.track, this.preset, this.textures, ground, this.soaking, world.biomes);
     this.scene.add(this.road.group);
     this.grass = new GrassField(world.track, ground, world.biomes, this.road.patches);
     this.grass.setShare(this.quality === 'high' ? fullGrass() : LOW_GRASS);
@@ -418,12 +428,14 @@ export class GameView {
   rebuild(world: World): void {
     this.teardownWorld();
     this.world = world;
-    const nextPreset = pickSky(world.seed);
-    if (nextPreset.key !== this.preset.key) {
+    const weather = pickWeather(world.seed);
+    const nextPreset = underWeather(pickSky(world.seed), weather);
+    if (nextPreset.key !== this.preset.key || weather !== this.weather) {
+      this.weather = weather;
       this.preset = nextPreset;
       this.scene.remove(this.sky.mesh);
       this.sky.dispose();
-      this.sky = createSky(this.preset, this.skies.get(this.preset.key) ?? null);
+      this.sky = createSky(this.preset, this.skies.get(this.preset.photo.key) ?? null);
       this.scene.add(this.sky.mesh);
       (this.scene.fog as THREE.FogExp2).color.set(this.preset.fog);
       (this.scene.fog as THREE.FogExp2).density = this.preset.fogDensity;
@@ -642,7 +654,8 @@ export class GameView {
 
     this.particles.update(dt);
     this.shake.update(dt);
-    this.sky.update(this.time);
+    this.updateWeather(dt);
+    this.sky.update(this.time, this.lightning.flash);
     this.updateCamera(dt, playerInput);
     this.updateSun();
     this.water?.update(this.time);
@@ -664,6 +677,8 @@ export class GameView {
       time: this.time,
       floor: this.world.track.sampleAt(rider.s, this.tmpSample).y,
       rush: clamp(rider.speed / BIKE.maxSpeed, 0, 1),
+      wet: WEATHERS[this.weather].wet,
+      rain: WEATHERS[this.weather].rain,
     });
     this.monitorPerformance(performance.now() - start + dt * 1000);
   }
@@ -1220,6 +1235,42 @@ export class GameView {
     this.sun.target.updateMatrixWorld();
   }
 
+  /** Rain, a wet road, spray off the wheels and lightning. */
+  private updateWeather(dt: number): void {
+    const { wet, rain, thunder } = WEATHERS[this.weather];
+    this.soaking.wet.value = wet;
+    this.soaking.falling.value = rain;
+    this.soaking.time.value = this.time;
+    this.rain.update(this.camera.position, this.time, dt, this.land);
+    const heard = this.lightning.update(dt, thunder);
+    if (heard !== null) this.onThunder?.(heard);
+    this.hemi.intensity = this.preset.ambientIntensity * (1 + this.lightning.flash * 7);
+
+    if (wet < 0.9 || dt <= 0) return;
+    // Every wheel at speed drags the road up behind it.
+    const me = this.world.localRacer.s;
+    for (const r of this.world.field) {
+      if (r.state !== 'ride' || r.speed < 14 || Math.abs(r.s - me) > 60) continue;
+      if (Math.random() < (r.speed / 70) * 0.9) this.particles.spray(this.worldPos(r, 0.12), r.speed);
+    }
+  }
+
+  /** How hard it is raining, 0..1. */
+  get rainfall(): number {
+    return WEATHERS[this.weather].rain;
+  }
+
+  /** Called with the seconds until it is heard. */
+  onThunder: ((delay: number) => void) | null = null;
+
+  /** Somewhere on the tarmac just ahead, for a raindrop. */
+  private readonly land: Landing = (out) => {
+    const { track, localRacer } = this.world;
+    const s = localRacer.s - 4 + Math.random() ** 1.5 * 34;
+    const p = track.toWorld(s, (Math.random() * 2 - 1) * (track.edgeAt(s) + track.shoulder), this.tmpSample);
+    out.set(p.x, p.y + 0.01, p.z);
+  };
+
   /** Dust is lit by whatever is lighting everything else. */
   private lightParticles(): void {
     const { sun, sunIntensity, fog, fogDensity, ambient } = this.preset;
@@ -1227,6 +1278,7 @@ export class GameView {
       new THREE.Color(sun).multiplyScalar(sunIntensity * 0.4).add(new THREE.Color(ambient).multiplyScalar(0.5)),
       new THREE.Color(fog), fogDensity,
     );
+    this.rain.set(WEATHERS[this.weather].rain, new THREE.Color(this.preset.haze).multiplyScalar(1.6));
   }
 
   /** Tell the blur about everything that is moving on its own account. */
@@ -1258,6 +1310,7 @@ export class GameView {
     this.teardownWorld();
     this.particles.dispose();
     this.air.dispose();
+    this.rain.dispose();
     this.sky.dispose();
     this.textures.dispose();
     this.facades.dispose();
