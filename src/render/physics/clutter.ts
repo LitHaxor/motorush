@@ -55,6 +55,8 @@ export class Clutter {
   private readonly meshes = new Map<PropKind, THREE.InstancedMesh>();
   private readonly made: { dispose(): void }[] = [];
   private readonly passers: Passer[] = [];
+  /** Those knocked aside once already. */
+  private readonly kicked = new WeakSet<Loose>();
   private solidFrom = 0;
   private solidTo = 0;
   private drawnFrom = -1;
@@ -232,6 +234,15 @@ export class Clutter {
   /** Something hit one. Returns true if it was hard enough to be worth hearing. */
   struck(thing: Loose, c: Contact): boolean {
     if (!c.fresh || c.hit < 2.5) return false;
+    // Off to one side, or it is pushed along in front of the bike for ever.
+    if (thing.solid && c.hit > 8 && !this.kicked.has(thing)) {
+      this.kicked.add(thing);
+      thing.solid.velocity(v);
+      const fast = Math.hypot(v.x, v.z) || 1;
+      const side = (Math.random() < 0.5 ? -1 : 1) * Math.min(7, c.hit * 0.22);
+      v.set(v.x + (v.z / fast) * side, Math.min(4.5, v.y + 1.2), v.z - (v.x / fast) * side);
+      thing.solid.move(v);
+    }
     if (thing.prop.kind === 'crate' && c.hit > SMASH && !thing.gone) this.smash(thing, c);
     return true;
   }

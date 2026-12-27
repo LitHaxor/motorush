@@ -5,6 +5,7 @@ import {
   BONES, BONE_LENGTHS, J, makeSkeleton, poseRiding, restSkeleton, type Skeleton,
 } from '../../../src/render/rider';
 import { measure, Person, personFilter } from '../../../src/render/physics/person';
+import { Wreck } from '../../../src/render/physics/wreck';
 import type { PhysicsWorld, Solid } from '../../../src/render/physics/engine';
 import { flatGround, makeWorld } from './jolt';
 
@@ -120,5 +121,27 @@ describe('a body thrown off a motorcycle', () => {
       expect(slept, `crash ${n}`).toBeGreaterThan(0);
       person.stop();
     }
+  });
+
+  it('floats, where a motorcycle does not', () => {
+    // A deep pool: the ground is a long way under, and the surface is at ten.
+    const wreck = new Wreck(world, { surface: 'metal', listen: false, owner: null });
+    const pose = rider(makeRng(3));
+    for (const p of pose) p.y += 10;
+    person.launch(pose, V(2, -3, -6), V(1, 0, 0));
+    wreck.launch(V(6, 10, 0), new THREE.Quaternion(), V(0, -2, -6), V(0, 0, 0), 5);
+    for (let i = 0; i < 300; i++) {
+      person.soak(10);
+      wreck.solid.soak(10, 0.7);
+      step();
+      wreck.settle();
+    }
+    const at = person.centre(V(0, 0, 0));
+    expect(at.y).toBeGreaterThan(9.3);
+    expect(at.y).toBeLessThan(10.5);
+    expect(person.velocity(at).length()).toBeLessThan(1.2);
+    expect(wreck.at.y).toBeLessThan(3);
+    person.stop();
+    wreck.destroy();
   });
 });

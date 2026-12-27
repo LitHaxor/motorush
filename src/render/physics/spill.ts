@@ -81,6 +81,8 @@ export class Spill {
   private pace = 0;
   private stride = 0;
   private apart = false;
+  /** Set once they have been in the water. */
+  wet = false;
   /** How far up the barrier they have got, crossing it. */
   private climb = 0;
 
@@ -119,8 +121,23 @@ export class Spill {
 
   // --------------------------------------------------------------- physics
 
+  /** Anything in the water is slowed by it. The bike sinks; its rider does not. */
+  private soak(r: Racer): void {
+    if (this.wreck.active && this.wreck.solid.added) {
+      locate(this.lie.track, this.wreck.at.x, this.wreck.at.z, r.s, spot);
+      const level = this.lie.waterAt(spot.s, spot.lateral);
+      if (this.wreck.at.y < level + 1) this.wreck.solid.soak(level, 0.7);
+    }
+    if (!this.person.active) return;
+    this.person.centre(v);
+    locate(this.lie.track, v.x, v.z, r.s, spot);
+    const level = this.lie.waterAt(spot.s, spot.lateral);
+    if (v.y < level + 1) this.wet = this.person.soak(level) || this.wet;
+  }
+
   /** Before each physics step: lean on what is still tumbling. */
   guide(r: Racer): void {
+    this.soak(r);
     const { track } = this.lie;
     const settling = r.state === 'down' && r.riderPhase === 'tumble' ? Math.max(0, r.downTimer) : 0;
 
@@ -238,7 +255,10 @@ export class Spill {
     const from = Math.abs(Math.abs(spot.lateral) - this.lie.railAt(spot.s));
     const over = this.stage === 'going' && from < 0.8 ? 0.85 * ease(1 - from / 0.8) : 0;
     this.climb = damp(this.climb, over, 16, dt);
-    this.feet.y = this.lie.floorAt(spot.s, spot.lateral) + this.climb;
+    // Out of their depth they wade, rather than walk along the bottom.
+    this.feet.y = Math.max(
+      this.lie.floorAt(spot.s, spot.lateral), this.lie.waterAt(spot.s, spot.lateral) - 1.1,
+    ) + this.climb;
   }
 
   /** A stance, out of the person's own space and into the world. */

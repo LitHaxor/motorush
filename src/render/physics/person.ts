@@ -459,6 +459,13 @@ export class Person {
     for (const s of this.parts) s.nudge(dx, dy, dz);
   }
 
+  /** In the water, up to `level`. People float, just. Returns true if wet. */
+  soak(level: number): boolean {
+    let wet = false;
+    for (const s of this.parts) wet = s.soak(level, 1.25) || wet;
+    return wet;
+  }
+
   /** Pick the whole body up by this much, as when it has gone through a floor. */
   raise(by: number): void {
     PARTS.forEach((_, i) => {

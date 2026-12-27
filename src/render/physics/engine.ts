@@ -198,6 +198,19 @@ export class Solid {
     bodies.AddImpulse(this.id, v1, r1);
   }
 
+  /**
+   * Held up, and held back, by water with its surface at `level`. `floats` is
+   * how much of its weight the water takes: more than one and it comes up.
+   */
+  soak(level: number, floats: number): boolean {
+    const { r1, v1, v2, zero } = this.world;
+    const p = this.body.GetCenterOfMassPosition();
+    r1.Set(p.GetX(), level, p.GetZ());
+    v1.Set(0, 1, 0);
+    v2.Set(0, -GRAVITY, 0);
+    return this.body.ApplyBuoyancyImpulse(r1, v1, floats, 1.1, 0.12, zero, v2, STEP);
+  }
+
   setLayer(layer: Layer): void {
     this.world.bodies.SetObjectLayer(this.id, layer);
   }
@@ -242,6 +255,7 @@ export class PhysicsWorld {
   readonly v2: Jolt.Vec3;
   readonly r1: Jolt.RVec3;
   readonly q1: Jolt.Quat;
+  readonly zero: Jolt.Vec3;
 
   private readonly shapes = new Map<string, Jolt.Shape>();
   private readonly tags: (Tag | null)[] = [null];
@@ -282,6 +296,7 @@ export class PhysicsWorld {
     this.v2 = new J.Vec3();
     this.r1 = new J.RVec3();
     this.q1 = new J.Quat(0, 0, 0, 1);
+    this.zero = new J.Vec3(0, 0, 0);
     this.v1.Set(0, -GRAVITY, 0);
     this.system.SetGravity(this.v1);
 
@@ -534,5 +549,6 @@ export class PhysicsWorld {
     J.destroy(this.v2);
     J.destroy(this.r1);
     J.destroy(this.q1);
+    J.destroy(this.zero);
   }
 }

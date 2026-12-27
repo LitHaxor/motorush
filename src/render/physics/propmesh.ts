@@ -12,7 +12,10 @@ const grain = makeNoise(0x9a11);
 
 type Paint = number | ((x: number, y: number, z: number) => number);
 
-/** Colour every corner, and shake it a little so nothing is one flat tone. */
+/**
+ * Colour every face by where its middle is, so that a stripe has a clean edge,
+ * and shake each corner a little so that nothing is one flat tone.
+ */
 function paint(g: THREE.BufferGeometry, tint: Paint, wear = 0.12): THREE.BufferGeometry {
   const plain = g.index ? g.toNonIndexed() : g;
   const at = plain.getAttribute('position');
@@ -21,7 +24,9 @@ function paint(g: THREE.BufferGeometry, tint: Paint, wear = 0.12): THREE.BufferG
     const x = at.getX(i);
     const y = at.getY(i);
     const z = at.getZ(i);
-    colour.set(typeof tint === 'function' ? tint(x, y, z) : tint);
+    const f = i - (i % 3);
+    const mid = (get: 'getX' | 'getY' | 'getZ'): number => (at[get](f) + at[get](f + 1) + at[get](f + 2)) / 3;
+    colour.set(typeof tint === 'function' ? tint(mid('getX'), mid('getY'), mid('getZ')) : tint);
     colour.multiplyScalar(1 + grain.at(x * 7 + z * 11, y * 9 + z * 3) * wear);
     colour.toArray(out, i * 3);
   }
@@ -161,12 +166,13 @@ function bale(): THREE.BufferGeometry {
   }
   g.translate(0, hy, 0);
   g.computeVertexNormals();
-  const straw = [0xd8b45e, 0xc9a24b, 0xe3c679, 0xb98f3f];
+  const straw = [0xcfae62, 0xc6a356, 0xd8ba74, 0xbd994d];
   const dressed = paint(g, (x, y, z) => {
     if (Math.abs(Math.abs(x) - hx * 0.42) < 0.018) return 0x8f3d2a;
-    const n = grain.at(x * 5 + 40, y * 46 + z * 40);
+    // Stalks, lying along it: long one way and fine the other.
+    const n = grain.at(x * 9 + 40, y * 90 + z * 75);
     return straw[Math.min(3, Math.floor((n * 0.5 + 0.5) * 4))];
-  }, 0.5);
+  }, 0.22);
   return dressed;
 }
 
