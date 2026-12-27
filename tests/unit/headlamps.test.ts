@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { Headlamps, installHeadlamps, LAMPS, lampSpots, projected, sendShine, SHINE, type Shining } from '../../src/render/headlamps';
+import { Headlamps, installHeadlamps, LAMPS, lampSpots, projected, sendShine, SHINE, throwBack, type Shining } from '../../src/render/headlamps';
 
 const at = (z: number, x = 0): Shining => ({
   frame: new THREE.Matrix4().makeTranslation(x, 0, z),
@@ -25,8 +25,8 @@ describe('headlights on the road', () => {
     // Before the light off the sky is added up, with everything it reads in scope.
     expect(after.apply.indexOf('lampLight')).toBeGreaterThan(after.apply.indexOf('geometryClearcoatNormal'));
     for (const key of ['declare', 'apply'] as const) {
-      expect(after[key].match(/#if/g)?.length).toBe((chunks[key].match(/#if/g)?.length ?? 0) + (key === 'apply' ? 1 : 0));
-      expect(after[key].match(/#endif/g)?.length).toBe((chunks[key].match(/#endif/g)?.length ?? 0) + (key === 'apply' ? 1 : 0));
+      expect(after[key].match(/#if/g)?.length).toBe((chunks[key].match(/#if/g)?.length ?? 0) + (key === 'apply' ? 2 : 0));
+      expect(after[key].match(/#endif/g)?.length).toBe((chunks[key].match(/#endif/g)?.length ?? 0) + (key === 'apply' ? 2 : 0));
     }
     expect(projected(after)).toEqual(after);
   });
@@ -118,6 +118,28 @@ describe('headlights on the road', () => {
     const cruising = SHINE.tail[0]!.w;
     lamps.update([{ ...at(-10), brake: 1 }], eye, ahead, 1);
     expect(SHINE.tail[0]!.w).toBeGreaterThan(cruising * 2);
+  });
+
+  it('shows more of what is in front when there is less else to see by, and no more red', () => {
+    const lamps = new Headlamps();
+    lamps.update([at(-10)], eye, ahead, 1);
+    const [front, rear] = [SHINE.at[0]!.w, SHINE.tail[0]!.w];
+    lamps.update([at(-10)], eye, ahead, 1, 6);
+    expect(SHINE.at[0]!.w).toBeCloseTo(front * 6);
+    expect(SHINE.tail[0]!.w).toBeCloseTo(rear);
+  });
+
+  it('comes back off paint and signs, and off nothing that has not been asked', () => {
+    const paint = throwBack(new THREE.MeshStandardMaterial(), 0.5);
+    // What three itself put there has to stay, or it is not lit at all.
+    expect(paint.defines).toMatchObject({ STANDARD: '', THROWS_BACK: '0.50' });
+    const { apply } = projected({
+      declare: THREE.ShaderLib.physical!.fragmentShader,
+      apply: '#if defined( RE_IndirectDiffuse )',
+    });
+    const [, only] = /#ifdef THROWS_BACK([\s\S]*?)#endif/.exec(apply)!;
+    expect(only).toContain('reflectedLight.directDiffuse += material.diffuseColor');
+    expect(apply.match(/THROWS_BACK/g)).toHaveLength(2);
   });
 
   it('finds the lamps of a car from where its glows are', () => {

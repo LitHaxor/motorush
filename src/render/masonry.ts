@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { applyPbr, loadSet, type PbrSet } from './assets';
+import { PAINT_BACK, throwBack } from './headlamps';
 import { makePavementTexture } from './textures';
 
 /** Metres one photograph covers, on a side. */
@@ -50,9 +51,9 @@ export function makeMasonry({ concrete, setts }: MasonryTextures): Masonry {
   const stones = new THREE.MeshStandardMaterial({ color: setts ? 0xffffff : 0x7d7871, roughness: 0.92 });
   if (setts) applyPbr(stones, setts, { normalScale: 1.1 });
   const slabs = makePavementTexture({ kerb: false });
-  const line = (color: number) => new THREE.MeshStandardMaterial({
+  const line = (color: number) => throwBack(new THREE.MeshStandardMaterial({
     color, roughness: 0.72, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5,
-  });
+  }), PAINT_BACK);
   const all = {
     concrete: cast(0xffffff, 0xaaa79e),
     pier: cast(0xa9a69c, 0x77746c),

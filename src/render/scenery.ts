@@ -11,6 +11,7 @@ import { stoneBoulder } from './boulders';
 import { isRocky } from './groundpatches';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type Ground } from './ground';
+import { throwBack } from './headlamps';
 import { forest, plantTrees, type PlantLibrary } from './plants';
 import { ribbonGeometry, vergeless, type Band } from './roadmesh';
 import { bridgeLamps } from './bridges';
@@ -81,6 +82,8 @@ const CHUNK = 200;
 const TURF_CHUNK = 60;
 /** Where turf has shrunk away to nothing, in metres. */
 const TURF_REACH = 120;
+/** Metres between one reflecting stud on the barrier and the next. */
+const STUDS = 12;
 
 /**
  * Split an instanced mesh into a grid of smaller ones so the frustum can throw
@@ -507,6 +510,31 @@ export function buildScenery(
   posts.instanceMatrix.needsUpdate = true;
   instancedMeshes.push(posts);
   disposables.push(postGeo, postMat);
+
+  // A stud on the rail every so often, which is how you see where a road goes in the
+  // dark: by day they are next to nothing.
+  if (preset.night > 0) {
+    const studs: THREE.Matrix4[] = [];
+    for (let s = -START_RUNUP; s < track.length; s += STUDS) {
+      if (onStreet(biomes, s)) continue;
+      for (const sign of [-1, 1]) {
+        if (away[sign < 0 ? 0 : 1].some((g) => s > g.from && s < g.to)) continue;
+        const p = track.toWorld(s, sign * (track.limitAt(s, sign) - 0.05));
+        dummy.position.set(p.x, p.y + 1.03, p.z);
+        dummy.rotation.set(0, p.heading, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        studs.push(dummy.matrix.clone());
+      }
+    }
+    const studGeo = new THREE.BoxGeometry(0.13, 0.2, 0.03);
+    const studMat = throwBack(new THREE.MeshStandardMaterial({ color: 0xffb347, roughness: 0.4 }), 3);
+    const row = new THREE.InstancedMesh(studGeo, studMat, Math.max(1, studs.length));
+    row.count = studs.length;
+    studs.forEach((m, i) => row.setMatrixAt(i, m));
+    instancedMeshes.push(row);
+    disposables.push(studGeo, studMat);
+  }
 
   // ------------------------------------------------------------ lamp posts
   const lampSpacing = 78;

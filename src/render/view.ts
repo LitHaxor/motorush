@@ -12,7 +12,7 @@ import { BIKE, COMBAT } from '../sim/config';
 import { swingProgress } from '../sim/combat';
 import { isBoosting } from '../sim/racer';
 
-import { pickSky, type SkyPreset, SKY_PRESETS } from './palette';
+import { askedHour, pickSky, type SkyPreset, SKY_PRESETS } from './palette';
 import { createSky, loadSkies, type SkyHandle, type SkyPhotos, photographSky } from './sky';
 import {
   buildRoad, buildPaddies,
@@ -41,6 +41,7 @@ import { Director } from './cinema';
 import { Exhausts } from './exhaust';
 import { Crashes } from './physics/crashes';
 import { locate, pitchAt } from './physics/place';
+import { Glare } from './glare';
 import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
@@ -239,6 +240,7 @@ export class GameView {
 
   private readonly line = new RacingLine();
   private readonly particles = new ParticleField();
+  private readonly glare = new Glare();
   /** Read by the sound, so that what is heard is what is seen. */
   readonly exhausts = new Exhausts();
   /** What goes over the finished world: see overlay.ts. */
@@ -316,7 +318,7 @@ export class GameView {
     this.canvas = canvas;
     this.world = world;
     this.weather = world.weather;
-    this.preset = underWeather(pickSky(world.seed), this.weather);
+    this.preset = underWeather(askedHour() ?? pickSky(world.seed), this.weather);
     this.autoQuality = (opts.quality ?? 'auto') === 'auto';
     if (opts.quality === 'low' || opts.quality === 'high') this.quality = opts.quality;
 
@@ -419,6 +421,8 @@ export class GameView {
     for (const h of [this.models.bike, this.models.rider]) if (h) hideFromMirror(h.group);
     hideFromMirror(this.particles.points);
     this.over.add(this.particles.points);
+    hideFromMirror(this.glare.mesh);
+    this.over.add(this.glare.mesh);
     this.scene.add(this.line.mesh);
     this.air = new Air(p);
     hideFromMirror(this.air.group);
@@ -474,7 +478,7 @@ export class GameView {
     this.scene.add(this.scenery.group);
     this.grass.keepOff = this.scenery.towns?.covers ?? null;
     this.grass.fill(world.localRacer.s);
-    this.lights = new Lights(this.scenery.lamps, this.preset);
+    this.lights = new Lights(this.scenery.lamps, this.preset, this.glare);
 
     this.water = buildWater(world.track, ground, this.preset);
     this.water.setMirror(this.quality === 'high');
@@ -624,7 +628,7 @@ export class GameView {
     this.teardownWorld();
     this.world = world;
     const { weather } = world;
-    const nextPreset = underWeather(pickSky(world.seed), weather);
+    const nextPreset = underWeather(askedHour() ?? pickSky(world.seed), weather);
     if (nextPreset.key !== this.preset.key || weather !== this.weather) this.setSky(nextPreset, weather);
     this.shake.reset();
     this.exhausts.reset();
@@ -656,6 +660,7 @@ export class GameView {
     this.post.setSky(this.preset);
     this.air.setSky(this.preset);
     this.lightParticles();
+    this.lights?.setSky(this.preset);
     this.renderer.toneMappingExposure = this.preset.exposure;
   }
 
@@ -1538,7 +1543,7 @@ export class GameView {
   /** On to another scene of the menu's film, with nothing left over from the last. */
   beginScene(angles: readonly string[], weather: WeatherKind): void {
     this.director?.begin(angles);
-    if (weather !== this.weather) this.setSky(underWeather(pickSky(this.world.seed), weather), weather);
+    if (weather !== this.weather) this.setSky(underWeather(askedHour() ?? pickSky(this.world.seed), weather), weather);
     this.exhausts.reset();
     this.burning = false;
     this.shake.reset();
@@ -1736,12 +1741,14 @@ export class GameView {
 
   /** Dust is lit by whatever is lighting everything else. */
   private lightParticles(): void {
-    const { sun, sunIntensity, fog, fogDensity, ambient } = this.preset;
+    const { sun, sunIntensity, fog, fogDensity, ambient, night, headlights } = this.preset;
     this.particles.setLight(
       new THREE.Color(sun).multiplyScalar(sunIntensity * 0.4).add(new THREE.Color(ambient).multiplyScalar(0.5)),
       new THREE.Color(fog), fogDensity,
     );
-    this.rain.set(WEATHERS[this.weather].rain, new THREE.Color(this.preset.haze).multiplyScalar(1.6));
+    // Rain shows the sky behind it, and by night whatever is shining through it.
+    const lit = new THREE.Color(0xfff0d8).multiplyScalar(night * (headlights - 1) * 0.02);
+    this.rain.set(WEATHERS[this.weather].rain, new THREE.Color(this.preset.haze).multiplyScalar(1.6).add(lit));
   }
 
   /** Tell the blur about everything that is moving on its own account. */
@@ -1786,6 +1793,7 @@ export class GameView {
     this.line.dispose();
     this.crashes?.dispose();
     this.particles.dispose();
+    this.glare.dispose();
     this.exhausts.dispose();
     this.air.dispose();
     this.rain.dispose();

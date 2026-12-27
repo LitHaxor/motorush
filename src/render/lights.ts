@@ -10,12 +10,15 @@
 import * as THREE from 'three';
 import type { BikeRig } from './bikemesh';
 import type { CarRig } from './carmesh';
+import type { Glare } from './glare';
 import { Headlamps, LAMPS, lampSpots, POSTS, SHINE, type Shining, type Spots } from './headlamps';
 import type { SkyPreset } from './palette';
 
 /** How far off a street lamp is worth a real light, in metres. */
 export const LAMP_REACH = 170;
 export const LAMP_POWER = 520;
+/** How much a lamp pointed at you dazzles, against how strongly it shows on the road. */
+const DAZZLE = 1.6;
 
 export class LampPool {
   readonly lights: { position: THREE.Vector3; intensity: number }[];
@@ -84,14 +87,17 @@ export class Lights {
   private readonly sizes = new Map<CarRig['type'], THREE.Vector3>();
   private readonly shining: Shining[] = [];
   private night = 0;
+  private shown = 1;
 
-  constructor(posts: readonly THREE.Vector3[], preset: SkyPreset) {
+  constructor(posts: readonly THREE.Vector3[], preset: SkyPreset, private readonly glare: Glare | null = null) {
     this.pool = new LampPool(posts, POSTS);
     this.setSky(preset);
   }
 
   setSky(preset: SkyPreset): void {
     this.night = preset.night;
+    this.shown = preset.headlights;
+    this.glare?.setLight(preset.night * preset.headlights * DAZZLE, preset.fogDensity);
   }
 
   private beam(
@@ -157,7 +163,8 @@ export class Lights {
         brake: car.braking,
       });
     }
-    this.lamps.update(shining, eye, camera.getWorldDirection(this.toward), this.night);
+    this.lamps.update(shining, eye, camera.getWorldDirection(this.toward), this.night, this.shown);
+    this.glare?.update(shining, eye);
 
     // The same ones light the air, in the same order: the list is nearest first.
     for (let i = 0; i < LAMPS && this.beams.count <= BEAMS - 6; i++) {

@@ -139,6 +139,19 @@ describe('the sea', () => {
   });
 });
 
+describe('what glitters on it', () => {
+  it('is as bright as what is up there, and the moon is not the sun', () => {
+    const { track, ground } = lands()[0];
+    const [by, under] = ['highnoon', 'night'].map((key) => {
+      const water = buildWater(track, ground, SKY_PRESETS.find((s) => s.key === key)!);
+      const { sunColor } = (water.group.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material.uniforms;
+      return sunColor!.value as THREE.Color;
+    });
+    expect(under!.g).toBeLessThan(by!.g * 0.3);
+    expect(under!.g).toBeGreaterThan(0);
+  });
+});
+
 describe('the mirror', () => {
   it('has haze, not black, where there is nothing to see', () => {
     // Half of the picture is under the water and never drawn. Ripples reach into

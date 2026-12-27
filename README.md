@@ -130,6 +130,13 @@ one group for each feature or each 260 m of expressway, hidden past the fog, and
 on the graphics card by `prepare()` before the race starts. Lamps are places for the
 few real lights there are to be moved between, never lights of their own.
 
+**The hour and the weather.** Both come out of the seed, so a whole room rides through
+the same ones: golden hour, noon, dusk or night (`palette.ts`), and under any of five
+skies (`weather.ts`). At night nearly all the light is lamps. A headlight does most of
+the work out of town, and what lies beyond it - paint, signs, studs on the barrier -
+throws its light back (`throwBack` in `headlamps.ts`). To look at one on purpose, add
+`?offline=1&hour=night&weather=rain` to the address.
+
 **Pictures.** A megabyte of leaves is thirty-eight on the graphics card, so the
 card is asked to pack every picture down to a quarter while the loading screen is
 up (`packing.ts`), and each one is checked against the original afterwards: one

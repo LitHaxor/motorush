@@ -12,7 +12,7 @@ MotoRush uses CC0, CC-BY and MIT assets; the licence is beside each one.
 | Concrete (kerbs, islands)  | [Poly Haven — Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) | CC0 |
 | Setts (islands)            | [Poly Haven — Cobblestone Floor 08](https://polyhaven.com/a/cobblestone_floor_08) | CC0 |
 | Turf (terrain)             | [Poly Haven — Leafy Grass](https://polyhaven.com/a/leafy_grass), [Withered Grass](https://polyhaven.com/a/withered_grass) | CC0 |
-| Skies                      | [Poly Haven](https://polyhaven.com) — Kloofendal 48d Partly Cloudy, Kloppenheim 06, Belfast Sunset, Kloofendal Overcast, Overcast Soil, Kloofendal Misty Morning (pure sky versions) | CC0 |
+| Skies                      | [Poly Haven](https://polyhaven.com) — Kloofendal 48d Partly Cloudy, Kloppenheim 06, Belfast Sunset, Kloofendal Overcast, Overcast Soil, Kloofendal Misty Morning, Qwantani Moonrise (pure sky versions) | CC0 |
 | Trees and bushes           | [Poly Haven](https://polyhaven.com) — Fir Sapling Medium, Jacaranda Tree, Island Tree 01 and 02, Tree Small 02, Searsia Burchellii, Searsia Lucida | CC0 |
 | Conifer branches (trees)   | [ambientCG — LeafSet019](https://ambientcg.com/view?id=LeafSet019) | CC0 |
 | Broadleaf leaves (trees)   | [ambientCG — LeafSet005](https://ambientcg.com/view?id=LeafSet005) | CC0 |

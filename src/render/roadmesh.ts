@@ -13,6 +13,7 @@ import { applyPbr, type GroundTextures } from './assets';
 import { soak, type Soaking } from './weather';
 import { paveCities } from './city/land';
 import { cullByDistance, type DistanceCull } from './cull';
+import { PAINT_BACK, throwBack } from './headlamps';
 import {
   PADDY, paddyLevel, ROW, START_RUNUP, type ElevateFn, type Ground, type Paddy,
 } from './ground';
@@ -349,6 +350,7 @@ export function buildRoad(
     polygonOffsetUnits: -4,
   });
   onlyWherePainted(markMat);
+  throwBack(markMat, PAINT_BACK);
   // A ring has lines of its own, painted round it rather than along us, and an
   // expressway has more of them than this picture does.
   const fast = expressways(track).map((d) => reach(d, track));

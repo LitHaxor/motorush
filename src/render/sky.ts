@@ -23,11 +23,12 @@ const FRAG = /* glsl */ `
   uniform vec3 uCloudColor;
   uniform float uCloudAmount;
   uniform float uTime;
+  uniform float uDisc;
+  uniform float uMoon;
   #ifdef PHOTOGRAPHED
     uniform sampler2D uPhoto;
     uniform float uTurn;
-    uniform float uGain;
-    uniform float uDisc;
+    uniform vec3 uGain;
     uniform float uFlash;
   #endif
 
@@ -45,9 +46,46 @@ const FRAG = /* glsl */ `
     return v;
   }
 
+  // Half its width, in radians: three times what it really is, and as wide as anybody remembers it.
+  const float MOON = 0.0165;
+  /** The stars, and the moon in front of them. A photograph of either is a smear. */
+  vec3 afterDark(vec3 sky, vec3 dir, float dot_) {
+    // One to a box of sky at most, and none that reaches out of its own, so that the
+    // boxes round about need never be asked.
+    vec3 box = floor(dir * 64.0);
+    vec3 dice = fract(sin(vec3(dot(box, vec3(127.1, 311.7, 74.7)), dot(box, vec3(269.5, 183.3, 246.1)), dot(box, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+    vec3 star = normalize(box + 0.1 + 0.8 * dice);
+    vec3 inside = abs(star * 64.0 - box - 0.5);
+    float own = step(max(inside.x, max(inside.y, inside.z)), 0.36);
+    float size = max(0.0005, dot_ * 0.7);
+    float off = length(dir - star) / size;
+    // Few are bright and most can hardly be seen.
+    float lot = fract(dice.x * 91.7 + dice.y * 37.3 + dice.z * 11.9);
+    float bright = own * (0.05 + 1.6 * pow(lot, 24.0)) * step(0.6, lot);
+    // Low down they shine through more air, and tremble.
+    bright *= 1.0 - 0.45 * smoothstep(0.5, 0.05, dir.y) * (0.5 + 0.5 * sin(uTime * (5.0 + dice.x * 6.0) + dice.y * 40.0));
+    vec3 tint = mix(vec3(1.0, 0.82, 0.62), vec3(0.72, 0.84, 1.0), smoothstep(0.1, 0.5, dice.z));
+    sky += tint * bright * exp(-off * off) * smoothstep(0.02, 0.24, dir.y) * uMoon;
+
+    vec3 toMoon = normalize(uSunDir);
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toMoon));
+    vec2 at = vec2(dot(dir, right), dot(dir, cross(toMoon, right))) / MOON;
+    float out_ = length(at);
+    if (out_ > 14.0 || dot(dir, toMoon) < 0.0) return sky;
+    if (out_ < 1.2) {
+      // Seas and highlands, near enough.
+      float seas = smoothstep(0.42, 0.62, fbm(at * 1.5 + 7.3)) * 0.42 + 0.2 * (fbm(at * 6.0 + 3.1) - 0.5);
+      vec3 face = uSunColor * uMoon * mix(1.0, 0.8, out_ * out_) * (1.0 - seas) * 2.6;
+      sky = mix(face, sky, smoothstep(1.0 - dot_ / MOON, 1.0 + dot_ / MOON, out_));
+    }
+    return sky + uSunColor * uMoon * exp(-out_ * 0.35) * 0.05;
+  }
+
   void main() {
     vec3 dir = normalize(vDir);
     float h = clamp(dir.y, -1.0, 1.0);
+    // How far it is from one dot of the picture to the next, asked where every dot asks it.
+    float dot_ = length(fwidth(dir)) * 0.7;
 
     #ifdef PHOTOGRAPHED
       // Stored as the square root over a range of eight, from ten degrees below
@@ -58,7 +96,8 @@ const FRAG = /* glsl */ `
       // The land ends in fog, and the sky has to start in the same colour.
       seen = mix(uHaze, seen, smoothstep(-0.03, 0.055, h));
       float toSun = max(dot(dir, normalize(uSunDir)), 0.0);
-      seen += uSunColor * pow(toSun, 2600.0) * 26.0 * uDisc;
+      if (uMoon * uDisc > 0.0) seen = afterDark(seen, dir, dot_);
+      else seen += uSunColor * pow(toSun, 2600.0) * 26.0 * uDisc;
       gl_FragColor = vec4(seen * (1.0 + uFlash * 5.0) + uFlash * vec3(0.35, 0.4, 0.55), 1.0);
       return;
     #endif
@@ -70,8 +109,8 @@ const FRAG = /* glsl */ `
 
     // Sun disc + broad glow.
     float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    col += uSunColor * pow(sunDot, 480.0) * 6.0;
-    col += uSunColor * pow(sunDot, 7.0) * 0.32;
+    if (uMoon * uDisc > 0.0) col = afterDark(col, dir, dot_);
+    else if (uMoon <= 0.0) col += uSunColor * (pow(sunDot, 480.0) * 6.0 + pow(sunDot, 7.0) * 0.32);
 
     // Clouds drift slowly across the upper hemisphere.
     if (h > 0.02) {
@@ -126,8 +165,9 @@ export function createSky(preset: SkyPreset, photo: THREE.Texture | null = null,
     uCloudAmount: { value: preset.cloudAmount },
     uTime: { value: 0 },
     uPhoto: { value: photo },
-    uGain: { value: preset.photo.gain },
+    uGain: { value: new THREE.Color(preset.photo.tint ?? 0xffffff).multiplyScalar(preset.photo.gain) },
     uDisc: { value: preset.photo.disc },
+    uMoon: { value: preset.moon },
     uFlash: { value: 0 },
     uTurn: {
       value: preset.photo.sun / 360 - Math.atan2(preset.sunDir[2], preset.sunDir[0]) / (Math.PI * 2),

@@ -478,14 +478,20 @@ const HAZE = /* glsl */ `
       float from = max(0.0, along - reach);
       float till = min(away, along + reach);
       if (till <= from) continue;
+      // Closer together the nearer they are to the lamp, where nearly all of it is.
+      // Evenly spread, one dot caught that and the next did not, and against a dark
+      // sky it was a weave. A headlight's reaches further, and is nearer to even.
+      float gap = max(length(to - ray * along), max(0.3, reach * reach * 0.02));
+      float a = atan((from - along) / gap), fan = atan((till - along) / gap) - a;
       float glow = 0.0;
       for (int i = 0; i < ${BEAM_STEPS}; i++) {
-        vec3 v = eye + ray * mix(from, till, (float(i) + jitter) / float(${BEAM_STEPS})) - beamAt[b];
+        float t = tan(a + fan * (float(i) + jitter) / float(${BEAM_STEPS}));
+        vec3 v = eye + ray * (along + gap * t) - beamAt[b];
         float d = length(v);
         float inside = smoothstep(beamShape[b].x, beamShape[b].y, dot(v / max(d, 0.001), beamToward[b]));
-        glow += inside * exp(-d * beamShape[b].z) / (1.0 + d * 0.35);
+        glow += inside * exp(-d * beamShape[b].z) / (1.0 + d * 0.35) * (1.0 + t * t);
       }
-      gathered += beamTint[b] * glow * (till - from) / float(${BEAM_STEPS}) * (0.03 + density * 14.0);
+      gathered += beamTint[b] * glow * gap * fan / float(${BEAM_STEPS}) * (0.03 + density * 14.0);
     }
     gl_FragColor = vec4(gathered, through);
   }
@@ -598,6 +604,7 @@ const FINISH = /* glsl */ `
   uniform float time;
   uniform vec3 low;
   uniform vec3 high;
+  uniform float drain;
   ${SHIMMER}
   ${GRAIN}
   const mat3 INTO = ${glslMatrix(AGX_IN)};
@@ -638,7 +645,13 @@ const FINISH = /* glsl */ `
     c = max(c + clamp((c - round) * 0.45, -0.12 * c - 0.02, 0.12 * c + 0.02), 0.0);
     // The glow goes on here rather than in a pass of its own over the whole picture.
     if (glows) c += texture2D(glow, vUv).rgb;
-    c = agx(c * exposure);
+    c *= exposure;
+    // In the dark an eye sees how bright a thing is and not what colour, and blue last.
+    // Not where there is a lamp on it, which is what is redder than it is blue.
+    float most = max(max(c.r, max(c.g, c.b)), 1e-4);
+    float dark = (1.0 - smoothstep(0.03, 0.6, most)) * (1.0 - smoothstep(0.1, 0.6, (c.r - c.b) / most));
+    c = mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * vec3(0.62, 0.92, 1.85), drain * dark);
+    c = agx(c);
     // Shadows one way and highlights the other, which is most of what a grade is.
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c += low * (1.0 - smoothstep(0.0, 0.55, l)) + high * smoothstep(0.35, 1.0, l);
@@ -740,7 +753,7 @@ export class Post {
   });
   private readonly finishPass = pass(FINISH, {
     picture: { value: null }, glow: { value: null }, glows: { value: false }, texel: { value: new THREE.Vector2() }, exposure: { value: 1 }, rush: { value: 0 }, rain: { value: 0 },
-    time: { value: 0 }, low: { value: new THREE.Vector3() }, high: { value: new THREE.Vector3() },
+    time: { value: 0 }, low: { value: new THREE.Vector3() }, high: { value: new THREE.Vector3() }, drain: { value: 0 },
     heatCount: { value: 0 }, heat: { value: Array.from({ length: HOT_SPOTS }, () => new THREE.Vector4()) },
   });
 
@@ -757,6 +770,7 @@ export class Post {
     (this.bloom.highPassUniforms as Record<string, THREE.IUniform>).smoothWidth!.value = 1;
     this.world = this.worldTarget();
     this.keepGlowApart();
+    this.roundOffGlow();
     const several = (count: number) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, count });
     const plain = (type: THREE.TextureDataType = THREE.HalfFloatType) =>
       new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false });
@@ -781,6 +795,19 @@ export class Post {
     };
   }
 
+  /**
+   * Each size of the glow is spread by a bell curve that three cuts off a third of the
+   * way down its side, and what is left of that is a square: every lamp a long way off
+   * in the dark had a box round it. This one gets to nothing by the time it stops.
+   */
+  private roundOffGlow(): void {
+    for (const { uniforms } of this.bloom.separableBlurMaterials) {
+      const curve = uniforms.gaussianCoefficients!;
+      const reach = (curve.value as number[]).length;
+      curve.value = Array.from({ length: reach }, (_, i) => Math.exp(-0.5 * (i / (reach * 0.42)) ** 2));
+    }
+  }
+
   private worldTarget(): THREE.WebGLRenderTarget {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     target.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
@@ -798,6 +825,7 @@ export class Post {
     finish.exposure!.value = preset.exposure;
     (finish.low!.value as THREE.Vector3).set(...preset.grade.low);
     (finish.high!.value as THREE.Vector3).set(...preset.grade.high);
+    finish.drain!.value = preset.grade.drain ?? 0;
   }
 
   /** All of it, or only the drawing, the glow and the grade. */
