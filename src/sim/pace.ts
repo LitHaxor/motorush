@@ -18,6 +18,8 @@ import type { Track } from './track';
 export const PACE = {
   /** Share of full lock a corner is taken with. The rest is for putting it right. */
   lock: 0.76,
+  /** And of what the tyres will take, before they let go. */
+  grip: 0.85,
   /** Braking the pace allows for. A bike can do a third better in a panic. */
   brake: 19,
   /** Quick enough to mean "as fast as it will go", nitrous and downhill included. */
@@ -93,10 +95,12 @@ export class Pace {
   private fastest(s: number, across: number): number {
     const at = this.track.sampleAt(s).curvature;
     const round = this.track.stretch(s, this.lineAt(s));
+    const bend = Math.abs(at / round);
     const needed = (v: number): number =>
       Math.abs((across * v) / round - corneringDrift(at / round, v));
     const spare = (v: number): boolean =>
-      needed(v) <= PACE.lock * BIKE.steerSpeed * steerAuthority(v);
+      needed(v) <= PACE.lock * BIKE.steerSpeed * steerAuthority(v)
+      && (bend < BIKE.tightFrom || bend * v * v <= BIKE.grip * PACE.grip);
     if (spare(PACE.flat)) return PACE.flat;
     let low: number = PACE.crawl;
     let high: number = PACE.flat;

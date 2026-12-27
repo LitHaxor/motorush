@@ -58,7 +58,8 @@ export interface StepContext {
 export function corneringDrift(curvature: number, speed: number): number {
   const force = curvature * speed * speed;
   const slide = Math.max(0, Math.abs(force) - BIKE.grip) * BIKE.washOut;
-  return force * 0.23 * BIKE.driftFactor + Math.sign(force) * slide;
+  const tight = clamp((Math.abs(curvature) - BIKE.tightFrom) / (BIKE.tightTo - BIKE.tightFrom), 0, 1);
+  return force * 0.23 * BIKE.driftFactor * (1 - (1 - BIKE.tightHold) * tight) + Math.sign(force) * slide;
 }
 
 /** Steering authority 0..1 - you cannot flick the bike around at walking pace. */

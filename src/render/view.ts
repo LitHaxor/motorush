@@ -59,6 +59,7 @@ import { Post, type MoverList } from './post';
 import { rehearse } from './rehearsal';
 import { Struggling } from './struggling';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
+import { Chase, keepInView } from './chase';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
   loadGroundTextures, type GroundTextures,
@@ -104,15 +105,6 @@ const CAM = {
    * in one frame.
    */
   splitBlend: 3.5,
-  /**
-   * A sideways move larger than this was not steered, so the camera follows it
-   * exactly instead of easing after it.
-   *
-   * Full lock moves the bike about 13.5 m/s sideways, which is 0.22m in a
-   * sixtieth of a second, so this is an order of magnitude beyond anything a
-   * rider can do and will only ever catch a track-imposed shift.
-   */
-  teleportLateral: 2.5,
   /**
    * How quickly the camera accepts that the rider has changed sides, per
    * second. Slow enough that the swing reads as a look across rather than a
@@ -247,7 +239,7 @@ export class GameView {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
 
-  private camLateral = 0;
+  private readonly chase = new Chase();
   /**
    * Where the camera is aiming across the road, smoothed.
    *
@@ -518,7 +510,7 @@ export class GameView {
       people: this.crowd ? { get: (id) => this.crowd?.figure(id) } : this.pedRigs,
     });
 
-    this.camLateral = world.localRacer.lateral;
+    this.chase.reset();
     this.camLookCentre = 0;
     this.camSide = Math.sign(world.localRacer.lateral || 1);
   }
@@ -1433,25 +1425,11 @@ export class GameView {
     const track = world.track;
     const speedNorm = clamp(p.speed / BIKE.maxSpeed, 0, 1);
 
-    /*
-     * Follow the bike sideways - but go with it when it is moved rather than
-     * ridden.
-     *
-     * Where a split opens under a rider the track ejects them from the island
-     * in one step: measured at over five metres in a single frame. Damping
-     * towards that leaves the camera five metres behind the bike and a third
-     * of a second late, which is the lurch-then-catch-up at the mouth of every
-     * fork. No rider can steer that far in a frame, so a jump this large is not
-     * steering, and the camera simply goes with it.
-     */
-    const moved = Math.abs(seen.lateral - this.camLateral);
-    this.camLateral = moved > CAM.teleportLateral
-      ? seen.lateral
-      : damp(this.camLateral, seen.lateral, 3.4, dt);
+    const across = this.chase.follow(seen.lateral, track.curvatureAt(seen.s), dt);
     const down = this.downAnim.get(p.id) ?? 0;
     const back = CAM.back + speedNorm * CAM.backSpeedGain + down * 2.4;
 
-    const behind = track.toWorld(seen.s - back, this.camLateral, this.tmpSample);
+    const behind = track.toWorld(seen.s - back, across, this.tmpSample);
     const height = CAM.height + down * 1.5;
     this.camera.position.set(behind.x, behind.y + height, behind.z);
 
@@ -1479,6 +1457,8 @@ export class GameView {
     const lookLateral = lookCentre + (seen.lateral - lookCentre) * 0.55;
     const ahead = track.toWorld(seen.s + CAM.lookAhead, lookLateral, this.tmpSample);
     this.tmpVec2.set(ahead.x, ahead.y + CAM.lookHeight, ahead.z);
+    const bike = track.toWorld(seen.s, seen.lateral, this.tmpSample);
+    keepInView(this.camera.position, this.tmpVec.set(bike.x, bike.y, bike.z), this.tmpVec2);
 
     const riding = p.state !== 'down';
     const boost = riding && isBoosting(p) ? 1 : 0;

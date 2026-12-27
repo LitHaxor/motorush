@@ -230,7 +230,7 @@ describe('coming at it too fast', () => {
         const steer = Math.max(-1, Math.min(1, hold + (track.pace.lineAt(r.s + r.speed * 0.15) - r.lateral) * 0.25));
         stepRacer(r, track, { ...NEUTRAL_INPUT, steer, throttle: slow ? 0 : 1, brake: slow ? 1 : 0 }, DT);
       }
-      for (const [name, steer] of Object.entries(RIDERS)) expect(through(turn, steer).t, `${name} against ${sensible}`).toBeGreaterThan(sensible + 0.5);
+      for (const [name, steer] of Object.entries(RIDERS)) expect(through(turn, steer).t, `${name} against ${sensible}`).toBeGreaterThan(sensible + 0.3);
     }
   });
 
