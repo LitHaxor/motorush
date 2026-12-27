@@ -108,6 +108,8 @@ interface Impact {
 
 /** For this long after a crash, being moved is put down to the crash. */
 const SETTLING = 3;
+/** Further across the road than this and it is a cut, in metres. */
+const ACROSS = 6.5;
 
 /** Things that may go wrong before it is taken to be hopeless. */
 const MOST_UPSETS = 3;
@@ -495,6 +497,13 @@ export class Crashes {
         m.spill.bikeSpot(r, spot);
         m.slip.s = spot.s - r.s;
         m.slip.lateral = spot.lateral - r.lateral;
+        // Unless that is the wrong side of the road, which nobody is put back on.
+        // Made up like the rest it would be a bike going sideways through whoever
+        // is coming the other way, for seconds, with nothing where it is drawn.
+        if (Math.abs(m.slip.lateral) > ACROSS) {
+          m.slip.s = 0;
+          m.slip.lateral = 0;
+        }
       }
       m.tender = SETTLING;
     } else if (r.state === 'ride' && m.tender > 0) {

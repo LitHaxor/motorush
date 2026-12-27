@@ -94,7 +94,11 @@ describe('the solid world', () => {
         if (race.obstacles.some((o) => Math.abs(o.s - s) < 3 && Math.abs(o.lateral - lateral) < 3)) continue;
         if (track.expresswayAt(s) > 0) continue;
         // Close in to a bend the land is folded up, and is whatever it is.
-        if (Math.abs(track.curvatureAt(s)) > 0.01 && Math.abs(lateral) > 12) continue;
+        const bend = Math.max(...[-20, 0, 20].map((d) => Math.abs(track.curvatureAt(s + d))));
+        if (bend > 0.01 && Math.abs(lateral) > 12) continue;
+        // On the step from one paddy to the next, it is the drawn triangle that
+        // is stood on, and the sums go straight from corner to corner of it.
+        if (Math.abs(lie.heightAt(s + 1.5, lateral) - lie.heightAt(s - 1.5, lateral)) > 0.4) continue;
         const got = surface(s, lateral, 90);
         expect(got, `nothing at s ${s} lateral ${lateral}`).not.toBeNull();
         expect(Math.abs(got! - lie.heightAt(s, lateral)), `s ${s} lateral ${lateral}`).toBeLessThan(0.12);

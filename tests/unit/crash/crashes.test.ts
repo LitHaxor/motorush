@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { TRACK } from '../../../src/sim/config';
 import { knockDown } from '../../../src/sim/racer';
 import { makeRng } from '../../../src/sim/mathx';
 import type { RacerInput } from '../../../src/sim/types';
@@ -31,6 +30,7 @@ describe('one crash, start to finish', () => {
     const rng = makeRng(5);
     let furthest = 0;
     let widest = 0;
+    let cuts = 0;
     for (let n = 0; n < 40; n++) {
       const lateral = rng.range(-12, 12);
       const { world, me } = riding(31, rng.range(300, 5000), lateral, rng.range(12, 72));
@@ -43,11 +43,22 @@ describe('one crash, start to finish', () => {
       const hustle = rng.chance(0.5) ? 1 : 0;
       let back = -1;
       let paceBefore = 0;
+      let wasDown = true;
       for (let i = 0; i < 900 && back < 0; i++) {
         world.step(DT, input({ throttle: hustle }));
         stage.frame();
         const now = stage.hips(me.id, last);
         // Nobody covers ground faster than they came in, give or take a bounce.
+        // But for the one cut there is, from the wrong side of the road to theirs.
+        const cut = wasDown && me.state === 'ride' && stage.crashes.slip(me).lateral === 0;
+        wasDown = me.state === 'down';
+        if (cut) {
+          cuts++;
+          before.copy(now);
+          bikeBefore.copy(bike);
+          paceBefore = 0;
+          continue;
+        }
         const pace = now.distanceTo(before) / DT;
         const when = `crash ${n} frame ${i} ${me.state} ${me.riderPhase}`;
         expect(pace, when).toBeLessThan(80);
@@ -69,10 +80,12 @@ describe('one crash, start to finish', () => {
       expect(back, `crash ${n} never ended`).toBeGreaterThan(0);
     }
     // What is seen and what is so are never far apart. Along the road, the six
-    // metres the simulation sets them back and little more; across it, at worst
-    // half a fork's island, which it lifts them off the middle of.
+    // metres the simulation sets them back and little more; across it, a lane and
+    // a half, since any more than that is cut.
     expect(furthest).toBeLessThan(10);
-    expect(widest).toBeLessThan(TRACK.forkHalfWidth + 2);
+    expect(widest).toBeLessThan(6.6);
+    expect(cuts).toBeGreaterThan(3);
+    expect(cuts).toBeLessThan(25);
   }, 60_000);
 
   it('starts again if they are hit while still climbing on', () => {

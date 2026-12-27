@@ -99,6 +99,7 @@ function crash(seed: number, s: number, rng: ReturnType<typeof makeRng>): string
   const before = stage.hips(me.id).clone();
   let still = 0;
   let riding = 0;
+  let wasDown = true;
   let i = 0;
   for (; i < 900 && riding < 90; i++) {
     world.step(DT, me.state === 'down' ? input(gas) : hands(track, me));
@@ -111,7 +112,10 @@ function crash(seed: number, s: number, rng: ReturnType<typeof makeRng>): string
     const island = track.ringAt(at.s) && at.lateral < 0;
     const up = hips.y - (island ? lie.floor(hips, me.s) : lie.floorAt(at.s, at.lateral));
     if (up < -0.12) say(`${(-up).toFixed(2)} under the ground at ${i}, ${me.riderPhase}`);
-    if (pace > 90) say(`jumped at ${i}, ${me.riderPhase}`);
+    // The one jump there is allowed to be is a cut, back to their own side.
+    const cut = wasDown && me.state === 'ride' && stage.crashes.slip(me).lateral === 0;
+    wasDown = me.state === 'down';
+    if (pace > 90 && !cut) say(`jumped at ${i}, ${me.riderPhase}`);
     // Left there, that is, and nowhere near the ground. Anybody may be hung up on
     // a road sign for a moment.
     still = pace < 0.6 ? still + 1 : 0;
