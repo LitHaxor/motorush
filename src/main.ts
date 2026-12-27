@@ -849,7 +849,7 @@ class Game {
     if (!intro || !view) return;
     const events = intro.step(dt, real);
     const clip = intro.begun();
-    if (clip) view.beginScene(clip.shots, clip.weather);
+    if (clip) view.beginScene(clip.shots, clip.weather, clip.hour);
     // Sparks and falls, but nothing for the HUD to say or the speakers to play.
     if (events.length) view.handleEvents(events);
     if (intro.blown()) view.explode();
@@ -865,7 +865,7 @@ class Game {
     window.setTimeout(() => {
       // Gone into a race while it was getting dark, or somebody has come back to the menu.
       if (this.intro === from && performance.now() - this.touchedAt > DIP_MS) {
-        const hour = pickSky(this.world.seed).key;
+        const { hour } = from.clip;
         const roads = ROADS.filter((seed) => seed !== this.world.seed && pickSky(seed).key !== hour);
         const seed = roads[Math.floor(Math.random() * roads.length)]!;
         this.intro = new Intro(seed, this.reel);

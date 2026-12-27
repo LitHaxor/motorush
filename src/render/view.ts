@@ -12,7 +12,7 @@ import { BIKE, COMBAT } from '../sim/config';
 import { swingProgress } from '../sim/combat';
 import { isBoosting } from '../sim/racer';
 
-import { askedHour, pickSky, type SkyPreset, SKY_PRESETS } from './palette';
+import { askedHour, pickSky, skyAt, type SkyPreset, SKY_PRESETS } from './palette';
 import { createSky, loadSkies, type SkyHandle, type SkyPhotos, photographSky } from './sky';
 import {
   buildRoad, buildPaddies,
@@ -661,6 +661,9 @@ export class GameView {
     this.air.setSky(this.preset);
     this.lightParticles();
     this.lights?.setSky(this.preset);
+    this.scenery?.setSky(this.preset);
+    this.water?.setSky(this.preset);
+    this.features?.setLamps(this.preset.night);
     this.renderer.toneMappingExposure = this.preset.exposure;
   }
 
@@ -1541,9 +1544,10 @@ export class GameView {
   };
 
   /** On to another scene of the menu's film, with nothing left over from the last. */
-  beginScene(angles: readonly string[], weather: WeatherKind): void {
+  beginScene(angles: readonly string[], weather: WeatherKind, hour: string): void {
     this.director?.begin(angles);
-    if (weather !== this.weather) this.setSky(underWeather(askedHour() ?? pickSky(this.world.seed), weather), weather);
+    const sky = askedHour() ?? skyAt(hour);
+    if (weather !== this.weather || sky.key !== this.preset.key) this.setSky(underWeather(sky, weather), weather);
     this.exhausts.reset();
     this.burning = false;
     this.shake.reset();

@@ -15,6 +15,7 @@ import { throwBack } from './headlamps';
 import { forest, plantTrees, type PlantLibrary } from './plants';
 import { ribbonGeometry, vergeless, type Band } from './roadmesh';
 import { bridgeLamps } from './bridges';
+import { lampGlow } from './roadfeatures';
 import { expresswayLamps } from './expressway';
 import { islandPlants } from './roundabouts';
 import { hideFromMirror } from './water';
@@ -49,6 +50,8 @@ export interface SceneryHandle {
    * kilometres up the road sits squarely inside it and draws in full.
    */
   cull: DistanceCull;
+  /** All of it at another hour, or in other weather. */
+  setSky(preset: SkyPreset): void;
   dispose(): void;
 }
 
@@ -513,28 +516,26 @@ export function buildScenery(
 
   // A stud on the rail every so often, which is how you see where a road goes in the
   // dark: by day they are next to nothing.
-  if (preset.night > 0) {
-    const studs: THREE.Matrix4[] = [];
-    for (let s = -START_RUNUP; s < track.length; s += STUDS) {
-      if (onStreet(biomes, s)) continue;
-      for (const sign of [-1, 1]) {
-        if (away[sign < 0 ? 0 : 1].some((g) => s > g.from && s < g.to)) continue;
-        const p = track.toWorld(s, sign * (track.limitAt(s, sign) - 0.05));
-        dummy.position.set(p.x, p.y + 1.03, p.z);
-        dummy.rotation.set(0, p.heading, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        studs.push(dummy.matrix.clone());
-      }
+  const studs: THREE.Matrix4[] = [];
+  for (let s = -START_RUNUP; s < track.length; s += STUDS) {
+    if (onStreet(biomes, s)) continue;
+    for (const sign of [-1, 1]) {
+      if (away[sign < 0 ? 0 : 1].some((g) => s > g.from && s < g.to)) continue;
+      const p = track.toWorld(s, sign * (track.limitAt(s, sign) - 0.05));
+      dummy.position.set(p.x, p.y + 1.03, p.z);
+      dummy.rotation.set(0, p.heading, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      studs.push(dummy.matrix.clone());
     }
-    const studGeo = new THREE.BoxGeometry(0.13, 0.2, 0.03);
-    const studMat = throwBack(new THREE.MeshStandardMaterial({ color: 0xffb347, roughness: 0.4 }), 3);
-    const row = new THREE.InstancedMesh(studGeo, studMat, Math.max(1, studs.length));
-    row.count = studs.length;
-    studs.forEach((m, i) => row.setMatrixAt(i, m));
-    instancedMeshes.push(row);
-    disposables.push(studGeo, studMat);
   }
+  const studGeo = new THREE.BoxGeometry(0.13, 0.2, 0.03);
+  const studMat = throwBack(new THREE.MeshStandardMaterial({ color: 0xffb347, roughness: 0.4 }), 3);
+  const row = new THREE.InstancedMesh(studGeo, studMat, Math.max(1, studs.length));
+  row.count = studs.length;
+  studs.forEach((m, i) => row.setMatrixAt(i, m));
+  instancedMeshes.push(row);
+  disposables.push(studGeo, studMat);
 
   // ------------------------------------------------------------ lamp posts
   const lampSpacing = 78;
@@ -548,7 +549,7 @@ export function buildScenery(
   const headMat = new THREE.MeshStandardMaterial({
     color: 0xffe9b8,
     emissive: 0xffd98a,
-    emissiveIntensity: 0.25 + preset.night * 9,
+    emissiveIntensity: lampGlow(preset.night),
     toneMapped: false,
   });
   const heads = new THREE.InstancedMesh(headGeo, headMat, lampCount);
@@ -631,10 +632,11 @@ export function buildScenery(
   // out that they barely move and sit low on the horizon.
   const mtnGeo = new THREE.ConeGeometry(1, 1, 9);
   const mtnMat = new THREE.MeshBasicMaterial({
-    // Almost the haze colour: distant hills should be atmosphere, not objects.
-    color: new THREE.Color(preset.haze).lerp(new THREE.Color(preset.fog), 0.6),
     fog: false,
   });
+  // Almost the haze colour: distant hills should be atmosphere, not objects.
+  const inHaze = (sky: SkyPreset): void => { mtnMat.color.set(sky.haze).lerp(new THREE.Color(sky.fog), 0.6); };
+  inHaze(preset);
   const ridge = 26;
   for (let i = 0; i < ridge; i++) {
     const a = (i / ridge) * Math.PI * 2 + rng.range(-0.1, 0.1);
@@ -672,6 +674,11 @@ export function buildScenery(
       towns?.cull(x, z, radius);
       cullScenery(x, z, radius);
       cullTurf(x, z, radius);
+    },
+    setSky(sky) {
+      towns?.setSky(sky);
+      headMat.emissiveIntensity = lampGlow(sky.night);
+      inHaze(sky);
     },
     dispose() {
       for (const d of disposables) d.dispose();

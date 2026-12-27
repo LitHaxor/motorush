@@ -152,6 +152,28 @@ describe('what glitters on it', () => {
   });
 });
 
+describe('when the hour changes', () => {
+  /** Every colour and number it is drawn with, a list to a stretch of water. */
+  const looks = (water: ReturnType<typeof buildWater>): string[] => water.group.children.map((child) => {
+    const { uniforms } = (child as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material;
+    return JSON.stringify(['zenith', 'horizon', 'haze', 'sunColor', 'sunDir', 'fogColor', 'fogDensity', 'deep'].map((k) => uniforms[k]!.value));
+  });
+
+  it('is what it would have been, had it been built then', () => {
+    const [noon, night] = ['highnoon', 'night'].map((key) => SKY_PRESETS.find((s) => s.key === key)!);
+    for (const { track, ground } of lands().slice(0, 3)) {
+      const water = buildWater(track, ground, noon!);
+      const before = looks(water);
+      water.setSky(night!);
+      expect(looks(water)).toEqual(looks(buildWater(track, ground, night!)));
+      expect(looks(water)).not.toEqual(before);
+      // And back again, with nothing left of the night in it.
+      water.setSky(noon!);
+      expect(looks(water)).toEqual(before);
+    }
+  });
+});
+
 describe('the mirror', () => {
   it('has haze, not black, where there is nothing to see', () => {
     // Half of the picture is under the water and never drawn. Ripples reach into

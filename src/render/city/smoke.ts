@@ -12,15 +12,18 @@ const PUFFS = { steam: 7, smoke: 9 };
 
 export function buildSmoke(
   from: readonly { at: THREE.Vector3; kind: 'steam' | 'smoke' }[], preset: SkyPreset, clock: { value: number },
-): { mesh: THREE.InstancedMesh | null; dispose(): void } {
+): { mesh: THREE.InstancedMesh | null; setSky(preset: SkyPreset): void; dispose(): void } {
   const count = from.reduce((n, f) => n + PUFFS[f.kind], 0);
-  if (!count) return { mesh: null, dispose() {} };
+  if (!count) return { mesh: null, setSky() {}, dispose() {} };
   const geo = new THREE.PlaneGeometry(1, 1);
   const puff = new Float32Array(count * 4);
   const soft = makeGlowTexture({ size: 64, color: '255,255,255' });
-  const light = new THREE.Color(preset.ambient).multiplyScalar(preset.ambientIntensity * 0.9)
-    .add(new THREE.Color(preset.sun).multiplyScalar(preset.sunIntensity * 0.12));
-  const material = new THREE.MeshBasicMaterial({ map: soft, color: light, transparent: true, depthWrite: false });
+  const material = new THREE.MeshBasicMaterial({ map: soft, transparent: true, depthWrite: false });
+  const setSky = (sky: SkyPreset): void => {
+    material.color.set(sky.ambient).multiplyScalar(sky.ambientIntensity * 0.9)
+      .add(new THREE.Color(sky.sun).multiplyScalar(sky.sunIntensity * 0.12));
+  };
+  setSky(preset);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.clock = clock;
     shader.vertexShader = shader.vertexShader
@@ -57,6 +60,7 @@ gl_Position = projectionMatrix * mvPosition;`);
   mesh.renderOrder = 4;
   return {
     mesh,
+    setSky,
     dispose() {
       geo.dispose();
       material.dispose();

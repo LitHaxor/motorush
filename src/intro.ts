@@ -2,11 +2,12 @@
 //
 // It is the game's own simulation, staged. A road has a town and a village on it, a
 // bridge, a jungle, the sea, and it takes no time at all to be somewhere else on it, so
-// one road is good for several scenes, each in weather of its own. In between, somebody
+// one road is good for several scenes, each at an hour and in weather of its own. In them somebody
 // races, runs from the police, picks a way through the traffic or comes off. Nothing is
 // at stake: nobody is hurt, arrested or home, and a scene that goes wrong is cut.
 
 import { Between, STEP } from './between';
+import { pickSky, SKY_PRESETS } from './render/palette';
 import { aiInput, createAiState } from './sim/ai';
 import type { BiomeKind } from './sim/biomes';
 import { startAttack } from './sim/combat';
@@ -26,6 +27,8 @@ export interface Clip {
   event: Event;
   place: Place;
   weather: WeatherKind;
+  /** The hour of the day, by its key in palette.ts. */
+  hour: string;
   /** Where along the road it starts, and how long it lasts. */
   at: number;
   seconds: number;
@@ -55,9 +58,15 @@ const ANGLES: Record<Event, readonly string[]> = {
 /** Every sort of thing in a row, and then again in another order. */
 const EVENTS: readonly Event[] = ['race', 'chase', 'race', 'traffic', 'fight', 'race', 'nitrous', 'crash', 'jump'];
 const SKIES: readonly WeatherKind[] = ['clear', 'rain', 'overcast', 'storm', 'clear', 'fog'];
+/** Every third scene is by night, which is when there is most to look at. The rest take turns. */
+const NIGHT = 'night';
+const DAY = SKY_PRESETS.map((s) => s.key).filter((key) => key !== NIGHT);
 
-/** How fast somebody picks a way through the traffic, and how it is laid out for them. */
-const WEAVE = { speed: 56, cars: 20, gap: 50, first: 60, lanes: [2.25, 6.75] as const };
+/**
+ * How fast somebody picks a way through the traffic, and how it is laid out for them.
+ * The gap is what it takes to get from one lane to the other, and a little over.
+ */
+const WEAVE = { speed: 56, gap: 41, first: 60, lanes: [2.25, 6.75] as const };
 
 /**
  * One of each until there are none left, and then all of them again. Never the same
@@ -91,11 +100,13 @@ export interface Reel {
   rng: Rng;
   events: Deck<Event>;
   skies: Deck<WeatherKind>;
+  /** All but the night, which does not wait its turn. */
+  hours: Deck<string>;
 }
 
 export function newReel(seed = Math.random() * 0xffffffff): Reel {
   const rng = makeRng(seed >>> 0);
-  return { rng, events: new Deck(EVENTS, rng), skies: new Deck(SKIES, rng) };
+  return { rng, events: new Deck(EVENTS, rng), skies: new Deck(SKIES, rng), hours: new Deck(DAY, rng) };
 }
 
 interface Spot { place: Place; at: number; straight: boolean }
@@ -119,8 +130,11 @@ export function spotsOn(world: World): Spot[] {
   return spots;
 }
 
-/** The scenes there will be on this road. */
-export function plan(world: World, reel: Reel, first: WeatherKind | null = world.weather): Clip[] {
+/**
+ * The scenes there will be on this road. The first is in the road's own weather and at
+ * its own hour, unless it has been `seen`: to change either takes a moment.
+ */
+export function plan(world: World, reel: Reel, seen = false): Clip[] {
   const spots = spotsOn(world);
   const clips: Clip[] = [];
   const used = new Set<Place>();
@@ -147,14 +161,16 @@ export function plan(world: World, reel: Reel, first: WeatherKind | null = world
     used.add(place);
     clips.push({
       event, place, at,
-      weather: !last && first ? first : reel.skies.draw((w) => w !== last?.weather),
+      weather: !last && !seen ? world.weather : reel.skies.draw((w) => w !== last?.weather),
+      hour: !last && !seen ? pickSky(world.seed).key
+        : clips.slice(-2).some((c) => c.hour === NIGHT) || !last ? reel.hours.draw((h) => h !== last?.hour) : NIGHT,
       seconds: reel.rng.range(...LASTS),
       shots: place === 'bridge' && event === 'race' ? ['crane', 'drone'] : ANGLES[event],
     });
   }
   // Whatever else, there is something to look at.
   if (!clips.length) {
-    clips.push({ event: 'race', place: 'hills', at: 200, weather: world.weather, seconds: LASTS[1], shots: ANGLES.race });
+    clips.push({ event: 'race', place: 'hills', at: 200, weather: world.weather, hour: pickSky(world.seed).key, seconds: LASTS[1], shots: ANGLES.race });
   }
   return clips;
 }
@@ -239,7 +255,7 @@ export class Intro {
     this.index++;
     if (this.index >= this.clips.length) {
       this.spent = this.clips.length > 0;
-      this.clips = plan(this.world, this.reel, this.clips.length ? null : this.world.weather);
+      this.clips = plan(this.world, this.reel, this.clips.length > 0);
       this.index = 0;
     }
     this.stage();
@@ -281,7 +297,7 @@ export class Intro {
     traffic.cars.forEach((car, k) => {
       const oncoming = k % 4 === 3;
       const lane = oncoming ? 1 : 2 + (k % 2);
-      const s = this.clip.at + WEAVE.first + k * WEAVE.gap * 0.62;
+      const s = this.clip.at + WEAVE.first + k * WEAVE.gap;
       Object.assign(car, {
         active: true, dir: oncoming ? -1 : 1, laneIndex: lane, s, speed: 24, cruise: 24, brake: 0, swerve: 0,
         lateral: track.laneAt(TRACK.laneCentres[lane]!, s),

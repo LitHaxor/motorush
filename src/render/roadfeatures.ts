@@ -28,6 +28,8 @@ export interface FeatureHandle {
   /** As much of it as there is to run into. The rest is paint, water and light. */
   solids: Drawn[];
   cull: DistanceCull;
+  /** How far its lamps are lit, 0 by day to 1. */
+  setLamps(night: number): void;
   /** Put everything on the graphics card now, so none of it goes up mid-race. */
   prepare(renderer: THREE.WebGLRenderer): void;
   dispose(): void;
@@ -99,6 +101,9 @@ function signRoundabout(track: Track, f: RoadFeature, yard: SignYard): void {
   for (const off of [-0.35, 0.35]) yard.pole(s, lateral + off * width, 4.2 + width * 0.3);
 }
 
+/** How brightly the head of a lamp shows, for how far it is lit. */
+export const lampGlow = (night: number): number => 0.25 + night * 9;
+
 export function buildRoadFeatures(
   track: Track, ground: Ground, road: RoadMaterials, textures: MasonryTextures,
   /** How far the lamps are lit, 0 by day to 1. */
@@ -116,7 +121,7 @@ export function buildRoadFeatures(
   const extra = {
     ...roundaboutMaterials(disposables), ...junctionMaterials(disposables), ...bridgeMaterials(disposables),
     lamp: new THREE.MeshStandardMaterial({
-      color: 0xffe9b8, emissive: 0xffd98a, emissiveIntensity: 0.25 + night * 9, toneMapped: false,
+      color: 0xffe9b8, emissive: 0xffd98a, emissiveIntensity: lampGlow(night), toneMapped: false,
     }),
   };
   disposables.push(extra.lamp);
@@ -201,6 +206,9 @@ export function buildRoadFeatures(
         const limit = radius + p.reach;
         p.group.visible = dx * dx + dz * dz < limit * limit;
       }
+    },
+    setLamps(lit) {
+      extra.lamp.emissiveIntensity = lampGlow(lit);
     },
     prepare(renderer) {
       for (const map of prints.textures) renderer.initTexture(map);

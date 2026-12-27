@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { Deck, Intro, newReel, plan, ROADS, spotsOn, type Clip } from '../../src/intro';
+import { pickSky, SKY_PRESETS } from '../../src/render/palette';
 import { biomeAt } from '../../src/sim/biomes';
 import { makeRng } from '../../src/sim/mathx';
 import { World } from '../../src/sim/world';
@@ -69,6 +70,7 @@ describe('the scenes', () => {
         expect(clips[i]!.place).not.toBe(clips[i - 1]!.place);
         expect(clips[i]!.event).not.toBe(clips[i - 1]!.event);
         expect(clips[i]!.weather).not.toBe(clips[i - 1]!.weather);
+        expect(clips[i]!.hour).not.toBe(clips[i - 1]!.hour);
       }
     }
   });
@@ -81,6 +83,33 @@ describe('the scenes', () => {
     expect(events.filter((e) => e === 'crash').length / events.length).toBeLessThan(0.18);
     const skies = new Set(all.flat().map((c) => c.weather));
     expect([...skies].sort()).toEqual(['clear', 'fog', 'overcast', 'rain', 'storm']);
+  });
+});
+
+describe('the hour', () => {
+  const reel = newReel(23);
+  const all = ROADS.map((seed) => ({ seed, clips: plan(new World({ seed }), reel) }));
+
+  it('is the road\'s own to begin with, so that nothing has to change as it opens', () => {
+    for (const { seed, clips } of all) {
+      expect(clips[0]!.hour).toBe(pickSky(seed).key);
+      expect(clips[0]!.weather).toBe(new World({ seed }).weather);
+    }
+  });
+
+  it('is one there is, and all of them come round', () => {
+    const hours = all.flatMap(({ clips }) => clips.map((c) => c.hour));
+    expect([...new Set(hours)].sort()).toEqual(SKY_PRESETS.map((s) => s.key).sort());
+  });
+
+  it('is night before anybody has got bored, whichever road it opens on', () => {
+    // Nobody had ever seen it, and the menu is where it is to be seen.
+    for (const seed of ROADS) {
+      for (let i = 0; i < 6; i++) {
+        const hours = plan(new World({ seed }), newReel(i * 31 + seed)).slice(0, 4).map((c) => c.hour);
+        expect(hours, `${seed}, ${i}: ${hours}`).toContain('night');
+      }
+    }
   });
 });
 
@@ -163,6 +192,23 @@ describe('what each scene is about', () => {
     });
     expect(passed).toBeGreaterThanOrEqual(4);
     expect(Math.max(...lanes) - Math.min(...lanes)).toBeGreaterThan(2.5);
+  });
+
+  it('gets through the traffic, on every road', () => {
+    // A bike that has to lean over before it goes anywhere takes most of a second to
+    // change lanes. Given less, three in four of these ended on the back of a van.
+    let ridden = 0;
+    for (const seed of ROADS) {
+      const intro = new Intro(seed, newReel(seed));
+      for (let i = 0; i < 40 && intro.clip.event !== 'traffic'; i++) intro.next();
+      const { clip } = intro;
+      if (clip.event !== 'traffic') continue;
+      ridden++;
+      let lasted = 0;
+      for (; intro.clip === clip; lasted += DT) intro.step(DT);
+      expect(lasted, `${seed} at ${clip.at}`).toBeGreaterThan(clip.seconds - 0.1);
+    }
+    expect(ridden).toBeGreaterThan(15);
   });
 
   it('is fists, for a fight, and flames, for nitrous', () => {
