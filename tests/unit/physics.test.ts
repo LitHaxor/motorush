@@ -473,7 +473,9 @@ describe('getting back on', () => {
           knockDown(r, 1);
           remount(r, road);
           const where = `seed ${seed}, ${lateral.toFixed(1)} at ${s}, put at ${r.lateral.toFixed(1)}`;
-          expect(r.lateral, where).toBeGreaterThan(road.innerAt(r.s) + 1);
+          // But for the two ways round a fork, which is a choice they made.
+          const taken = lateral < 0 && road.isForkAt(r.s) ? -r.lateral : r.lateral;
+          expect(taken, where).toBeGreaterThan(road.innerAt(r.s) + 1);
           expect(road.isOffRoad(r.lateral, r.s) || road.isBlocked(r.lateral, r.s), where).toBe(false);
           expect(road.isOutOfBounds(r.lateral, r.s), where).toBe(false);
         }
@@ -481,6 +483,26 @@ describe('getting back on', () => {
     }
     // Otherwise it proves less than it says.
     for (const kind of ['expressway', 'fork', 'turn', 'junction', 'roundabout', 'bridge']) expect(kinds).toContain(kind);
+  });
+
+  it('leaves whoever took the left at a fork on the left of it', () => {
+    let tried = 0;
+    for (const seed of [1, 9, 13, 20, 31]) {
+      const { track: road, divided } = new World({ seed });
+      for (const d of divided.filter((x) => x.fork)) {
+        const s = (d.from + d.to) / 2;
+        const lane = road.laneAt(-4.5, s);
+        const r = createRacer({ id: 1, s, lateral: lane });
+        knockDown(r, 1);
+        // Somebody is coming, just where they fell.
+        remount(r, road, [car({ s: s - CRASH.setback + 12, lateral: lane, dir: -1 })]);
+        expect(r.lateral).toBeLessThan(0);
+        expect(Math.abs(r.lateral - lane), 'out of their way').toBeGreaterThan(1.5);
+        expect(road.isOffRoad(r.lateral, r.s) || road.isBlocked(r.lateral, r.s)).toBe(false);
+        tried++;
+      }
+    }
+    expect(tried).toBeGreaterThan(1);
   });
 
   it('is not in front of whoever is coming the other way', () => {

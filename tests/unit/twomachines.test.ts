@@ -21,8 +21,11 @@ function ride(seed: number, lateMs: number, jitterMs: number, rider: Rider, limi
     if (two.guest.state === 'countdown') continue;
     seconds += 1 / 60;
     const down = two.mine.state === 'down';
-    // Up again on their own side, however far over they came off.
-    if (wasDown && !down) expect(two.mine.lateral, `seed ${seed}`).toBeGreaterThan(0);
+    // Up again on their own side, however far over they came off, or on whichever
+    // way round a fork they had taken.
+    if (wasDown && !down && !two.guest.track.isForkAt(two.mine.s)) {
+      expect(two.mine.lateral, `seed ${seed}`).toBeGreaterThan(0);
+    }
     if (down && !wasDown) falls++;
     wasDown = down;
     if (down !== (two.theirs.state === 'down')) apart += 1 / 60;

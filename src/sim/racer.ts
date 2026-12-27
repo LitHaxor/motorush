@@ -144,11 +144,11 @@ export function knockDown(r: Racer, severity = 0.6, downTime: number | null = nu
  * How much road there is round a spot, from 0 for none to 1 for all that
  * somebody setting off from it wants.
  */
-function roomAt(s: number, lateral: number, track: Track, cars: readonly Car[]): number {
+function roomAt(s: number, lateral: number, side: number, track: Track, cars: readonly Car[]): number {
   let room = 1;
   for (const car of cars) {
-    // Nobody coming the other way is ever on our half of the road.
-    if (!car.active || car.dir === -1) continue;
+    // Those coming the other way are all on the other half of the road.
+    if (!car.active || car.dir !== side) continue;
     if (Math.abs(car.lateral - lateral) > car.type.width / 2 + BIKE_HALF.width + 0.4) continue;
     const ahead = (car.s - s) * track.stretch(s, lateral);
     const gap = Math.abs(ahead) - car.type.length / 2 - BIKE_HALF.length;
@@ -164,17 +164,22 @@ export function remount(r: Racer, track: Track, cars: readonly Car[] = []): void
   // Back onto our own half of the road, whichever side of it they ended up on.
   // Off the left-hand barrier it used to be the nearest tarmac, and that is the
   // lane of whoever is coming the other way, who do not stop for anybody.
+  //
+  // Except at a fork. Which way round it to go is a choice, and one that is meant
+  // to matter for a kilometre: falling off does not take them across to the other.
+  const side = r.lateral < 0 && track.isForkAt(r.s) ? -1 : 1;
   const [, , near, far] = TRACK.laneCentres;
-  const outside = track.edgeAt(r.s, 1) - 1.5;
-  const fell = clamp(r.lateral, track.laneAt(near, r.s), outside);
+  const outside = side * (track.edgeAt(r.s, side) - 1.5);
+  const inside = track.laneAt(side * near, r.s);
+  const fell = clamp(r.lateral, Math.min(inside, outside), Math.max(inside, outside));
   // As close to where they fell as there is road clear to set off on. With a car
   // in every lane it is the one with the most: holding them back until there was
   // more could leave somebody lying there.
-  const others = [track.laneAt(near, r.s), track.laneAt(far, r.s), outside]
+  const others = [inside, track.laneAt(side * far, r.s), outside]
     .sort((a, b) => Math.abs(a - fell) - Math.abs(b - fell));
   let most = -1;
   for (const lateral of [fell, ...others]) {
-    const room = roomAt(r.s, lateral, track, cars);
+    const room = roomAt(r.s, lateral, side, track, cars);
     if (room <= most) continue;
     most = room;
     r.lateral = lateral;
