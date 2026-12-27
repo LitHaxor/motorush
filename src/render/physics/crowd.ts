@@ -6,7 +6,7 @@
 
 import type Jolt from 'jolt-physics/wasm';
 import * as THREE from 'three';
-import { clamp } from '../../sim/mathx';
+import { clamp, damp } from '../../sim/mathx';
 import type { Pedestrian } from '../../sim/pedestrians';
 import type { PedestrianRig } from '../scenery';
 import { J, makeSkeleton, type Skeleton } from '../rider';
@@ -162,6 +162,8 @@ export interface Blow {
 const RISE_TIME = 1.3;
 /** How fast somebody shaken up walks back to where they were. */
 const DAZED = 1.5;
+/** How high to step to get over a guardrail. */
+const OVER_RAIL = 0.9;
 const MOST_FALLEN = 4;
 const FAR = 95;
 
@@ -182,6 +184,9 @@ class Fallen {
   private readonly feet = new THREE.Vector3();
   private readonly fromFeet = new THREE.Vector3();
   private t = 0;
+  /** Seconds left of getting over a barrier, and how far up it they are. */
+  private over = 0;
+  private climb = 0;
   private yaw = 0;
   private stride = 0;
 
@@ -226,7 +231,8 @@ class Fallen {
       this.yaw = Math.atan2(-(w.x - this.feet.x), -(w.z - this.feet.z));
       this.person.stop();
     }
-    this.feet.y = lie.floor(this.feet, ped.s);
+    this.feet.y -= this.climb;
+    this.feet.y = lie.floor(this.feet, ped.s) + this.climb;
     if (this.stage === 'rising') {
       this.t = Math.min(1, this.t + dt / RISE_TIME);
       poseStance(target, mixStance(KNEELING, STANDING, ease((this.t - 0.4) / 0.6)), WALKER);
@@ -243,9 +249,14 @@ class Fallen {
     const pace = clamp(far * 1.4, 0.5, DAZED);
     const go = Math.min(far, pace * dt);
     if (far > 1e-3) {
-      this.feet.addScaledVector(w.divideScalar(far), go);
+      w.divideScalar(far);
+      // Over the barrier, not through it, one leg at a time.
+      const low = far > 0.3 ? lie.inFront(v.copy(this.feet).setY(this.feet.y - this.climb), 0.4, w, 0.45) : null;
+      this.over = low && low.ny < 0.6 ? 0.75 : Math.max(0, this.over - dt);
+      this.feet.addScaledVector(w, go);
       this.yaw = Math.atan2(-w.x, -w.z);
     }
+    this.climb = damp(this.climb, this.over > 0 ? OVER_RAIL : 0, 7, dt);
     this.stride += go / strideLength(pace);
     poseStance(this.pose, running(this.stride, pace), WALKER);
     this.toWorld(this.pose);

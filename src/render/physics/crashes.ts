@@ -37,7 +37,7 @@ import { Wreck } from './wreck';
 /** Bikes kept ready: the whole grid, and the law. */
 const MOST_DOWN = 10;
 /** Riders who get a proper body. The rest of a pile-up makes do with a puppet. */
-const MOST_BODIES = 4;
+const MOST_BODIES = 6;
 /** Broken bits already flying, past which fewer are added. */
 const PLENTY = 26;
 /** Crashes begun in one frame. The rest of a pile-up can wait a sixtieth. */
@@ -409,7 +409,10 @@ export class Crashes {
     if (busy && !this.busyBefore) traffic.catchUp();
     this.busyBefore = busy;
     if (busy) {
-      const down = spills.length + crowd.size;
+      // Those about to be thrown count: the first frame of a pile-up is the worst
+      // of it, and is no time to be taking trouble over the first two.
+      let down = spills.length + crowd.size;
+      for (const m of this.memory.values()) if (m.waiting) down++;
       const crowded = down > CROWD;
       for (const [, , spill] of spills) spill.person.setCare(!crowded);
       for (let i = steps; i > 0; i--) {
