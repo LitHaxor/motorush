@@ -327,6 +327,7 @@ export class GameView {
       Crashes.load(view.particles),
     ]);
     view.crashes = crashes;
+    if (crashes) crashes.thump = (hard) => view.shake.add(hard);
     view.textures = textures;
     view.models = models;
     view.town = town;
@@ -485,7 +486,7 @@ export class GameView {
       lampsOnto(lit, this.scenery.towns.glow);
     }
     this.crashes?.enter(world, ground, this.scenery.solids, {
-      bikes: this.bikeRigs, riders: this.riderRigs, cars: this.carRigs,
+      bikes: this.bikeRigs, riders: this.riderRigs, cars: this.carRigs, people: this.pedRigs,
     });
 
     this.camLateral = world.localRacer.lateral;
@@ -1004,6 +1005,7 @@ export class GameView {
         swing: swingProgress(r),
         steer: bike.steering.rotation.y,
       });
+      this.crashes?.sway(r, bike, rider);
       rider.apply();
       rider.setClubVisible(r.weapon !== 'fist', r.attackDir);
     }
@@ -1240,6 +1242,7 @@ export class GameView {
       const visible = ds > -60 && ds < PED.activeRange;
       rig.root.visible = visible;
       if (!visible) continue;
+      if (this.crashes?.showPerson(ped.id)) continue;
 
       const at = this.world.track.toWorld(ped.s, ped.lateral, this.tmpSample);
       rig.root.position.set(at.x, at.y + ped.height + (this.scenery?.towns?.liftAt(ped.s, ped.lateral) ?? 0), at.z);

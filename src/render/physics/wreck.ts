@@ -9,6 +9,10 @@ import { LAYER, STEP, type PhysicsWorld, type Solid, type Tag } from './engine';
 /** A wheel lies on its side as Jolt makes one; this stands it up on its tyre. */
 const ON_EDGE: [number, number, number, number] = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
 
+const UP = new THREE.Vector3(0, 1, 0);
+/** How hard it is tipped, in radians a second each second. */
+const TOPPLE = 14;
+
 export class Wreck {
   readonly solid: Solid;
   /** Chassis origin: the point on the road between the wheels when upright. */
@@ -82,18 +86,19 @@ export class Wreck {
   }
 
   /**
-   * A bike with nobody on it falls over. Square lumps can balance on their
-   * wheels, or upside down on the bars, where the real thing never would.
+   * A bike with nobody on it ends up on its side. Made of square lumps it can
+   * balance on its wheels, its bars or its nose, where the real thing never
+   * would, so once it has slowed down it is tipped the way it is already going.
    */
   topple(): void {
-    if (!this.solid.awake) return;
-    up.set(0, 1, 0).applyQuaternion(this.turn);
-    if (Math.abs(up.y) < 0.45 || this.velocity.lengthSq() > 30) return;
-    part.set(0, 0, -1).applyQuaternion(this.turn);
-    // Over whichever way it is already going.
-    const way = Math.sign(up.z * part.x - up.x * part.z) || 1;
+    if (!this.solid.awake || this.velocity.lengthSq() > 30) return;
+    side.set(1, 0, 0).applyQuaternion(this.turn);
+    if (Math.abs(side.y) > 0.8) return;
+    // Turning its side toward straight up, or straight down if that is nearer.
+    tip.crossVectors(side, UP).multiplyScalar(side.y >= 0 ? 1 : -1);
+    if (tip.lengthSq() < 0.01) return;
     this.solid.spin(spin);
-    this.solid.move(this.velocity, spin.addScaledVector(part, -way * Math.sign(up.y) * 5 * STEP));
+    this.solid.move(this.velocity, spin.addScaledVector(tip.normalize(), TOPPLE * STEP));
   }
 
   /**
@@ -131,4 +136,6 @@ export class Wreck {
 
 const part = new THREE.Vector3();
 const up = new THREE.Vector3();
+const side = new THREE.Vector3();
+const tip = new THREE.Vector3();
 const spin = new THREE.Vector3();

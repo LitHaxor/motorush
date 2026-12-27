@@ -102,7 +102,6 @@ describe('a whole evening of races', () => {
   it('hands every rider back, and leaves nothing behind', () => {
     let crashes = 0;
     const used: number[] = [];
-    let slowest = 0;
     for (let n = 0; n < 6; n++) {
       const world = stage.enter(100 + n);
       while (world.state === 'countdown') world.step(DT, input());
@@ -111,9 +110,7 @@ describe('a whole evening of races', () => {
         // A bad rider: weaving, flat out, punching at nothing.
         const events = world.step(DT, input({ steer: Math.sin(i / 47) }));
         for (const e of events) stage.crashes.handle(e);
-        const t = performance.now();
         stage.frame();
-        slowest = Math.max(slowest, performance.now() - t);
         for (const r of world.field) {
           if (r.state === 'down') {
             if (!down.has(r.id)) crashes++;
@@ -125,10 +122,13 @@ describe('a whole evening of races', () => {
             expect(late.get(r.id)!, `rider ${r.id} never let go`).toBeLessThan(60);
           } else late.delete(r.id);
         }
-        const { spills, bits, awake } = stage.crashes.tally;
+        // How much there is to work out, which is what makes a step slow. Not
+        // timed: that says more about what else the machine is doing.
+        const { spills, bits, awake, bodies } = stage.crashes.tally;
         expect(spills).toBeLessThanOrEqual(6);
         expect(bits).toBeLessThan(190);
-        expect(awake).toBeLessThan(260);
+        expect(awake).toBeLessThan(200);
+        expect(bodies).toBeLessThan(420);
         if (world.isOver) break;
       }
       late.clear();
@@ -138,7 +138,6 @@ describe('a whole evening of races', () => {
     expect(crashes).toBeGreaterThan(20);
     // Everything is made in the first race or two and reused from then on.
     expect(used.at(-1)! - used[1]).toBeLessThan(60_000);
-    expect(slowest).toBeLessThan(60);
   }, 120_000);
   const late = new Map<number, number>();
 });

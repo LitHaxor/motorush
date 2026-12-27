@@ -7,7 +7,9 @@ import { buildGround } from '../../../src/render/ground';
 import type { BikeRig } from '../../../src/render/bikemesh';
 import type { CarRig } from '../../../src/render/carmesh';
 import { J, poseRiding, restSkeleton, type RiderRig } from '../../../src/render/rider';
+import type { Pedestrian } from '../../../src/sim/pedestrians';
 import { Crashes } from '../../../src/render/physics/crashes';
+import { poseStance, STANDING } from '../../../src/render/physics/figure';
 import { startJolt } from './jolt';
 
 export const DT = 1 / 60;
@@ -37,6 +39,7 @@ export class Stage {
   readonly bikes = new Map<number, BikeRig>();
   readonly riders = new Map<number, RiderRig>();
   readonly cars = new Map<number, CarRig>();
+  readonly people = new Map<number, RiderRig>();
   world!: World;
 
   private constructor(readonly crashes: Crashes) {}
@@ -54,8 +57,15 @@ export class Stage {
     this.world = new World({ seed, difficulty: 'hard' });
     this.crashes.enter(
       this.world, buildGround(this.world.track, this.world.biomes, null), [],
-      { bikes: this.bikes, riders: this.riders, cars: this.cars },
+      { bikes: this.bikes, riders: this.riders, cars: this.cars, people: this.people },
     );
+    // The crowd as figures with joints, which is all that is asked of them.
+    this.people.clear();
+    for (const ped of this.world.pedestrians) {
+      const rig = fakeRider();
+      this.people.set(ped.id, rig);
+      this.standing(rig, ped);
+    }
     return this.world;
   }
 
@@ -88,6 +98,21 @@ export class Stage {
       rider.root.position.copy(bike.seatOffset);
       rider.root.rotation.set(0, 0, 0);
       poseRiding(rider.skeleton, { tuck: 0, lean: 0, brake: 0, swingDir: 0, swing: 0 });
+    }
+  }
+
+  private standing(rig: RiderRig, ped: Pedestrian): void {
+    const p = this.world.track.toWorld(ped.s, ped.lateral);
+    rig.root.position.set(p.x, p.y, p.z);
+    rig.root.rotation.set(0, 0, 0);
+    poseStance(rig.skeleton, STANDING);
+  }
+
+  /** Draw the crowd, as the view would: those near enough to be stepped. */
+  drawPeople(): void {
+    for (const ped of this.world.pedestrians) {
+      if (Math.abs(ped.s - this.world.localRacer.s) > 260) continue;
+      if (!this.crashes.showPerson(ped.id)) this.standing(this.people.get(ped.id)!, ped);
     }
   }
 

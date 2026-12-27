@@ -17,9 +17,13 @@ import { makeSkeleton, restSkeleton, type RiderRig, type Skeleton } from '../rid
 import { BIKE_BITS } from './bodies';
 import { Bits } from './bits';
 import { Shell, Traffic } from './cars';
+import { Clutter, Loose } from './clutter';
+import { Crowd } from './crowd';
 import { loadJolt, PhysicsWorld, STEP, type Contact, type JoltModule, type Tag } from './engine';
+import { Flinch } from './flinch';
 import { measure, Person, personFilter } from './person';
 import { Lie, type Spot } from './place';
+import { placeProps } from './props';
 import { Spill, type Throw } from './spill';
 import { closeSlip, slideDistance, throwDistance, throwSpeed } from './steer';
 import { Surroundings, type Solidity } from './surroundings';
@@ -38,6 +42,8 @@ export interface Rigs {
   bikes: ReadonlyMap<number, BikeRig>;
   riders: ReadonlyMap<number, RiderRig>;
   cars: ReadonlyMap<number, CarRig>;
+  /** Whatever draws the people on foot. See `figureOf` for what it must have. */
+  people: ReadonlyMap<number, object>;
 }
 
 /** What is remembered about each rider between frames. */
@@ -56,6 +62,8 @@ interface Memory {
   slip: Spot;
   /** Where a camera following them ought to think they are. */
   seen: Spot & { live: boolean };
+  flinch: Flinch;
+  health: number;
 }
 
 interface Knock {
@@ -88,6 +96,7 @@ export class Crashes {
   private readonly bits: Bits;
   private readonly people: Person[] = [];
   private readonly wrecks: Wreck[] = [];
+  private readonly crowd: Crowd;
   private readonly memory = new Map<number, Memory>();
   private readonly knocks = new Map<number, Knock>();
   private readonly impacts = new Map<number, Impact>();
@@ -96,12 +105,15 @@ export class Crashes {
   private lie: Lie | null = null;
   private around: Surroundings | null = null;
   private traffic: Traffic | null = null;
+  private clutter: Clutter | null = null;
   private rigs: Rigs | null = null;
   private clock = 0;
   private lastElapsed = 0;
   private busyBefore = false;
   /** Milliseconds the last frame's physics took, for the profiler. */
   cost = 0;
+  /** Told when the rider on this screen runs into something loose. 0..1. */
+  thump: (hard: number) => void = () => {};
 
   /** Null if this browser cannot run it; the view has a simpler way to crash. */
   static async load(particles: ParticleField): Promise<Crashes | null> {
@@ -134,6 +146,7 @@ export class Crashes {
       metal.owner = wreck;
       this.wrecks.push(wreck);
     }
+    this.crowd = new Crowd(this.world, filter, MOST_DOWN + 1);
   }
 
   /** A new race: a new road to land on. */
@@ -144,6 +157,10 @@ export class Crashes {
     this.lie = new Lie(race.track, race.biomes, ground);
     this.around = new Surroundings(this.world, this.lie, race.obstacles, standing);
     this.traffic = new Traffic(this.world, this.lie, this.bits);
+    this.clutter = new Clutter(
+      this.world, this.lie, placeProps(race.track, race.biomes, race.seed, race.raceDistance), this.bits,
+    );
+    this.group.add(this.clutter.group);
     this.lastElapsed = race.elapsed;
     this.clock = 0;
     // The first stretch is wanted at once, and there is a loading screen up.
@@ -155,6 +172,8 @@ export class Crashes {
     this.memory.clear();
     this.knocks.clear();
     this.impacts.clear();
+    this.crowd.clear();
+    this.clutter?.dispose();
     this.around?.dispose();
     this.traffic?.dispose();
     this.bits.clear();
@@ -162,12 +181,27 @@ export class Crashes {
     this.lie = null;
     this.around = null;
     this.traffic = null;
+    this.clutter = null;
   }
 
   // ---------------------------------------------------------------- events
   handle(e: SimEvent): void {
     if (e.type === 'hit') {
       this.knocks.set(e.victim.id, { dir: e.dir, weapon: e.weapon, fatal: e.fatal });
+      this.memory.get(e.victim.id)?.flinch.hit(e.dir, e.weapon);
+    } else if (e.type === 'bump') {
+      const way = Math.sign(e.b.lateral - e.a.lateral) || 1;
+      this.memory.get(e.a.id)?.flinch.jolt(-way, 1.8);
+      this.memory.get(e.b.id)?.flinch.jolt(way, 1.8);
+    } else if (e.type === 'scrape') {
+      const way = e.car.id < 0 ? -Math.sign(e.racer.lateral || 1)
+        : Math.sign(e.racer.lateral - e.car.lateral) || 1;
+      this.memory.get(e.racer.id)?.flinch.jolt(way, 2.4);
+    } else if (e.type === 'pedestrianHit') {
+      this.crowd.struck(e.pedestrian.id, {
+        speed: e.racer.speed, side: Math.sign(e.pedestrian.lateral - e.racer.lateral) || 1,
+      });
+      this.memory.get(e.racer.id)?.flinch.jolt(0, 2);
     } else if (e.type === 'crash') {
       this.impacts.set(e.racer.id, {
         cause: e.cause, carSpeed: e.car ? e.car.speed * e.car.dir : null,
@@ -178,8 +212,8 @@ export class Crashes {
   // ----------------------------------------------------------------- frame
   /** Once a frame, before anything is posed. */
   update(dt: number): void {
-    const { race, around, traffic, rigs } = this;
-    if (!race || !around || !traffic || !rigs) return;
+    const { race, lie, around, traffic, clutter, crowd, rigs } = this;
+    if (!race || !lie || !around || !traffic || !clutter || !rigs) return;
     const began = performance.now();
     const focus = race.localRacer.s;
 
@@ -204,8 +238,12 @@ export class Crashes {
     traffic.follow(race.traffic.cars, (s) =>
       Math.abs(s - focus) < 90 || crashing.some((c) => Math.abs(s - c) < 55));
 
+    crowd.watch(race.pedestrians, rigs.people, lie, focus, (s) => around.ensure(s));
+    const passing = clutter.follow(focus, race.field, crashing);
+
     const steps = this.stepsFor(race, dt);
-    const busy = spills.length > 0 || this.bits.loose > 0 || this.anythingLoose();
+    const busy = passing || crowd.busy || spills.length > 0 || this.bits.loose > 0
+      || this.anythingLoose();
     // Cars are not carried along while nothing is going on, so they have some
     // catching up to do, and must not sweep the road clear doing it.
     if (busy && !this.busyBefore) traffic.catchUp();
@@ -213,13 +251,18 @@ export class Crashes {
     if (busy) {
       for (let i = steps; i > 0; i--) {
         traffic.guide(i * STEP);
+        clutter.guide(i * STEP);
+        crowd.guide(lie);
         for (const [r, , spill] of spills) spill.guide(r);
         this.world.step();
         for (const [r, , spill] of spills) spill.settle(r);
+        crowd.settle(lie);
         traffic.settle();
         this.feel();
       }
+      clutter.settle();
     }
+    crowd.advance(lie, dt, focus);
     this.bits.update(steps);
 
     for (const [r, m, spill] of spills) {
@@ -262,6 +305,7 @@ export class Crashes {
       m = {
         state: r.state, s: r.s, lateral: r.lateral, speed: r.speed, drift: 0, lean: r.lean,
         spill: null, simple: false, slip: { s: 0, lateral: 0 }, seen: { s: r.s, lateral: r.lateral, live: false },
+        flinch: new Flinch(), health: r.health,
       };
       this.memory.set(r.id, m);
     }
@@ -294,6 +338,15 @@ export class Crashes {
       m.lean = r.lean;
       closeSlip(m.slip, r.speed, dt);
     }
+    // A guest is not told who hit whom, only that somebody's health went down.
+    if (r.state === 'ride' && m.health - r.health > 7 && !m.flinch.active) {
+      const by = this.race!.field.find((o) =>
+        o !== r && Math.abs(o.s - r.s) < 4 && Math.abs(o.lateral - r.lateral) < 4);
+      if (by) m.flinch.hit(Math.sign(r.lateral - by.lateral) || 1, by.weapon);
+    }
+    m.health = r.health;
+    m.flinch.step(dt);
+
     m.s = r.s;
     m.lateral = r.lateral;
     m.state = r.state;
@@ -324,6 +377,7 @@ export class Crashes {
     m.seen.live = true;
     m.slip.s = 0;
     m.slip.lateral = 0;
+    m.flinch.stop();
     rider.setClubVisible(false, 0);
   }
 
@@ -414,6 +468,8 @@ export class Crashes {
           this.traffic!.struck(c, weight, this.rigs!.cars);
         }
       }
+      const loose = a.owner instanceof Loose ? a : b.owner instanceof Loose ? b : null;
+      if (loose && this.clutter!.struck(loose.owner as Loose, c)) this.scatter(loose, a === loose ? b : a, c);
       const wreck = a.owner instanceof Wreck ? a.owner : b.owner instanceof Wreck ? b.owner : null;
       const other = wreck && a.owner === wreck ? b : a;
       at.set(c.x, c.y, c.z);
@@ -428,9 +484,23 @@ export class Crashes {
         } else if (on.surface === 'tarmac' && c.slip > 12 && Math.random() < 0.05) {
           this.particles.smoke(at, 1, 0x6d6a64);
         }
-      } else if (c.slip > 5 && Math.random() < 0.3) {
+      } else if (!loose && c.slip > 5 && Math.random() < 0.3) {
         budget -= this.scrape(c, b.surface === 'car' ? a : b, budget);
       }
+    }
+  }
+
+  /** Straw, splinters or a clang, by what it is. */
+  private scatter(hit: Tag, by: Tag, c: Contact): void {
+    const { kind, s } = (hit.owner as Loose).prop;
+    at.set(c.x, c.y, c.z);
+    const ground = by.surface === 'tarmac' || by.surface === 'earth';
+    if (!ground) {
+      if (kind === 'bale') this.particles.dust(at, 5, 0xc9a552);
+      else if (kind === 'crate') this.particles.dust(at, 2, 0xa88a5c);
+      else if (hit.surface === 'metal' && c.hit > 6) this.particles.sparks(at, 7, 0xffc773);
+      const me = this.race!.localRacer;
+      if (Math.abs(me.s - s) < 5 && me.state === 'ride') this.thump(clamp(c.hit / 60, 0.05, 0.3));
     }
   }
 
@@ -529,6 +599,21 @@ export class Crashes {
     return spill ? out.copy(spill.pose[1]) : null;
   }
 
+  /** Rock a rider who has just been hit, on top of however they are sitting. */
+  sway(r: Racer, bike: BikeRig, rider: RiderRig): void {
+    const flinch = this.memory.get(r.id)?.flinch;
+    if (!flinch?.active) return;
+    flinch.apply(rider.skeleton);
+    // What the body does, the bars do a little of.
+    bike.chassis.rotation.z -= flinch.sway * 0.16;
+    bike.steering.rotation.y -= flinch.sway * 0.22;
+  }
+
+  /** Draw somebody who has been knocked down. False if they are still walking about. */
+  showPerson(id: number): boolean {
+    return this.crowd.show(id);
+  }
+
   poseCar(rig: CarRig, id: number): void {
     const car = this.race?.traffic.cars.find((c) => c.id === id);
     if (car) this.traffic?.pose(rig, car);
@@ -540,7 +625,7 @@ export class Crashes {
   }
 
   /** For the tests and the profiler. */
-  get tally(): { bodies: number; awake: number; memory: number; bits: number; spills: number; chunks: number } {
+  get tally(): Record<'bodies' | 'awake' | 'memory' | 'bits' | 'spills' | 'chunks' | 'fallen' | 'disturbed', number> {
     return {
       bodies: this.world.bodyCount,
       awake: this.world.awakeCount,
@@ -548,11 +633,14 @@ export class Crashes {
       bits: this.bits.loose,
       spills: [...this.memory.values()].filter((m) => m.spill).length,
       chunks: this.around?.size ?? 0,
+      fallen: this.crowd.size,
+      disturbed: this.clutter?.disturbed ?? 0,
     };
   }
 
   dispose(): void {
     this.leave();
+    this.crowd.dispose();
     this.bits.dispose();
     for (const p of this.people) p.destroy();
     for (const w of this.wrecks) w.destroy();
