@@ -6,9 +6,9 @@
 // but ours would be three times the download, so they are packed here: the card
 // itself does it, in a few milliseconds each, while the loading screen is up.
 //
-// Every picture is checked after it is packed. If the card cannot do it, does it
-// badly, or says something went wrong, that picture is held in full, as it always
-// was. Nothing here can stop a race: the worst it can do is save nothing.
+// Every picture is checked after it is packed. If the card cannot do it, or does it
+// badly, that picture is held in full, as it always was. Nothing here can stop a
+// race: the worst it can do is save nothing.
 //
 // `loadPicture` is what a loader should call. A normal map comes back with only
 // two of its three numbers, so a shader that reads one by hand reads it through
@@ -180,6 +180,8 @@ export interface Source {
   layers?: number;
   /** Put it there in full, every size of it. It is thrown away once it has been packed. */
   open(gl: WebGL2RenderingContext): WebGLTexture;
+  /** Let it go without. */
+  drop?(): void;
 }
 
 class Press {
@@ -267,16 +269,20 @@ class Press {
    * none do it is for the caller to hold it in full.
    */
   async pack(
-    kinds: readonly Kind[], settings: Settings, source: () => Promise<Source>,
+    kinds: readonly Kind[], settings: Settings, source: () => Promise<Source>, stacked = false,
   ): Promise<THREE.CompressedTexture[] | null> {
     const letGo = await this.hand();
     const made: THREE.CompressedTexture[] = [];
     try {
       // It may have been shut while this one waited its turn.
       if (!this.open) return null;
+      // Before the picture is opened, which is the part that takes up room.
+      await this.allReady(kinds, stacked);
       const from = await source();
-      if (!fits(from.width, from.height)) return null;
-      await this.allReady(kinds, !!from.layers);
+      if (!fits(from.width, from.height)) {
+        from.drop?.();
+        return null;
+      }
       for (const kind of kinds) made.push(this.room(kind, from, settings));
       (await this.fill(made, kinds, from)).forEach((off, i) => {
         if (off < GOOD_ENOUGH) return;
@@ -538,6 +544,7 @@ const fromBitmap = (bitmap: ImageBitmap, kinds: readonly Kind[]): Source => ({
     bitmap.close();
     return texture;
   },
+  drop: () => bitmap.close(),
 });
 
 /** Held in full, but put on the card now rather than when it first comes into view. */
@@ -636,7 +643,7 @@ export async function packPicture(texture: THREE.Texture, kind: Kind): Promise<T
 export async function packStack(
   kinds: readonly Kind[], settings: Settings, source: () => Promise<Source>,
 ): Promise<THREE.Texture[] | null> {
-  return press?.open ? press.pack(kinds, settings, source) : null;
+  return press?.open ? press.pack(kinds, settings, source, true) : null;
 }
 
 // --------------------------------------------------------------- being ready
