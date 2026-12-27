@@ -6,6 +6,7 @@
 // each kind, a shape or two with one material each, and the front at -z.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ModelLibrary } from '../models';
 import { coarser, copies, ShadowCount, SHADOWS_WITHIN, simplifierReady } from './coarse';
 import type { GlowField } from './glow';
@@ -37,22 +38,36 @@ export interface CarKit {
 export async function loadCars(models: Promise<ModelLibrary>): Promise<CarKit> {
   const kinds = new Map<CarName, CarKind>();
   const [library] = await Promise.all([models, simplifierReady()]);
-  for (const [name, body] of library.cars) {
+  const ours: THREE.BufferGeometry[] = [];
+  const own = <T extends THREE.BufferGeometry | null>(geometry: T): T => {
+    if (geometry) ours.push(geometry);
+    return geometry;
+  };
+  for (const [name, { model: { meshes } }] of library.cars) {
     const parts: CarPart[] = [];
-    for (const mesh of body.meshes.values()) {
-      const material = mesh.material as THREE.MeshStandardMaterial;
-      const paints = Boolean(material.map);
-      parts.push({ geometry: mesh.geometry, coarse: coarser(mesh.geometry, paints ? 1500 : 60, 0.05), material, paints });
+    // Traffic draws its paint apart from the rest of the body, to put a lacquer on
+    // it. Nobody is close enough to a parked car, for long enough, to be worth a
+    // second draw of each.
+    const body = ['near', 'paint', 'rest'].flatMap((part) => meshes.get(part) ?? []);
+    if (body[0]) {
+      const geometry = body.length > 1 ? own(mergeGeometries(body.map((m) => m.geometry))) : body[0].geometry;
+      const material = body[0].material as THREE.MeshStandardMaterial;
+      if (geometry) parts.push({ geometry, coarse: meshes.get('far')?.geometry ?? own(coarser(geometry, 1500, 0.05)), material, paints: true });
     }
-    // The body before its windows, whichever order they came in.
-    parts.sort((a, b) => Number(b.paints) - Number(a.paints));
+    const glass = meshes.get('glass');
+    if (glass) {
+      parts.push({
+        geometry: glass.geometry, coarse: own(coarser(glass.geometry, 60, 0.05)),
+        material: glass.material as THREE.MeshStandardMaterial, paints: false,
+      });
+    }
     if (parts.length) kinds.set(name as CarName, { parts });
   }
   return {
     kinds,
     dispose() {
       // Everything else in there is the traffic's.
-      for (const { parts } of kinds.values()) for (const { coarse } of parts) coarse?.dispose();
+      for (const geometry of ours) geometry.dispose();
     },
   };
 }

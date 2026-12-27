@@ -4,6 +4,7 @@
 // (shape.ts), so none of those is a reason to stop and change material.
 
 import * as THREE from 'three';
+import type { Soaking } from '../weather';
 import { GLOW_GLSL, type GlowField } from './glow';
 import { FIRST_PROP, SKIN_MEANS } from './skins';
 
@@ -22,6 +23,7 @@ varying vec2 vSkinUv;
 flat varying vec4 vSkin;
 varying vec3 vTint;
 varying vec3 vAt;
+varying float vLevel;
 `;
 
 const FRAGMENT = /* glsl */ `
@@ -36,6 +38,9 @@ varying vec2 vSkinUv;
 flat varying vec4 vSkin;
 varying vec3 vTint;
 varying vec3 vAt;
+varying float vLevel;
+uniform float wet;
+uniform sampler2D hollows;
 ${GLOW_GLSL}
 /** Bumps from a picture, on a surface that was never told which way it lies. */
 vec3 bumped(vec3 n, vec3 bump, vec3 eye, vec2 uv) {
@@ -74,9 +79,12 @@ export interface TownUniforms {
   night: { value: number };
   /** What comes off the street and the sky onto a wall. */
   street: { value: THREE.Color };
+  /** How wet it is, and where the ground dips, which is where water lies. */
+  soaking: Soaking;
+  hollows: THREE.Texture;
 }
 
-export function solidMaterial({ skins, glow, night, street }: TownUniforms): THREE.MeshStandardMaterial {
+export function solidMaterial({ skins, glow, night, street, soaking, hollows }: TownUniforms): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, glow.uniforms, {
@@ -87,12 +95,15 @@ export function solidMaterial({ skins, glow, night, street }: TownUniforms): THR
       skinMean: { value: SKIN_MEANS.map((m) => new THREE.Vector3(m[0], m[1], m[2])) },
       nightLevel: night,
       streetLight: street,
+      wet: soaking.wet,
+      hollows: { value: hollows },
     });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${VERTEX}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
 vSkinUv = uv;
 vSkin = skin;
+vLevel = normal.y;
 vTint = tint.rgb * tint.rgb;
 #ifdef USE_INSTANCING
   vAt = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
@@ -102,15 +113,31 @@ vTint = tint.rgb * tint.rgb;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>${FRAGMENT}`)
       .replace('#include <map_fragment>', MAP)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(skinBump.z * vSkin.y / 127.5, 0.06, 1.0);')
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = clamp(skinBump.z * vSkin.y / 127.5, 0.06, 1.0);
+// Rain lies on what is level. The same patches as on the road, so a puddle does
+// not stop at the kerb; see weather.ts, and post.ts for what the alpha is for.
+float soaked = wet * smoothstep(0.75, 0.95, vLevel) * step(float(layer), ${FIRST_PROP - 0.5});
+float lying = 0.0;
+if (soaked > 0.0) {
+  float hollow = texture2D(hollows, vAt.xz / 23.0).r * 0.55 + texture2D(hollows, vAt.zx / 7.3).r * 0.45;
+  lying = smoothstep(0.62 - wet * 0.12, 0.72 - wet * 0.08, hollow) * smoothstep(0.35, 0.8, wet);
+  diffuseColor.rgb *= mix(1.0, 0.55, soaked) * mix(1.0, 0.75, lying);
+  roughnessFactor = mix(mix(roughnessFactor, 0.36, soaked * 0.8), 0.06, lying * soaked);
+}`)
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSkin.z / 255.0;')
-      .replace('#include <normal_fragment_maps>', 'normal = bumped(normal, vec3((skinBump.xy * 2.0 - 1.0) * 0.9, 1.0), -vViewPosition, vSkinUv);')
+      .replace('#include <normal_fragment_maps>', 'normal = bumped(normal, vec3((skinBump.xy * 2.0 - 1.0) * 0.9, 1.0), -vViewPosition, vSkinUv);\nnormal = normalize(mix(normal, nonPerturbedNormal, clamp(soaked * 0.5 + lying, 0.0, 1.0)));')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vTint * (vSkin.w / 255.0) * mix(0.03, 9.0, nightLevel);')
+      // As in facade.ts: nothing facing away from the sun is lit by the bumps in it.
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
+        'getDirectionalLightInfo( directionalLight, directLight );',
+        'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= smoothstep(0.0, 0.08, dot(nonPerturbedNormal, directLight.direction));',
+      ))
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 vec3 worldFacing = inverseTransformDirection(normal, viewMatrix);
 if (glowCount > 0) reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(vAt, worldFacing);
 // What the street gives back, to anything that is not looking at the sky.
-reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * (0.6 - 0.45 * max(0.0, worldFacing.y));`);
+reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * (0.6 - 0.45 * max(0.0, worldFacing.y));`)
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 - soaked * (0.42 + 0.58 * lying);');
   };
   material.customProgramCacheKey = () => 'town-solid';
   return material;

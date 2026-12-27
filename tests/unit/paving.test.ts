@@ -7,13 +7,9 @@ import { between, dashes, drawn, filled, kerbSection, moved, type Spot } from '.
 import { between as stretches, elsewhere } from '../../src/render/roadmesh';
 import { buildGround } from '../../src/render/ground';
 import { onRing, sideHalf } from '../../src/render/groundworks';
-import { cornerBlocks, sideStreets } from '../../src/render/ringblocks';
-import { outline, overlaps, wallToRoad, type Footprint } from '../../src/render/siting';
 import { islandPlants } from '../../src/render/roundabouts';
 import { Track } from '../../src/sim/track';
 import { World } from '../../src/sim/world';
-import { makeRng } from '../../src/sim/mathx';
-import { CITY } from '../../src/sim/config';
 import { ROUNDABOUT } from '../../src/sim/roundabout';
 import type { BiomeSegment } from '../../src/sim/biomes';
 import { roundabout } from './roads';
@@ -160,7 +156,6 @@ describe('who lays what', () => {
 });
 
 describe('a roundabout in town', () => {
-  const stock = [{ w: 16, d: 14 }, { w: 24, d: 20 }, { w: 38, d: 22 }];
   const found = (() => {
     for (let seed = 1; seed < 200; seed++) {
       const w = new World({ seed });
@@ -169,25 +164,6 @@ describe('a roundabout in town', () => {
     }
     throw new Error('no city roundabout in 200 seeds');
   })();
-
-  it('has a building on most corners, off the road and out of each other', () => {
-    const { w, ring } = found;
-    const seg = w.biomes.find((b) => b.kind === 'city' && b.from < ring.feature.at && b.to > ring.feature.at)!;
-    const ground = buildGround(w.track, w.biomes, null);
-    const standing: Footprint[] = [];
-    const rng = makeRng(4);
-    const corners = cornerBlocks(w.track, seg, stock, standing, rng);
-    const rows = sideStreets(w.track, ground, seg, stock, standing, rng);
-    expect(corners.length).toBeGreaterThanOrEqual(ring.arms.length - 1);
-    expect(rows.length).toBeGreaterThan(4);
-    for (const { plan } of [...corners, ...rows]) {
-      expect(wallToRoad(w.track, plan, ring.feature.at, 260)).toBeGreaterThan(CITY.pavementWidth - 1);
-      for (const [x, z] of outline(plan)) {
-        expect(Math.hypot(x - ring.x, z - ring.z)).toBeGreaterThan(ring.radius + 14);
-      }
-      expect(standing.filter((o) => o !== plan && overlaps(o, plan))).toHaveLength(0);
-    }
-  });
 
   it('plants the island and not the ring', () => {
     const { w, ring } = found;

@@ -6,6 +6,7 @@
 // outline already standing.
 
 import type { Track } from '../../sim/track';
+import { REACHED } from './kerbs';
 
 export interface Plot {
   x: number;
@@ -16,6 +17,8 @@ export interface Plot {
   yaw: number;
 }
 
+/** The pavement round a junction or a roundabout, and a little over. */
+const BESIDE = 8.4;
 const CELL = 48;
 const EVERY = 6;
 const key = (x: number, z: number): number => (Math.floor(x / CELL) + 4096) * 8192 + Math.floor(z / CELL) + 4096;
@@ -25,14 +28,14 @@ export class Plots {
   private readonly built = new Map<number, Plot[]>();
   private readonly samples: Float64Array;
 
-  constructor(track: Track) {
+  constructor(private readonly track: Track) {
     const n = Math.ceil(track.length / EVERY) + 1;
-    this.samples = new Float64Array(n * 5);
+    this.samples = new Float64Array(n * 6);
     const p = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
     for (let i = 0; i < n; i++) {
       const s = i * EVERY;
       track.sampleAt(s, p);
-      this.samples.set([p.x, p.z, Math.cos(p.heading), -Math.sin(p.heading), track.edgeAt(s)], i * 5);
+      this.samples.set([p.x, p.z, Math.cos(p.heading), -Math.sin(p.heading), track.edgeAt(s, -1), track.edgeAt(s, 1)], i * 6);
       const k = key(p.x, p.z);
       const list = this.road.get(k);
       if (list) list.push(i);
@@ -52,12 +55,13 @@ export class Plots {
         const list = this.road.get(key(x + i * CELL, z + j * CELL));
         if (!list) continue;
         for (const n of list) {
-          const at = n * 5;
+          const at = n * 6;
           const dx = x - this.samples[at]!;
           const dz = z - this.samples[at + 1]!;
           const cos = this.samples[at + 2]!;
           const sin = this.samples[at + 3]!;
-          const across = Math.abs(dx * cos + dz * sin) - this.samples[at + 4]!;
+          const lateral = dx * cos + dz * sin;
+          const across = lateral < 0 ? -lateral - this.samples[at + 4]! : lateral - this.samples[at + 5]!;
           const along = Math.abs(dx * sin - dz * cos) - EVERY / 2 - 0.4;
           const d = along <= 0 ? across : Math.hypot(along, Math.max(0, across));
           if (d < best) best = d;
@@ -67,8 +71,16 @@ export class Plots {
     return best;
   }
 
-  /** Whether an outline stays this far from every road. */
-  clear({ x, z, hw, hd, yaw }: Plot, from: number): boolean {
+  /**
+   * Whether anything may stand here at all: nowhere a bike can get to, and not on
+   * a roundabout or a street that comes in from the side.
+   */
+  free(x: number, z: number): boolean {
+    return this.gap(x, z, 6) > REACHED + 0.1 && this.track.clearanceAt(x, z) > REACHED + 0.1;
+  }
+
+  /** Whether an outline stays this far from every road, and `aside` from any other. */
+  clear({ x, z, hw, hd, yaw }: Plot, from: number, aside = BESIDE): boolean {
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
     // Round the edge, close enough together that no road could slip between.
@@ -78,7 +90,9 @@ export class Plots {
       for (let j = -nz; j <= nz; j++) {
         const lx = (i / nx) * hw;
         const lz = (j / nz) * hd;
-        if (this.gap(x + lx * cos + lz * sin, z - lx * sin + lz * cos, from + 1) < from) return false;
+        const px = x + lx * cos + lz * sin;
+        const pz = z - lx * sin + lz * cos;
+        if (this.track.clearanceAt(px, pz) < aside || this.gap(px, pz, from + 1) < from) return false;
       }
     }
     return true;

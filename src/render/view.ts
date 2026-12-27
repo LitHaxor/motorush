@@ -416,12 +416,13 @@ export class GameView {
     this.scenery = buildScenery(
       world.track, world.seed, this.preset, this.models,
       world.biomes, ground, this.treeVariants, this.turf, world.obstacles,
-      this.textures.rock, this.plants, { kit: this.town, crossings: world.crossings },
+      this.textures.rock, this.plants, {
+        kit: this.town, crossings: world.crossings, soaking: this.soaking, hollows: this.road.patches,
+      },
     );
     this.scene.add(this.scenery.group);
     this.grass.keepOff = this.scenery.towns?.covers ?? null;
     this.grass.fill(world.localRacer.s);
-    if (this.scenery.towns) lampsOnto(this.road.group, this.scenery.towns.glow);
     this.lights = new Lights(this.scenery.lamps, this.preset);
 
     this.water = buildWater(world.track, world.biomes, ground, this.preset);
@@ -430,6 +431,7 @@ export class GameView {
 
     this.features = buildRoadFeatures(
       world.track, ground, this.road.materials, this.masonry, this.preset.night,
+      { soaking: this.soaking, patches: this.road.patches },
     );
     this.scene.add(this.features.group);
 
@@ -460,6 +462,12 @@ export class GameView {
       rig.root.visible = false;
       this.pedRigs.set(ped.id, rig);
       this.scene.add(rig.root);
+    }
+
+    if (this.scenery.towns) {
+      const lit = [this.road.group, this.features.group];
+      if (this.crowd) lit.push(this.crowd.group);
+      lampsOnto(lit, this.scenery.towns.glow);
     }
 
     this.camLateral = world.localRacer.lateral;
@@ -495,6 +503,7 @@ export class GameView {
     // and the second compiles them all again: the player's first, if not ours.
     this.render(0);
     everybody();
+    this.scenery?.towns?.prepare(() => this.post.prepare(this.scene, this.camera, true));
     this.render(0);
   }
 

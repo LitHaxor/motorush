@@ -8,9 +8,13 @@
 // enough skyline that you never see out to a field.
 
 import * as THREE from 'three';
-import { CITY, TRACK } from '../../sim/config';
-import type { Track } from '../../sim/track';
+import { CITY } from '../../sim/config';
+import { ROUNDABOUT } from '../../sim/roundabout';
+import type { Ring, Site, Track } from '../../sim/track';
 import type { Rng } from '../../sim/types';
+import { ROAD_COLOURS } from '../carmodel';
+import type { Ground } from '../ground';
+import { between } from '../roadmesh';
 import { chordBow, islandDepth, maxChordLength } from '../siting';
 import { Bucket, Builder, type Yard } from './builder';
 import { backdrop, PLOTS, RECIPES, type Lot, type Trade } from './buildings';
@@ -18,19 +22,16 @@ import type { Bustle } from './bustle';
 import { LAMPS, type CarName, type TownCar } from './cars';
 import type { Person } from './crowd';
 import { COMPANY, type District, type Quarter } from './districts';
+import { KERB, LIFT, REACHED, type Kerbs, type Stretch } from './kerbs';
 import type { Plots } from './plots';
 import type { Paint, Shape } from './shape';
 import { ICON, SIGNS } from './signs';
 import { paint, plain, rgb, shade, type Rgb } from './skins';
 
-/** Offsets from the edge of the tarmac. A rider can get as far as the first. */
-const REACHED = TRACK.shoulder;
+/** Offsets from the edge of the tarmac. A bike can get as far as REACHED. */
 const LINE = CITY.buildingSetback;
 const LANE = REACHED + 0.12;
-export const KERB = CITY.walkway[0] - 0.55;
 const POST = KERB + 0.27;
-/** How far the pavement stands above the road. */
-export const LIFT = 0.15;
 /** Middle of a car parked at the kerb. */
 const BAY = KERB - 1.12;
 
@@ -38,7 +39,6 @@ const STREET = 13;
 const ROADWAY = 4;
 /** Where the street behind runs, and how wide it is. */
 const BEHIND = LINE + 54;
-const DEEP = LINE + 118;
 
 const PUDDLE = plain(0x15171a, 0.1);
 const PAINT_LINE = plain(0xcfccc2, 1.5);
@@ -47,7 +47,9 @@ const STONE = paint('concrete', 0xa9a59a);
 
 export interface CityPlan {
   track: Track;
+  ground: Ground;
   plots: Plots;
+  kerbs: Kerbs;
   yard: Yard;
   bustle: Bustle;
   rng: Rng;
@@ -58,8 +60,6 @@ export interface CityPlan {
   buckets: Bucket[];
   cars: { has(name: CarName): boolean };
 }
-
-const CAR_HUES = [0xd9dadc, 0x1d2126, 0x7b8085, 0x8a1f22, 0x20426e, 0xb9bdbf, 0x2f4a3a, 0xc9b896, 0x3a3f45, 0x5d1f2a, 0xe7e6e2, 0x7a5a3a, 0x3f6f8a, 0xc26a24];
 
 const PAVING: Record<District, { slab: Paint; lane: Paint; lamp: string; reach: number; yard: Paint }> = {
   downtown: { slab: paint('granite', 0x8c8b87, { rough: 1.2 }), lane: paint('setts', 0x6f6c66), lamp: 'lamp', reach: 4.7, yard: paint('concrete', 0x8b8880) },
@@ -79,6 +79,19 @@ const KERBSIDE: Record<District, Record<'cars' | 'tree' | 'terrace' | 'bus' | 'm
   port: { cars: 5, tree: 0.2, terrace: 0.4, bus: 0.6, market: 0.3, scooters: 0.4, bikes: 0.4, loading: 4, seats: 0.2 },
   modern: { cars: 4.4, tree: 3.4, terrace: 1.6, bus: 1, market: 0.4, scooters: 0.7, bikes: 1.8, loading: 0.7, seats: 1.6 },
 };
+
+/** A distance out from the tarmac, or one that changes along the road. */
+type Out = number | ((s: number) => number);
+const outAt = (o: Out, s: number): number => (typeof o === 'number' ? o : o(s));
+
+/** The end of the first crossing that anything between here and there would be on. */
+function nextTo(zebras: readonly number[], from: number, to: number): number | null {
+  for (const c of zebras) if (to > c - 4 && from < c + CITY.crossingLength + 4) return c + CITY.crossingLength + 4;
+  return null;
+}
+
+/** A plot along the street, and what is in it. */
+interface Let { s: number; w: number; trade: Trade; forecourt: number }
 
 class CityBuilder {
   private readonly rng: Rng;
@@ -112,74 +125,110 @@ class CityBuilder {
    * edge; after this, +z is toward the road and `out` shrinks along it.
    */
   private stand(b: Builder, side: -1 | 1, s: number, out: number, lift = 0): Builder {
-    const p = this.track.toWorld(s, side * (this.track.edgeAt(s) + out), this.p);
+    const p = this.track.toWorld(s, side * (this.track.edgeAt(s, side) + out), this.p);
     return b.at(p.x, p.y + lift, p.z, p.heading - (side * Math.PI) / 2);
   }
 
   build(): void {
     const { from, to } = this.quarter;
-    for (const side of [-1, 1] as const) this.sideOf(side, from + 2, to - 2);
+    // The awkward plots first: round the roundabouts, and down the streets that
+    // come in from the side. The rows along the race fit themselves in after.
+    for (const site of this.track.sites) if (site.feature.at > from && site.feature.at < to) this.round(site);
+    for (const side of [-1, 1] as const) {
+      for (const own of this.plan.kerbs.ours(side, from, to)) this.sideOf(side, own.from, own.to);
+      // The pavement by a roundabout is laid already, and wants a street behind it.
+      for (const other of this.plan.kerbs.others(side, from, to)) this.frontage(this.builder(), side, other.from, other.to);
+    }
+    for (const { s } of this.plan.crossings) {
+      if (s < from + 1 || s + CITY.crossingLength > to - 1) continue;
+      for (const side of [-1, 1] as const) if (!this.inBay(side, s)) this.waiting(side, s);
+    }
     this.islands(from, to);
     this.lamps(from, to);
+  }
+
+  /** Whether a crossing here has parked cars either side of it to build out past. */
+  private inBay(side: -1 | 1, c: number): boolean {
+    const { kerbs } = this.plan;
+    return kerbs.open(side, c - 3.6) === 1 && kerbs.open(side, c + CITY.crossingLength + 3.6) === 1;
   }
 
   private sideOf(side: -1 | 1, from: number, to: number): void {
     const { rng } = this;
     let s = from;
-    while (s < to - 16) {
+    while (s < to - 1) {
       this.nextBucket();
       let end = Math.min(to, s + rng.range(64, 108));
       if (to - end < 34) end = to;
+      const cut = end < to && this.opens(side, end);
+      if (!cut && end < to) end = Math.min(to, end + 1);
       this.block(side, s, end);
-      if (end < to) this.street(side, end, end + STREET);
-      s = end + (end < to ? STREET : 0);
+      if (cut) this.street(side, end, end + STREET);
+      s = end + (cut ? STREET : 0);
     }
+  }
+
+  /** Whether there is somewhere for a side street of our own to go from here. */
+  private opens(side: -1 | 1, s: number): boolean {
+    const { track, plan } = this;
+    const mid = s + STREET / 2;
+    if (plan.kerbs.open(side, s - 8) < 1 || plan.kerbs.open(side, s + STREET + 8) < 1) return false;
+    for (let out = 8; out <= BEHIND; out += 9) {
+      if (!this.reaches(side, mid, out + 8) || track.clearance(mid, side * (track.edgeAt(mid, side) + out)) < 22) return false;
+    }
+    return true;
+  }
+
+  /** Whether the ground this far out still belongs to this bit of road. */
+  private reaches(side: -1 | 1, s: number, out: number): boolean {
+    return this.track.edgeAt(s, side) + out < this.track.ownGround(s, side);
   }
 
   // --------------------------------------------------------------- the ground
 
+  /** How many pieces to lay a stretch in. Corners are cut finely enough to be round. */
+  private pieces(from: number, to: number, every: number): number {
+    const sharpest = Math.max(...[0, 0.25, 0.5, 0.75, 1].map((t) => Math.abs(this.track.curvatureAt(from + (to - from) * t))));
+    return Math.max(1, Math.ceil((to - from) / (sharpest > 0.004 ? Math.min(2, every) : every)));
+  }
+
   /** A strip of ground along the road, between two distances out from it. */
-  private pave(
-    s: Shape, side: -1 | 1, from: number, to: number, near: number | ((s: number) => number), far: number | ((s: number) => number), lift: number, p: Paint, every = 6,
-  ): void {
-    const { track, plan } = this;
+  private pave(s: Shape, side: -1 | 1, from: number, to: number, near: Out, far: Out, lift: number, p: Paint, every = 6): void {
+    const { track } = this;
     s.at(0, 0, 0).paint(p);
-    const n = Math.max(1, Math.ceil((to - from) / every));
-    const at = (v: number | ((s: number) => number), d: number): number => (typeof v === 'number' ? v : v(d));
+    const n = this.pieces(from, to, every);
     let last: [number, number] | null = null;
     for (let i = 0; i <= n; i++) {
       const d = from + ((to - from) * i) / n;
-      const edge = track.edgeAt(d);
-      // On the inside of a bend the lines out from the road all meet at its
+      const edge = track.edgeAt(d, side);
+      // On the inside of a corner the lines out from the road all meet at its
       // middle. Stop short of that.
       const inward = -side * track.curvatureAt(d);
-      const limit = inward > 0 ? 0.8 / inward - edge : Infinity;
-      const row = [at(near, d), Math.min(limit, at(far, d))].map((o) => {
-        const p1 = track.toWorld(d, side * (edge + o), this.p);
-        return s.corner(p1.x, p1.y + lift, p1.z, 0, 1, 0, o, d);
+      const limit = inward > 0 ? 0.86 / inward - edge : Infinity;
+      const b = Math.min(limit, outAt(far, d));
+      const a = Math.min(b, outAt(near, d));
+      const row = [a, b].map((o) => {
+        const w = track.toWorld(d, side * (edge + o), this.p);
+        return s.corner(w.x, w.y + lift, w.z, 0, 1, 0, o, d);
       }) as [number, number];
       if (last) {
-        const here = track.toWorld(d - (to - from) / n / 2, side * (track.edgeAt(d) + Math.min(limit, at(far, d))), this.p);
-        // Not over some other part of the road that happens to come by.
-        if (at(far, d) < LINE + 6 || plan.plots.gap(here.x, here.z, 12) > 9) {
-          const [a, b, c, e] = side > 0 ? [last[0], last[1], row[1], row[0]] : [last[1], last[0], row[0], row[1]];
-          s.tri(a, b, c);
-          s.tri(a, c, e);
-        }
+        const [q, r, t, u] = side > 0 ? [last[0], last[1], row[1], row[0]] : [last[1], last[0], row[0], row[1]];
+        s.tri(q, r, t);
+        s.tri(q, t, u);
       }
       last = row;
     }
   }
 
   /** A kerb face along the road, looking at it, and the stone on top. */
-  private kerb(s: Shape, side: -1 | 1, from: number, to: number, out: number, low: number, high: number): void {
+  private kerb(s: Shape, side: -1 | 1, from: number, to: number, out: Out, low: number, high: number, every = 6): void {
     const { track } = this;
-    const n = Math.max(1, Math.ceil((to - from) / 6));
+    const n = this.pieces(from, to, every);
     s.at(0, 0, 0).paint(STONE);
     let last: number | null = null;
     for (let i = 0; i <= n; i++) {
       const d = from + ((to - from) * i) / n;
-      const p = track.toWorld(d, side * (track.edgeAt(d) + out), this.p);
+      const p = track.toWorld(d, side * (track.edgeAt(d, side) + outAt(out, d)), this.p);
       const nx = -side * Math.cos(p.heading);
       const nz = side * Math.sin(p.heading);
       const a = s.corner(p.x, p.y + low, p.z, nx, 0, nz, d, 0);
@@ -195,7 +244,7 @@ class CityBuilder {
       }
       last = a;
     }
-    this.pave(s, side, from, to, out, out + 0.2, high + 0.002, STONE);
+    this.pave(s, side, from, to, out, (d) => outAt(out, d) + 0.2, high + 0.002, STONE, every);
   }
 
   // ----------------------------------------------------------------- a block
@@ -205,23 +254,50 @@ class CityBuilder {
     const look = PAVING[kind];
     const b = this.builder();
     const g = b.solid;
-    // The margin beside the tarmac, the lane beyond it, the pavement and the yard.
-    this.pave(g, side, from, to, 0.02, LANE, 0.024, paint('tarmac', kind === 'port' ? 0x605d58 : 0x4a4947));
-    this.pave(g, side, from, to, LANE - 0.16, LANE, 0.03, PAINT_LINE);
-    this.pave(g, side, from, to, LANE, KERB, 0.026, look.lane);
-    this.kerb(g, side, from, to, KERB, -0.02, LIFT);
-    this.pave(g, side, from, to, KERB + 0.2, LINE + 0.4, LIFT, look.slab);
-    this.pave(g, side, from, to, LINE, DEEP, 0.045, look.yard, 9);
+    const { kerbs } = plan;
+    const kerbAt = (d: number): number => kerbs.out(side, d);
+    // The margin beside the tarmac, the lane beyond it, and the pavement, each
+    // giving way to the next where the kerb comes out to the road.
+    // All cut at the same places, or there are slivers between them where it bends.
+    const every = kerbs.bays(side, from, to)[0]?.to === to && kerbs.open(side, from) === 1 ? 6 : 2;
+    this.pave(g, side, from, to, 0.02, (d) => Math.min(LANE, kerbAt(d)), 0.024, paint('tarmac', kind === 'port' ? 0x605d58 : 0x4a4947), every);
+    this.pave(g, side, from, to, LANE, kerbAt, 0.026, look.lane, every);
+    this.kerb(g, side, from, to, kerbAt, -0.04, LIFT, every);
+    this.pave(g, side, from, to, (d) => kerbAt(d) + 0.2, LINE + 0.4, LIFT, look.slab, every);
+    for (const bay of kerbs.bays(side, from, to)) this.pave(g, side, bay.from, bay.to, LANE - 0.16, LANE, 0.03, PAINT_LINE);
 
-    // ---------------------------------------------------------- the frontage
+    const lots = this.frontage(b, side, from, to);
+    const zebras = plan.crossings.map((c) => c.s).filter((c) => c > from + 1 && c + CITY.crossingLength < to - 1);
+    // Out in the open the pavement comes out to meet it. By a junction it has
+    // already, and the lights are the junction's: see `waiting`.
+    for (const c of zebras) if (this.inBay(side, c)) this.zebra(b, side, c - 3.4, c + CITY.crossingLength + 3.4, c);
+    for (const bay of kerbs.bays(side, from, to)) if (bay.to - bay.from > 12) this.kerbside(b, side, bay.from, bay.to, lots, zebras);
+    this.oddments(b, side, from, to, zebras);
+    this.trees(b, side, from, to, zebras);
+    this.passersby(b, side, from, to);
+    this.rear(side, from, to);
+  }
+
+  /** The buildings along a stretch of street, wherever there is room for one. */
+  private frontage(b: Builder, side: -1 | 1, from: number, to: number): Let[] {
+    const { rng, kind, track, plan } = this;
+    const look = PAVING[kind];
     const rule = PLOTS[kind];
-    const lots: { s: number; w: number; trade: Trade; forecourt: number }[] = [];
+    const lots: Let[] = [];
     let s = from + 0.4;
     while (s < to - 4) {
-      const bend = track.curvatureAt(s);
+      // The bend as it is at the building line: round the outside of a corner
+      // that is a good deal gentler than down the middle, and longer.
+      const round = 1 + side * track.curvatureAt(s) * (track.edgeAt(s, side) + LINE);
+      if (round < 0.6) {
+        // The inside of a corner is all pavement.
+        s += 4;
+        continue;
+      }
+      const bend = track.curvatureAt(s) / round;
       const most = maxChordLength(bend, 0.4);
       let w = Math.min(most, rng.range(rule.wide[0], rule.wide[1]));
-      const left = to - 0.4 - s;
+      const left = (to - 0.4 - s) * round;
       if (left - w < rule.wide[0] * 0.8) w = Math.min(left, most * 1.15, rule.wide[1] * 1.35);
       if (w < 5) break;
       const trade = rule.trade(rng);
@@ -230,34 +306,36 @@ class CityBuilder {
       // ...or for whatever is being loaded, at the docks, or a few flower beds.
       const forecourt = kind === 'port' || (kind === 'modern' && trade === 'none') ? rng.range(1.5, 2.6) : seats ? rng.pick([3.1, 3.4, 2.9, 0]) : rng.chance(0.12) ? rng.range(1, 2.5) : rng.range(0, 0.25);
       const d = rng.range(rule.deep[0], rule.deep[1]);
-      const mid = s + w / 2;
+      const mid = s + w / 2 / round;
       const bow = chordBow(w, bend);
       const out = LINE + forecourt + bow;
-      const c = track.toWorld(mid, side * (track.edgeAt(mid) + out + d / 2), this.p);
+      const c = track.toWorld(mid, side * (track.edgeAt(mid, side) + out + d / 2), this.p);
       const plot = { x: c.x, z: c.z, hw: w / 2, hd: d / 2, yaw: c.heading - (side * Math.PI) / 2 };
-      if (plan.plots.clear(plot, CITY.walkway[1] + 0.2) && plan.plots.claim(plot, 1.3)) {
-        const y = Math.max(track.sampleAt(s).y, track.sampleAt(s + w).y);
-        const corner = side > 0
-          ? (s < from + 1 ? 1 : s + w > to - 1 ? -1 : 0) : (s < from + 1 ? -1 : s + w > to - 1 ? 1 : 0);
-        this.stand(b, side, mid, out);
-        b.at(b.x, y + LIFT, b.z, b.yaw);
-        // Down to the ground at the low end of the hill.
-        b.paint(paint('concrete', 0x77736b)).box(0, -2.2, -d / 2, w - 0.02, 2.2, d - 0.02);
-        if (forecourt > 0.3) b.paint(look.slab).box(0, -0.4, forecourt / 2, w, 0.405, forecourt + 0.3);
-        RECIPES[kind](b, { w: w - 0.06, d, corner: corner as Lot['corner'], trade, forecourt });
-        if (seats && forecourt > 2) this.tables(b, w, forecourt);
-        lots.push({ s, w, trade, forecourt });
+      if (!plan.plots.clear(plot, CITY.walkway[1] + 0.2) || !plan.plots.claim(plot, 1.3)) {
+        // Somebody has it, or it is in the next street. Step along a little.
+        s += 5 / round;
+        continue;
       }
-      s += w;
+      const end = s + w / round;
+      const y = Math.max(track.sampleAt(s).y, track.sampleAt(end).y);
+      const corner = side > 0
+        ? (s < from + 1 ? 1 : end > to - 1 ? -1 : 0) : (s < from + 1 ? -1 : end > to - 1 ? 1 : 0);
+      this.stand(b, side, mid, out);
+      b.at(b.x, y + LIFT, b.z, b.yaw);
+      // Down to the ground at the low end of the hill.
+      b.paint(paint('concrete', 0x77736b)).box(0, -2.2, -d / 2, w - 0.02, 2.2, d - 0.02);
+      if (forecourt > 0.3) b.paint(look.slab).box(0, -0.4, forecourt / 2, w, 0.405, forecourt + 0.3);
+      RECIPES[kind](b, { w: w - 0.06, d, corner: corner as Lot['corner'], trade, forecourt });
+      if (seats && forecourt > 2) this.tables(b, w, forecourt);
+      lots.push({ s, w: w / round, trade, forecourt });
+      s = end;
       // Now and then a way through between two buildings.
-      if (rng.chance(0.16) && to - s > 30) {
+      if (rng.chance(0.16) && to - s > 30 && Math.abs(bend) < 0.004) {
         this.alley(b, side, s, 3.6);
         s += 3.6;
       }
     }
-    this.kerbside(b, side, from, to, lots);
-    this.passersby(b, side, from, to);
-    this.rear(side, from, to);
+    return lots;
   }
 
   private alley(b: Builder, side: -1 | 1, s: number, w: number): void {
@@ -320,7 +398,7 @@ class CityBuilder {
 
   // -------------------------------------------------------------- the kerbside
 
-  private car(b: Builder, name: CarName, z: number, x: number, turn: number, lamps: number, hue = this.rng.pick(CAR_HUES)): void {
+  private car(b: Builder, name: CarName, z: number, x: number, turn: number, lamps: number, hue = this.rng.pick(ROAD_COLOURS)): void {
     const p = b.point(x, 0, z);
     const car: TownCar = { name, x: p.x, y: p.y, z: p.z, yaw: b.yaw + turn, colour: rgb(hue), lamps, rolled: this.rng.range(0, 3) };
     this.yard.cars.push(car);
@@ -341,7 +419,7 @@ class CityBuilder {
     }
   }
 
-  private kerbside(b: Builder, side: -1 | 1, from: number, to: number, lots: readonly { s: number; w: number; trade: Trade }[]): void {
+  private kerbside(b: Builder, side: -1 | 1, from: number, to: number, lots: readonly Let[], zebras: readonly number[]): void {
     const { rng, kind, plan } = this;
     const shares = KERBSIDE[kind];
     const names = Object.keys(shares) as (keyof typeof shares)[];
@@ -354,16 +432,11 @@ class CityBuilder {
       }
       return 'cars';
     };
-    const zebras = plan.crossings.map((c) => c.s).filter((c) => c > from - 8 && c < to + 8);
-    for (const c of zebras) this.zebra(b, side, Math.max(from + 0.5, c - 3.4), Math.min(to - 0.5, c + CITY.crossingLength + 3.4), c);
-    const taken = (a: number, z: number): number | null => {
-      for (const c of zebras) if (z > c - 4 && a < c + CITY.crossingLength + 4) return c + CITY.crossingLength + 4;
-      return null;
-    };
+    const taken = (a: number, z: number): number | null => nextTo(zebras, a, z);
 
-    let s = from + 5.2;
+    let s = from + 1;
     let last = '';
-    while (s < to - 6) {
+    while (s < to - 5) {
       const skip = taken(s, s + 6);
       if (skip !== null) {
         s = skip;
@@ -371,17 +444,20 @@ class CityBuilder {
       }
       let what = roll();
       if (what === last && what !== 'cars') what = 'cars';
+      // Nothing you cannot see over in front of a sign.
+      const low = plan.kerbs.hides(side, s + 8);
+      if (low && what !== 'scooters' && what !== 'bikes') what = 'cars';
       last = what;
       const lot = lots.find((l) => s >= l.s && s < l.s + l.w);
       if (what === 'terrace' && !(lot && (lot.trade === 'cafe' || lot.trade === 'dinner' || lot.trade === 'bar')) && rng.chance(0.5)) what = 'seats';
       const room = (len: number): number => {
         const next = taken(s, s + len);
-        return Math.min(to - 5.2 - s, next === null ? len : zebras.find((c) => c > s)! - 4 - s);
+        return Math.min(to - 1 - s, next === null ? len : zebras.find((c) => c > s)! - 4 - s);
       };
       if (what === 'cars') {
         const count = rng.int(2, 6);
         for (let i = 0; i < count; i++) {
-          const name = this.anyCar();
+          const name = low ? rng.pick(['sedan', 'hatch', 'hatch_small'] as const) : this.anyCar();
           const long = name === 'van' || name === 'pickup' ? 6.7 : 5.75;
           if (room(long) < long) break;
           if (rng.chance(0.88)) this.park(b, side, s + long / 2, name);
@@ -424,7 +500,12 @@ class CityBuilder {
       }
     }
 
-    // Small things along the edge of the pavement.
+  }
+
+  /** Small things along the edge of the pavement, and in the road by it. */
+  private oddments(b: Builder, side: -1 | 1, from: number, to: number, zebras: readonly number[]): void {
+    const { rng, kind } = this;
+    const taken = (a: number, z: number): number | null => nextTo(zebras, a, z);
     for (let x = from + rng.range(3, 9); x < to - 3; x += rng.range(7, 15)) {
       if (taken(x - 0.5, x + 0.5) !== null) continue;
       this.stand(b, side, x, POST, LIFT);
@@ -443,19 +524,38 @@ class CityBuilder {
     }
     for (let i = 0; i < 3; i++) {
       const at = rng.range(from + 3, to - 3);
+      if (this.plan.kerbs.open(side, at) < 1) continue;
       this.stand(b, side, at, rng.range(1.2, 3.6), 0.005);
       b.thing('manhole', 0, -0.035, 0, rng() * 6);
       if (kind !== 'modern' && rng.chance(0.3)) b.smoke(0, 0.05, 0, 'steam');
     }
     for (let i = rng.int(1, 3); i > 0; i--) {
-      this.stand(b, side, rng.range(from + 5, to - 5), rng.range(1.4, REACHED - 0.7), 0.031);
+      const at = rng.range(from + 5, to - 5);
+      if (this.plan.kerbs.open(side, at) < 1) continue;
+      this.stand(b, side, at, rng.range(1.4, REACHED - 0.7), 0.031);
       this.puddle(b, 0, 0, rng.range(0.8, 2.6), rng.range(0.3, 0.75));
     }
     // Gullies in the gutter.
     b.paint(plain(0x17181a, 1, 0.5));
     for (let x = from + 6; x < to; x += 19) {
+      if (this.plan.kerbs.open(side, x) < 1) continue;
       this.stand(b, side, x, KERB - 0.24, 0.03);
       b.solid.paint(plain(0x141517, 1, 0.5)).sheet([-0.26, 0, 0.18], [0.26, 0, 0.18], [0.26, 0, -0.18], [-0.26, 0, -0.18]);
+    }
+  }
+
+  /** Where the kerb is out to the road there is room for a tree, and posts to keep cars off it. */
+  private trees(b: Builder, side: -1 | 1, from: number, to: number, zebras: readonly number[]): void {
+    const { rng, plan, track } = this;
+    for (let s = from + 3; s < to - 6; s += rng.range(6.5, 9)) {
+      if (plan.kerbs.open(side, s) > 0 || plan.kerbs.open(side, s + 5) > 0 || nextTo(zebras, s, s + 5) !== null) continue;
+      if (plan.kerbs.hides(side, s) || Math.abs(track.curvatureAt(s)) > 0.008) {
+        for (const x of [0, 2.1, 4.2]) {
+          this.stand(b, side, s + x, LANE + 0.3, LIFT);
+          b.thing('bollard', 0, 0, 0);
+        }
+      } else if (rng.chance(0.3)) this.bikes(b, side, s, 5);
+      else this.tree(b, side, s, 5);
     }
   }
 
@@ -483,6 +583,23 @@ class CityBuilder {
     if (this.rng.chance(0.75)) {
       this.stand(b, side, c + 1.4, KERB + 0.4, LIFT);
       for (let i = 0; i < this.rng.int(1, 3); i++) b.person(this.rng.pick(['idle', 'phone_text', 'idle_look_around', 'phone_talk']), i * 0.7 - 0.6, 0, this.rng.range(-0.3, 0.4), this.rng.range(-0.3, 0.3));
+    }
+  }
+
+  /** People at the lights, where the pavement is out to the road already. */
+  private waiting(side: -1 | 1, c: number): void {
+    const { rng, plan, track } = this;
+    const b = this.builder();
+    // The corner of a cross street is nobody's to park or build on, but there is
+    // pavement there, and that is where the crossing is.
+    b.guarded = false;
+    const ours = plan.kerbs.ours(side, c, c + CITY.crossingLength);
+    for (const own of ours) this.pave(b.solid, side, own.from, own.to, 0.35, 1.2, LIFT + 0.006, TACTILE, 4);
+    const many = rng.int(3, 6);
+    for (let i = 0; i < many; i++) {
+      this.stand(b, side, c + ((i + rng.range(0.3, 0.7)) * CITY.crossingLength) / many, REACHED + 0.4 + (i % 2) * 0.75 + rng.range(0, 0.25), LIFT);
+      if (plan.plots.gap(b.x, b.z, 6) < REACHED + 0.1 || track.clearanceAt(b.x, b.z) < 0.5) continue;
+      b.person(rng.pick(['idle', 'phone_text', 'idle_look_around', 'phone_talk', 'listen']), 0, 0, 0, rng.range(-0.35, 0.35));
     }
   }
 
@@ -598,14 +715,16 @@ class CityBuilder {
   private passersby(b: Builder, side: -1 | 1, from: number, to: number): void {
     const { rng, kind, plan } = this;
     const per = { downtown: 10, brick: 7, terrace: 11, neon: 12, port: 3.5, modern: 7 }[kind];
-    for (let i = ((to - from) / 100) * per; i > 0; i--) {
+    const walks = between(from, to, plan.kerbs.corners).filter((w) => w.to - w.from > 14);
+    for (let i = walks.length ? ((to - from) / 100) * per : 0; i > 0; i--) {
       const out = rng.range(CITY.walkway[0] + 0.1, CITY.walkway[1] + 0.1);
-      const s = rng.range(from, to);
+      const walk = rng.pick(walks);
+      const s = rng.range(walk.from, walk.to);
       const dir = rng.chance(0.5) ? 1 : -1;
       const pose = rng.chance(0.75) ? 'walk' : 'stroll';
-      plan.bustle.walkers.push({ person: { ...this.body(), pose }, side, out, s, from: from - 8, to: to + 8, dir, lift: LIFT });
+      plan.bustle.walkers.push({ person: { ...this.body(), pose }, side, out, s, from: walk.from, to: walk.to, dir, lift: LIFT });
       // Some of them are together.
-      if (rng.chance(0.32)) plan.bustle.walkers.push({ person: { ...this.body(), pose }, side, out: out + (out > 8.4 ? -0.66 : 0.66), s: s + 0.1, from: from - 8, to: to + 8, dir, lift: LIFT });
+      if (rng.chance(0.32)) plan.bustle.walkers.push({ person: { ...this.body(), pose }, side, out: out + (out > 8.4 ? -0.66 : 0.66), s: s + 0.1, from: walk.from, to: walk.to, dir, lift: LIFT });
     }
     // Knots of people who have run into each other.
     for (let i = ((to - from) / 100) * per * 0.35; i > 0; i--) {
@@ -631,10 +750,11 @@ class CityBuilder {
     const mid = (from + to) / 2;
     this.cuts.push({ side, from, to });
     const b = this.builder();
+    // What stands along it is on ground of its own, well back from the race.
+    b.guarded = false;
     const g = b.solid;
     this.pave(g, side, from, to, 0.02, LANE, 0.024, paint('tarmac', 0x4a4947), 4);
     this.pave(g, side, from, to, LANE, KERB + 1, 0.026, paint('tarmac', 0x454442), 4);
-    this.pave(g, side, from, to, KERB, DEEP, 0.045, look.yard, 5);
 
     const long = BEHIND - LANE;
     const half = STREET / 2;
@@ -642,7 +762,7 @@ class CityBuilder {
     const base = track.sampleAt(mid).y;
     /** The hill the road is on carries on out here, a little stretched by the bend. */
     const rise = (x: number, z: number): number => {
-      const out = track.edgeAt(mid) + LANE - z;
+      const out = track.edgeAt(mid, side) + LANE - z;
       return track.sampleAt(mid - (side * x) / Math.max(0.3, 1 + curve * out)).y - base;
     };
     this.stand(b, side, mid, LANE);
@@ -709,7 +829,7 @@ class CityBuilder {
         const x = e * (ROADWAY - 1.05);
         const p = b.point(x, 0.07 + rise(x, z), z);
         yard.cars.push({
-          name, x: p.x, y: p.y, z: p.z, yaw: b.yaw + (e > 0 ? 0 : Math.PI) + rng.range(-0.03, 0.03), colour: rgb(rng.pick(CAR_HUES)),
+          name, x: p.x, y: p.y, z: p.z, yaw: b.yaw + (e > 0 ? 0 : Math.PI) + rng.range(-0.03, 0.03), colour: rgb(rng.pick(ROAD_COLOURS)),
           lamps: plan.night > 0.3 && rng.chance(0.1) ? LAMPS.parked : LAMPS.off, rolled: 0,
         });
       }
@@ -728,13 +848,13 @@ class CityBuilder {
     const lane = (x: number, z: number): THREE.Vector3 => b.point(x, 0.07 + rise(x, z), z);
     if (rng.chance(0.85)) {
       plan.bustle.turners.push({
-        car: { name: this.anyCar(), x: 0, y: 0, z: 0, yaw: b.yaw + Math.PI, colour: rgb(rng.pick(CAR_HUES)), lamps: LAMPS.driving, rolled: 0 },
+        car: { name: this.anyCar(), x: 0, y: 0, z: 0, yaw: b.yaw + Math.PI, colour: rgb(rng.pick(ROAD_COLOURS)), lamps: LAMPS.driving, rolled: 0 },
         start: lane(-1.6 + 0.35, -long + 6), end: lane(-1.25, -3.6), wake: rng.range(110, 190), at: 0, speed: rng.range(8, 11), dir: -1,
       });
     }
     if (rng.chance(0.5)) {
       plan.bustle.turners.push({
-        car: { name: this.anyCar(), x: 0, y: 0, z: 0, yaw: b.yaw, colour: rgb(rng.pick(CAR_HUES)), lamps: LAMPS.braking, rolled: 0 },
+        car: { name: this.anyCar(), x: 0, y: 0, z: 0, yaw: b.yaw, colour: rgb(rng.pick(ROAD_COLOURS)), lamps: LAMPS.braking, rolled: 0 },
         start: lane(1.25, -12), end: lane(1.25, -long + 2), wake: rng.range(60, 110), at: 0, speed: rng.range(7, 10), dir: 1,
       });
     }
@@ -784,11 +904,12 @@ class CityBuilder {
     const { rng, kind, plan, track } = this;
     const b = this.builder();
     const place = (s: number, out: number, w: number, d: number, tall: number, away: boolean): void => {
-      const p = track.toWorld(s, side * (track.edgeAt(s) + out + (away ? -d / 2 : d / 2)), this.p);
+      if (!this.reaches(side, s, out + (away ? 0 : d))) return;
+      const p = track.toWorld(s, side * (track.edgeAt(s, side) + out + (away ? -d / 2 : d / 2)), this.p);
       const yaw = p.heading - (side * Math.PI) / 2 + (away ? Math.PI : 0);
       const plot = { x: p.x, z: p.z, hw: w / 2, hd: d / 2, yaw };
-      if (!plan.plots.clear(plot, 26) || !plan.plots.claim(plot, 0.4)) return;
-      const f = track.toWorld(s, side * (track.edgeAt(s) + out), this.p);
+      if (!plan.plots.clear(plot, 26, 5) || !plan.plots.claim(plot, 0.4)) return;
+      const f = track.toWorld(s, side * (track.edgeAt(s, side) + out), this.p);
       b.at(f.x, f.y + 0.1, f.z, yaw);
       b.paint(paint('concrete', 0x77736b)).box(0, -3.5, -d / 2, w, 3.5, d);
       backdrop(b, kind, w, d, tall);
@@ -813,23 +934,161 @@ class CityBuilder {
       place(s + w / 2, BEHIND + rng.range(33, 58), w, rng.range(18, 28), rng.range(high[0]!, high[1]!), false);
       s += w + rng.range(5, 22);
     }
-    // Traffic on the street behind, which you see when a side street goes by.
-    const lamp = b.solid;
-    this.pave(lamp, side, from - 2, to + 2, BEHIND - 4, BEHIND + 4, 0.075, paint('tarmac', 0x3f3e3d), 9);
-    if (kind !== 'port' && kind !== 'neon' && rng.chance(0.42)) {
-      for (const o of [-2.52, -1.08, 1.08, 2.52]) this.pave(lamp, side, from - 2, to + 2, BEHIND + o - 0.04, BEHIND + o + 0.04, 0.082, plain(0x8f9397, 0.5, 0.8), 9);
-      const dir = rng.chance(0.5) ? 1 : -1;
-      plan.bustle.trams.push({
-        side, out: BEHIND + (dir * side > 0 ? 1.8 : -1.8), s: rng.range(this.quarter.from, this.quarter.to), from: this.quarter.from, to: this.quarter.to, dir, speed: 8.5,
-      });
+
+    // The street itself, for as far as it can go without meeting a corner or
+    // another road, and the traffic on it, which shows when a side street goes by.
+    for (const run of this.behindRuns(side, from, to)) {
+      const s = b.solid;
+      this.pave(s, side, run.from, run.to, BEHIND - 4, BEHIND + 4, 0.1, paint('tarmac', 0x3f3e3d), 9);
+      if (run.to - run.from < 45) continue;
+      if (kind !== 'port' && kind !== 'neon' && rng.chance(0.42)) {
+        for (const o of [-2.52, -1.08, 1.08, 2.52]) this.pave(s, side, run.from, run.to, BEHIND + o - 0.04, BEHIND + o + 0.04, 0.107, plain(0x8f9397, 0.5, 0.8), 9);
+        const dir = rng.chance(0.5) ? 1 : -1;
+        plan.bustle.trams.push({
+          side, out: BEHIND + (dir * side > 0 ? 1.8 : -1.8), s: rng.range(run.from, run.to), from: run.from + 5, to: run.to - 5, dir, speed: 8.5,
+        });
+      }
+      for (let i = (run.to - run.from) / 34; i > 0; i--) {
+        const dir = rng.chance(0.5) ? 1 : -1;
+        const name: CarName = rng.chance(0.14) && plan.cars.has('bus') ? 'bus' : this.anyCar();
+        plan.bustle.passers.push({
+          car: { name, x: 0, y: 0, z: 0, yaw: 0, colour: rgb(rng.pick(ROAD_COLOURS)), lamps: LAMPS.driving, rolled: 0 },
+          side, out: BEHIND + (dir * side > 0 ? 1.8 : -1.8), s: rng.range(run.from, run.to), from: run.from, to: run.to, dir, speed: rng.range(9, 13),
+        });
+      }
     }
-    for (let i = (to - from) / 34; i > 0; i--) {
-      const dir = rng.chance(0.5) ? 1 : -1;
-      const name: CarName = rng.chance(0.14) && plan.cars.has('bus') ? 'bus' : this.anyCar();
-      plan.bustle.passers.push({
-        car: { name, x: 0, y: 0, z: 0, yaw: 0, colour: rgb(rng.pick(CAR_HUES)), lamps: LAMPS.driving, rolled: 0 },
-        side, out: BEHIND + (dir * side > 0 ? 1.8 : -1.8), s: rng.range(this.quarter.from, this.quarter.to), from: this.quarter.from, to: this.quarter.to, dir, speed: rng.range(9, 13),
+  }
+
+  /** Where the street behind has room to be. */
+  private behindRuns(side: -1 | 1, from: number, to: number): Stretch[] {
+    const { track } = this;
+    const out: Stretch[] = [];
+    let begun: number | null = null;
+    for (let s = from; s <= to + 0.01; s += 6) {
+      const lateral = side * (track.edgeAt(s, side) + BEHIND);
+      const good = s < to && this.reaches(side, s, BEHIND + 5) && Math.abs(track.curvatureAt(s)) < 0.007 && track.clearance(s, lateral) > 9;
+      if (good) begun ??= s;
+      else if (begun !== null) {
+        if (s - 6 > begun) out.push({ from: begun, to: Math.min(to, s - 6) });
+        begun = null;
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------- roundabouts
+
+  /**
+   * Where other roads meet ours. The road there, its kerbs and its signs are
+   * built already. This is what stands round about: a building to each corner of
+   * a roundabout, looking at the middle of it, and a row down either side of
+   * every street the race does not take.
+   */
+  private round(site: Site): void {
+    const { rng, kind, plan } = this;
+    const { x, z, y, arms } = site;
+    const rule = PLOTS[kind];
+    this.nextBucket();
+    const raise = (px: number, pz: number, base: number, yaw: number, w: number, d: number, aside: number, corner: boolean): boolean => {
+      const plot = { x: px - Math.sin(yaw) * (d / 2), z: pz - Math.cos(yaw) * (d / 2), hw: w / 2, hd: d / 2, yaw };
+      if (!plan.plots.clear(plot, LINE - 0.7, aside) || !plan.plots.claim(plot, 0.7)) return false;
+      const b = this.builder();
+      b.at(px, base, pz, yaw);
+      b.paint(paint('concrete', 0x77736b)).box(0, -2.6, -d / 2, w, 2.6, d);
+      RECIPES[kind](b, { w: w - 0.06, d, corner: 0, trade: corner || rng.chance(0.5) ? rule.trade(rng) : 'none', forecourt: 0 });
+      return true;
+    };
+
+    if ('radius' in site) {
+      const ring = site as Ring;
+      arms.forEach((arm, i) => {
+        const next = arms[(i + 1) % arms.length]!;
+        const flat = Math.abs(arm.x + next.x) + Math.abs(arm.z + next.z) < 0.1;
+        // Opposite a missing arm there is a whole side to fill, not a corner.
+        const mid = flat ? Math.atan2(arm.z, -arm.x) : Math.atan2(arm.x + next.x, arm.z + next.z);
+        for (const off of flat ? [0, 0.62, -0.62, 1.05, -1.05] : [0, 0.5, -0.5]) {
+          for (let tries = 0; tries < 7; tries++) {
+            const w = rng.range(Math.max(11, rule.wide[0]), Math.min(23, rule.wide[1])) - tries;
+            const away = ring.radius + this.track.halfWidth + LINE + 1.2 + tries * 2.2;
+            const turn = mid + off;
+            if (raise(x + Math.sin(turn) * away, z + Math.cos(turn) * away, y + LIFT, turn + Math.PI, Math.max(8, w), 13, 8.4, true)) break;
+          }
+        }
       });
+      // Trees and seats on its pavement, behind the rail.
+      const b = this.builder();
+      const out = ring.radius + this.track.halfWidth + 6.3;
+      for (let turn = rng.range(0, 0.2), n = 0; turn < Math.PI * 2; turn += 5.4 / out, n++) {
+        b.at(x + Math.sin(turn) * out, y + LIFT, z + Math.cos(turn) * out, turn + Math.PI);
+        // Not over a zebra, nor in the way of somebody walking to one.
+        if (!plan.plots.free(b.x, b.z) || this.track.clearanceAt(b.x, b.z) < 6) continue;
+        if (n % 2) {
+          b.thing('treepit', 0, 0, 0);
+          b.plant(rng.pick(['oak', 'broadleaf', 'maple']), 0, -0.1, 0, rng.range(6, 8));
+        } else {
+          b.thing('bench', 0, 0, 0);
+          if (rng.chance(0.6)) b.person(rng.pick(['sit_chair_idle', 'sit_table_idle']), rng.range(-0.5, 0.5), 0, 0, 0);
+          if (rng.chance(0.5)) b.thing('bin', 1.5, 0, 0);
+        }
+      }
+    }
+    // And the city going on behind.
+    for (let turn = 0; turn < Math.PI * 2; turn += 0.3) {
+      const away = rng.range(74, 112);
+      const [w, d] = [rng.range(18, 32), rng.range(15, 24)];
+      const plot = { x: x + Math.sin(turn) * (away + d / 2), z: z + Math.cos(turn) * (away + d / 2), hw: w / 2, hd: d / 2, yaw: turn + Math.PI };
+      if (!plan.plots.clear(plot, 30, 16) || !plan.plots.claim(plot, 0.4)) continue;
+      const b = this.builder();
+      b.at(x + Math.sin(turn) * away, y, z + Math.cos(turn) * away, turn + Math.PI);
+      b.paint(paint('concrete', 0x77736b)).box(0, -5, -d / 2, w, 5, d);
+      backdrop(b, kind, w, d, rng.range(kind === 'port' ? 8 : 15, kind === 'downtown' ? 80 : kind === 'port' ? 18 : 38));
+    }
+    for (const { arm, heightAt } of plan.ground.sides.filter((g) => g.site === site)) {
+      const b = this.builder();
+      b.guarded = false;
+      const far = Math.min(arm.length - 6, 150);
+      for (const hand of [-1, 1]) {
+        // From the middle of the street to the front of the buildings along it.
+        const aside = ROUNDABOUT.arm + 4.35;
+        const spot = (u: number, v: number): [number, number] => [x + arm.x * u + arm.z * v * hand, z + arm.z * u - arm.x * v * hand];
+        const yaw = Math.atan2(-arm.z * hand, arm.x * hand);
+        for (let u = site.reach + 5; u < far;) {
+          const w = rng.range(rule.wide[0], Math.min(24, rule.wide[1]));
+          const [px, pz] = spot(u + w / 2, aside);
+          if (raise(px, pz, Math.max(heightAt(u), heightAt(u + w)) + LIFT, yaw, w, rng.range(11, 14), 4.1, false)) u += w + rng.range(0.1, 2);
+          else u += 5;
+        }
+        // Lamps on its pavement, and people out for the evening: a street with no
+        // cars on it, just for today.
+        for (let u = site.reach + (hand > 0 ? 14 : 27); u < far; u += 26) {
+          const [px, pz] = spot(u, ROUNDABOUT.arm + 0.55);
+          // It is wider where it comes in to the ring.
+          if (this.track.clearanceAt(px, pz) < 0.4) continue;
+          b.at(px, heightAt(u) + LIFT, pz, yaw);
+          b.thing('lampold', 0, 0, 0);
+          this.yard.glows.push({ at: b.point(0, 5.6, 3.4), tint: lampTint(0.6), down: true });
+        }
+        for (let i = rng.int(2, 5); i > 0; i--) {
+          const u = rng.range(site.reach + 8, far - 24);
+          const v = ROUNDABOUT.arm + rng.range(1.4, 3.2);
+          const [ax, az] = spot(u, v);
+          const [cx, cz] = spot(u + 20, v);
+          if (far - 24 < site.reach + 8) break;
+          plan.bustle.strollers.push({
+            person: this.body(), at: rng(), dir: rng.chance(0.5) ? 1 : -1,
+            from: new THREE.Vector3(ax, heightAt(u) + LIFT, az), to: new THREE.Vector3(cx, heightAt(u + 20) + LIFT, cz),
+          });
+        }
+      }
+      // Something at the end of it, so that it does not run out into the sky.
+      const w = rng.range(20, 30);
+      const u = arm.length + ROUNDABOUT.arm + 4;
+      const plot = { x: x + arm.x * (u + 8), z: z + arm.z * (u + 8), hw: w / 2, hd: 8, yaw: Math.atan2(-arm.x, -arm.z) };
+      if (plan.plots.clear(plot, 20, 3) && plan.plots.claim(plot, 0.5)) {
+        b.at(x + arm.x * u, heightAt(arm.length) - 0.9, z + arm.z * u, plot.yaw);
+        b.paint(paint('concrete', 0x77736b)).box(0, -3, -8, w, 3, 16);
+        backdrop(b, kind, w, 16, rng.range(16, 34));
+      }
     }
   }
 
@@ -871,6 +1130,7 @@ class CityBuilder {
       next = s + w + (rng.chance(0.25) ? rng.range(5, 12) : 0.3);
       if (!plan.plots.claim(plot, 0.6)) continue;
       const own = this.builder();
+      own.guarded = false;
       const y = Math.max(track.sampleAt(s).y, track.sampleAt(s + w).y) + LIFT;
       // Its two halves back to back, each with a front on its own street.
       for (const e of [-1, 1] as const) {
@@ -921,7 +1181,15 @@ class CityBuilder {
       // Not in the middle of a side street: at its corner.
       const cut = this.cuts.find((c) => c.side === side && s > c.from - 1 && s < c.to + 1);
       const at = cut ? (s - cut.from < cut.to - s ? cut.from - 1.2 : cut.to + 1.2) : s;
-      this.stand(b, side, at, POST, LIFT);
+      // Not on a roundabout, nor in the mouth of a street: as near to it as there
+      // is a kerb to stand on.
+      let stood = false;
+      for (const off of [0, 5, -5, 10, -10, 15, -15]) {
+        this.stand(b, side, at + off, POST, LIFT);
+        stood = at + off > from && at + off < to && this.plan.plots.free(b.x, b.z);
+        if (stood) break;
+      }
+      if (!stood) continue;
       b.thing(look.lamp, 0, 0, 0);
       const old = look.lamp === 'lampold';
       const head = b.point(0, old ? 5.6 : 8.92, look.reach);

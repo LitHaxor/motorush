@@ -150,7 +150,7 @@ export class Bustle {
       w.s += w.dir * (p.pose === 'walk' ? PACE.walk : PACE.stroll) * p.tall * dt;
       if (w.s > w.to) w.dir = -1;
       else if (w.s < w.from) w.dir = 1;
-      track.toWorld(w.s, w.side * (track.edgeAt(w.s) + w.out), at);
+      track.toWorld(w.s, w.side * (track.edgeAt(w.s, w.side) + w.out), at);
       p.x = at.x;
       p.y = at.y + w.lift;
       p.z = at.z;
@@ -176,7 +176,7 @@ export class Bustle {
       c.s += c.dir * c.speed * dt;
       if (c.s > c.to) c.s = c.from;
       else if (c.s < c.from) c.s = c.to;
-      track.toWorld(c.s, c.side * (track.edgeAt(c.s) + c.out), at);
+      track.toWorld(c.s, c.side * (track.edgeAt(c.s, c.side) + c.out), at);
       if (!within(eye, at.x, at.z, 330)) continue;
       const { car } = c;
       car.x = at.x;
@@ -219,7 +219,7 @@ export class Bustle {
         else if (t.s < t.from) t.s = t.to;
         for (const e of [-4.65, 4.65]) {
           const s = t.s - e * t.dir;
-          track.toWorld(s, t.side * (track.edgeAt(s) + t.out), at);
+          track.toWorld(s, t.side * (track.edgeAt(s, t.side) + t.out), at);
           if (!within(eye, at.x, at.z, 330)) continue;
           const yaw = at.heading + (t.dir > 0 ? 0 : Math.PI);
           this.matrix.compose(this.here.set(at.x, at.y + 0.08, at.z), this.spin.setFromEuler(this.turn.set(0, yaw, 0, 'YXZ')), this.size.set(1, 1, 1));

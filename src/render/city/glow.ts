@@ -121,7 +121,12 @@ export function litByLamps(material: THREE.MeshStandardMaterial, field: GlowFiel
     Object.assign(shader.uniforms, field.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLampAt;')
-      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvLampAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <fog_vertex>', `#include <fog_vertex>
+vec4 lampPoint = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  lampPoint = instanceMatrix * lampPoint;
+#endif
+vLampAt = (modelMatrix * lampPoint).xyz;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vLampAt;\n${GLOW_GLSL}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
@@ -132,12 +137,15 @@ reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(v
 }
 
 /** The same for everything in a group: the road, its paint and the land by it. */
-export function lampsOnto(group: THREE.Object3D, field: GlowField): void {
+export function lampsOnto(groups: readonly THREE.Object3D[], field: GlowField): void {
+  // They share materials, and one done twice would be lit twice.
   const done = new Set<THREE.Material>();
-  group.traverse((o) => {
-    const { material } = o as THREE.Mesh;
-    if (!(material instanceof THREE.MeshStandardMaterial) || done.has(material)) return;
-    done.add(material);
-    litByLamps(material, field);
-  });
+  for (const group of groups) {
+    group.traverse((o) => {
+      const { material } = o as THREE.Mesh;
+      if (!(material instanceof THREE.MeshStandardMaterial) || done.has(material)) return;
+      done.add(material);
+      litByLamps(material, field);
+    });
+  }
 }

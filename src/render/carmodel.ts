@@ -26,7 +26,7 @@ export const CAR_MODELS: Record<string, readonly string[]> = {
  * and every one of them is a boiled sweet, so they are looked up here instead:
  * mostly white, silver, grey and black, and now and then somebody's yellow one.
  */
-const ROAD_COLOURS = [
+export const ROAD_COLOURS = [
   0xc4c5c3, 0x85888b, 0x1b1d20, 0x4b4f54, 0xc4c5c3, 0x1f2b41, 0x5f6367, 0x5c1e1d,
   0x9a9c9e, 0x121315, 0x8b8271, 0x25352b, 0xb9bab8, 0x34383d, 0x2c3d52, 0x73767a,
   0x9c7420,

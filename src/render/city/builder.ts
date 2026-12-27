@@ -30,7 +30,12 @@ export interface Yard {
   /** Toward the sun, and how high the houses round here generally are. */
   toSun: THREE.Vector3;
   tall: number;
+  /** Whether a thing may stand here: see `Plots.free`. */
+  free(x: number, z: number): boolean;
 }
+
+/** Set into the road or hung over it, out of anybody's way. */
+const HARMLESS = new Set(['manhole', 'bulbs']);
 
 export interface Dress {
   front: WallStyle;
@@ -58,6 +63,11 @@ export class Builder {
   y = 0;
   z = 0;
   yaw = 0;
+  /**
+   * Off while building on an island, or beside a street that is not the race's:
+   * those are on ground that would otherwise be refused, and look after themselves.
+   */
+  guarded = true;
   private cos = 1;
   private sin = 0;
 
@@ -127,6 +137,7 @@ export class Builder {
   ): void {
     const wx = this.x + x * this.cos + z * this.sin;
     const wz = this.z - x * this.sin + z * this.cos;
+    if (this.guarded && !HARMLESS.has(name) && !this.yard.free(wx, wz)) return;
     this.yard.field.add(name, wx, this.y + y, wz, this.yaw + turn, scale, tint);
   }
 
@@ -139,6 +150,7 @@ export class Builder {
   person(pose: Pose, x: number, y: number, z: number, turn = 0, who?: number): void {
     const { rng, company } = this;
     const p = this.point(x, y, z);
+    if (this.guarded && !this.yard.free(p.x, p.z)) return;
     this.yard.people.push({
       who: who ?? rng.pick(company.everyone), pose, x: p.x, y: p.y, z: p.z, yaw: this.yaw + turn,
       tall: rng.range(0.94, 1.06), phase: rng.range(0, 60), shade: rng(),
@@ -153,8 +165,10 @@ export class Builder {
 
   plant(species: PlantSpot['species'], x: number, y: number, z: number, height: number): void {
     const { rng } = this;
+    const at = this.point(x, y, z);
+    if (this.guarded && !this.yard.free(at.x, at.z)) return;
     this.yard.plants.push({
-      at: this.point(x, y, z), height, rot: rng() * Math.PI * 2, species, pick: rng(), tint: rng.range(0.85, 1.1) * this.shaded(z),
+      at, height, rot: rng() * Math.PI * 2, species, pick: rng(), tint: rng.range(0.85, 1.1) * this.shaded(z),
     });
   }
 

@@ -267,7 +267,7 @@ export function door(b: Builder, x: number, z: number, colour: number, stone: Pa
 
 // -------------------------------------------------------------------- brick
 
-function brick(b: Builder, { w, d, trade, corner }: Lot): void {
+function brick(b: Builder, { w, d, trade, corner, forecourt }: Lot): void {
   const { rng } = b;
   const floors = rng.int(3, 7);
   const tall = rng.range(3.7, 4.2);
@@ -301,7 +301,7 @@ function brick(b: Builder, { w, d, trade, corner }: Lot): void {
       const sw = Math.min(w * 0.7, 7);
       b.sign(SIGNS.painted[rng.pick(TRADES.works)]!, 0, 3.98, 0.05, sw, sw / 5.2, 0, 0.12);
     }
-    if (rng.chance(0.7)) b.thing('pallets', rng.range(-w / 3, w / 3), 0, 0.75, rng() * 3);
+    if (forecourt > 1.3) b.thing('pallets', rng.range(-w / 3, w / 3), 0, 0.75, rng() * 3);
     if (rng.chance(0.6)) for (let i = 0; i < 3; i++) b.thing('trashbag', w / 2 - 1 - i * 0.55, 0, 0.45, rng() * 6);
   } else {
     shopfront(b, w, ground, trade, { stone, wood: rgb(rng.pick([0x1f2422, 0x2b3a34, 0x3a2820, 0x22303a])) });

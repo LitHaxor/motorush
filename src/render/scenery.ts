@@ -20,8 +20,7 @@ import { hideFromMirror } from './water';
 import { makeSignTexture, makeCheckerTexture, makeZebraTexture, makeBarkTexture } from './textures';
 import { instanceModel, FIRST_BROADLEAF, type ModelLibrary } from './models';
 import type { PbrSet } from './assets';
-import type { TownKit } from './city/kit';
-import { buildTowns, type Towns } from './city/town';
+import { buildTowns, type TownOptions, type Towns } from './city/town';
 import type { Obstacle } from '../sim/obstacles';
 import { makeRng } from '../sim/mathx';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -172,7 +171,7 @@ export function buildScenery(
   /** Photographed trees. Null falls back to the ones built from leaves. */
   plants: PlantLibrary | null = null,
   /** What towns are built from, and where people cross the road in them. */
-  town: { kit: TownKit; crossings: readonly { s: number }[] } | null = null,
+  town: Pick<TownOptions, 'kit' | 'crossings' | 'soaking' | 'hollows'> | null = null,
 ): SceneryHandle {
   const rng: Rng = makeRng((seed ^ SCENERY_SALT) >>> 0);
   // Appearance only - species, tint, which way a trunk faces. Positions and

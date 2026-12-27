@@ -685,10 +685,11 @@ export class Post {
     quad.render(this.renderer);
   }
 
-  /** Compile what is in the scene for the target it will be drawn into. */
-  prepare(scene: THREE.Scene, camera: THREE.Camera): void {
+  /** Compile what is in the scene for the target it will be drawn into, and draw it if asked. */
+  prepare(scene: THREE.Scene, camera: THREE.Camera, draw = false): void {
     this.renderer.setRenderTarget(this.world);
     this.renderer.compile(scene, camera);
+    if (draw) this.renderer.render(scene, camera);
     this.renderer.setRenderTarget(null);
   }
 

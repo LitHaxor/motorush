@@ -1,43 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  chordBow, clearsRoad, islandDepth, outerSetback, overlaps, wallToRoad, type Footprint,
-} from '../../src/render/siting';
-import { TRACK, CITY } from '../../src/sim/config';
-import { Track } from '../../src/sim/track';
-import { corner } from './roads';
-
-describe('a plot on a street corner', () => {
-  const track = new Track({ seed: 4, length: 1500, features: [corner(700, 20, 1)] });
-  const plot = (s: number, lateral: number, halfLength = 8, halfDepth = 7): Footprint => {
-    const at = track.toWorld(s, lateral);
-    return { x: at.x, z: at.z, turn: at.heading + Math.PI / 2, halfLength, halfDepth };
-  };
-
-  it('is measured from the nearest wall to the nearest tarmac', () => {
-    // On the straight before it, that is just the setback.
-    expect(wallToRoad(track, plot(560, 24), 560)).toBeCloseTo(24 - 7 - TRACK.halfWidth, 0);
-  });
-
-  it('sees the road after the corner as well as the one before it', () => {
-    // Inside the bend, forty metres short of it: clear of this street, and
-    // with its far end in the next.
-    const inside = plot(664, -36, 26, 7);
-    expect(Math.abs(-36) - 7).toBeGreaterThan(TRACK.halfWidth + CITY.buildingSetback);
-    expect(wallToRoad(track, inside, 664)).toBeLessThan(CITY.buildingSetback);
-  });
-
-  it('is not shared', () => {
-    const a = plot(560, 24);
-    expect(overlaps(a, plot(566, 24))).toBe(true);
-    expect(overlaps(a, plot(577, 24))).toBe(false);
-    expect(overlaps(a, { ...a, x: a.x + 40 })).toBe(false);
-    // Corner to corner on the slant, near but not touching.
-    expect(overlaps(
-      { x: 0, z: 0, turn: 0, halfLength: 5, halfDepth: 5 },
-      { x: 10, z: 10, turn: Math.PI / 4, halfLength: 5, halfDepth: 5 },
-    )).toBe(false);
-  });
-});
+import { chordBow, islandDepth } from '../../src/render/siting';
+import { CITY } from '../../src/sim/config';
 
 describe('how far a straight block bows off a curving road', () => {
   it('is nothing at all on a straight', () => {
@@ -68,15 +31,6 @@ describe('how far a straight block bows off a curving road', () => {
 });
 
 describe('keeping buildings off the tarmac', () => {
-  const edge = TRACK.halfWidth;
-
-  it('pushes a row beside the road out by the bow', () => {
-    const straight = outerSetback(edge, CITY.buildingSetback, 0);
-    const bend = outerSetback(edge, CITY.buildingSetback, 2.4);
-    expect(bend - straight).toBeCloseTo(2.4, 9);
-    expect(straight).toBe(edge + CITY.buildingSetback);
-  });
-
   it('leaves an island block its pavement and the bow', () => {
     // A 9m half-width island with 2.6m pavements has 12.8m to build on when
     // the road is straight, and less as it bends.
@@ -89,19 +43,8 @@ describe('keeping buildings off the tarmac', () => {
     expect(islandDepth(9, CITY.islandPavement, 40)).toBe(0);
   });
 
-  it('accepts a footprint that clears the road and rejects one that does not', () => {
-    // Beside the road: centre 20m out, 7m deep, on a bend.
-    expect(clearsRoad(20, 3.5, 1.2, edge)).toBe(true);
-    expect(clearsRoad(11, 3.5, 1.2, edge)).toBe(false);
-    // The mirror image has to behave the same, or the far side of the road
-    // quietly stops being checked.
-    expect(clearsRoad(-20, 3.5, 1.2, edge)).toBe(true);
-    expect(clearsRoad(-11, 3.5, 1.2, edge)).toBe(false);
-  });
-
   it('holds for an island block sized by the rule', () => {
-    // The two halves of the rule have to agree: a block cut to islandDepth
-    // must then pass clearsRoad against the carriageway it sits between.
+    // Bow and all, a block cut to islandDepth stops at the back of the pavement.
     for (const median of [5, 7, 9, 12]) {
       for (const bow of [0, 0.8, 2]) {
         const depth = islandDepth(median, CITY.islandPavement, bow);

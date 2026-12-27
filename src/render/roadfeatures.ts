@@ -8,6 +8,7 @@ import type { RoadFeature } from '../sim/features';
 import type { Track } from '../sim/track';
 import { bridgeMaterials, buildBridge } from './bridges';
 import { hideFromMirror, UNREFLECTED } from './water';
+import { soak, type Soaking } from './weather';
 import type { DistanceCull } from './cull';
 import { buildExpressway, expressways, reach, SECTION } from './expressway';
 import type { Ground } from './ground';
@@ -29,7 +30,9 @@ export interface FeatureHandle {
 }
 
 /** Metres ahead of the first of a bend that its warning stands. */
-const WARNED = 115;
+export const WARNED = 115;
+/** And that the plan of a roundabout does. */
+export const PLANNED = 86;
 /** Chevrons are this far apart round the outside of the bend, over the ground. */
 const BOARDS = 6.5;
 
@@ -77,21 +80,26 @@ function buildTurn(track: Track, f: RoadFeature, yard: SignYard): void {
 function signRoundabout(track: Track, f: RoadFeature, yard: SignYard): void {
   const [entry] = f.arcs;
   warn(yard, track, entry!.from - WARNED, 'round', () => warningFace('round'), advised(track, entry!.from, f.arcs[2]!.to));
-  // The plan of it, big enough to read at speed, on legs behind the barrier.
-  const s = entry!.from - 86;
-  const lateral = track.limitAt(s, 1) + 3.9;
+  // The plan of it, big enough to read at speed, on legs behind the barrier. In
+  // town that is the pavement: smaller, and over people's heads, or it would be
+  // through the front of a shop.
+  const s = entry!.from - PLANNED;
+  const town = f.biome === 'city';
+  const width = town ? 4.4 : 6;
+  const lateral = track.limitAt(s, 1) + (town ? 2.75 : 3.9);
   const { arms, way } = f.ring!;
   const pick = Math.round(f.at);
   yard.add(`plan-${pick}`, () => roundaboutBoard(arms, way ? 3 : 2, pick), {
-    s, lateral, height: 4.2, width: 6, tall: 3.75, turn: 0.06,
+    s, lateral, height: town ? 4.3 : 4.2, width, tall: width * 0.625, turn: 0.06,
   });
-  for (const off of [-2.1, 2.1]) yard.pole(s, lateral + off, 5.9);
+  for (const off of [-0.35, 0.35]) yard.pole(s, lateral + off * width, 4.2 + width * 0.3);
 }
 
 export function buildRoadFeatures(
   track: Track, ground: Ground, road: RoadMaterials, textures: MasonryTextures,
   /** How far the lamps are lit, 0 by day to 1. */
   night: number,
+  rain: { soaking: Soaking; patches: THREE.Texture },
 ): FeatureHandle {
   const group = new THREE.Group();
   group.name = 'road-features';
@@ -99,6 +107,8 @@ export function buildRoadFeatures(
   const parts: { group: THREE.Group; x: number; z: number; reach: number }[] = [];
   const masonry = makeMasonry(textures);
   disposables.push(masonry);
+  // As wet as the road it goes round.
+  for (const m of [masonry.concrete, masonry.paving, masonry.setts]) soak(m, rain.soaking, rain.patches);
   const extra = {
     ...roundaboutMaterials(disposables), ...junctionMaterials(disposables), ...bridgeMaterials(disposables),
     lamp: new THREE.MeshStandardMaterial({

@@ -10,6 +10,7 @@ import {
 } from './textures';
 import { applyPbr, type GroundTextures } from './assets';
 import { soak, type Soaking } from './weather';
+import { paveCities } from './city/land';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type ElevateFn, type Ground } from './ground';
 import { expressways, reach } from './expressway';
@@ -447,6 +448,7 @@ export function buildRoad(
   const grassMat = new THREE.MeshStandardMaterial({ roughness: 1 });
   applyPbr(grassMat, textures.grass, { normalScale: 0.9, roughness: 1 });
   patchGround(grassMat, patches, PATCH_TINTS.grass, textures.rock, textures.dry);
+  paveCities(ground.chunks, grassMat, textures.asphalt.map, biomes);
   const land = ground.chunks.map(({ geometry }) => {
     const mesh = new THREE.Mesh(geometry, grassMat);
     mesh.receiveShadow = true;

@@ -5,7 +5,7 @@
 // furniture, some people and some cars, and an `update` to call every frame.
 
 import * as THREE from 'three';
-import { inCity, type BiomeSegment } from '../../sim/biomes';
+import type { BiomeSegment } from '../../sim/biomes';
 import { makeRng } from '../../sim/mathx';
 import type { Track } from '../../sim/track';
 import { cullByDistance, type DistanceCull } from '../cull';
@@ -13,15 +13,17 @@ import type { Ground } from '../ground';
 import type { SkyPreset } from '../palette';
 import type { PlantSpot } from '../plants';
 import { hideFromMirror } from '../water';
+import type { Soaking } from '../weather';
 import type { Bucket, Yard } from './builder';
 import { Bustle } from './bustle';
 import { CarPark } from './cars';
-import { buildCity, KERB, LIFT } from './city';
+import { buildCity } from './city';
 import { Crowd } from './crowd';
 import { cityQuarters, villageQuarters } from './districts';
 import { facadeMaterial } from './facade';
 import { Field } from './field';
 import { GlowField } from './glow';
+import { Kerbs } from './kerbs';
 import { thingFrom, type TownKit } from './kit';
 import { Cover, Plots } from './plots';
 import { signMaterial } from './signs';
@@ -58,11 +60,10 @@ export interface Towns {
   cull: DistanceCull;
   update(frame: TownFrame): void;
   /**
-   * Have the next frame draw one of everything there is, wherever it is, so that
-   * no shape has to be sent to the card and no shader made once the race is on.
-   * Call what comes back when that frame is done.
+   * Have `draw` draw one of everything there is, wherever it is, so that no shape
+   * has to be sent to the card and no shader made once the race is on.
    */
-  showAll(): () => void;
+  prepare(draw: () => void): void;
   dispose(): void;
 }
 
@@ -74,9 +75,11 @@ export interface TownOptions {
   preset: SkyPreset;
   kit: TownKit;
   crossings: readonly { s: number }[];
+  soaking: Soaking;
+  hollows: THREE.Texture;
 }
 
-export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings }: TownOptions): Towns {
+export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings, soaking, hollows }: TownOptions): Towns {
   const rng = makeRng((seed ^ TOWN_SALT) >>> 0);
   const group = new THREE.Group();
   group.name = 'towns';
@@ -87,7 +90,7 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
   // What comes in at a window by day: sky from above, and the street's own glare.
   const street = new THREE.Color(preset.ambient).multiplyScalar(preset.ambientIntensity)
     .add(new THREE.Color(preset.sun).multiplyScalar(preset.sunIntensity * 0.22));
-  const shared = { skins: kit.skins, glow, night, street: { value: street } };
+  const shared = { skins: kit.skins, glow, night, street: { value: street }, soaking, hollows };
   const solid = solidMaterial(shared);
   const facade = facadeMaterial({
     ...shared, rooms: kit.rooms, sun: { value: new THREE.Vector3(...preset.sunDir).setY(Math.max(0.34, preset.sunDir[1])).normalize() }, clock,
@@ -97,21 +100,24 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
   const disposables: { dispose(): void }[] = [solid, facade, sign, glass];
 
   const field = new Field(thingFrom(kit, solid, glass));
-  const yard: Yard = { field, people: [], cars: [], glows: [], lamps: [], murmur: [], smoke: [], plants: [], toSun: new THREE.Vector3(...preset.sunDir), tall: 0 };
   const plots = new Plots(track);
+  const kerbs = new Kerbs(track, biomes);
+  const yard: Yard = { field, people: [], cars: [], glows: [], lamps: [], murmur: [], smoke: [], plants: [], toSun: new THREE.Vector3(...preset.sunDir), tall: 0,
+    free: (x, z) => plots.free(x, z),
+  };
   const cover = new Cover();
   const bustle = new Bustle(track);
   const buckets: Bucket[] = [];
   yard.tall = 15;
   for (const quarter of cityQuarters(biomes, seed)) {
     buildCity({
-      track, plots, yard, bustle, buckets, crossings, night: preset.night, cars: { has: (n) => kit.cars.kinds.has(n) },
+      track, ground, plots, kerbs, yard, bustle, buckets, crossings, night: preset.night, cars: { has: (n) => kit.cars.kinds.has(n) },
       rng: makeRng(rng.int(0, 0x7fffffff)),
     }, quarter);
   }
   yard.tall = 0;
   for (const quarter of villageQuarters(biomes, seed)) {
-    buildVillage({ track, ground, plots, cover, yard, bustle, buckets, night: preset.night, rng: makeRng(rng.int(0, 0x7fffffff)) }, quarter);
+    buildVillage({ track, ground, plots, kerbs, cover, yard, bustle, buckets, night: preset.night, rng: makeRng(rng.int(0, 0x7fffffff)) }, quarter);
   }
 
   const chunks: THREE.Mesh[] = [];
@@ -161,7 +167,7 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
     murmur: yard.murmur,
     plants: yard.plants,
     glow,
-    liftAt: (s, lateral) => (inCity(biomes, s) && Math.abs(lateral) > track.edgeAt(s) + KERB ? LIFT : 0),
+    liftAt: (s, lateral) => kerbs.liftAt(s, lateral),
     covers: (x, z) => cover.has(x, z),
     cull: cullByDistance(chunks),
     update({ camera, dt, time, rider, lit, full }) {
@@ -172,7 +178,7 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
       crowd?.update(camera, time, bustle.people);
       glow.update(camera, night.value, lit, full);
     },
-    showAll() {
+    prepare(draw) {
       const undo: (() => void)[] = [];
       group.traverse((o) => {
         const mesh = o as THREE.InstancedMesh;
@@ -184,7 +190,8 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
         mesh.onBeforeShadow = () => {};
         undo.push(() => Object.assign(mesh, { visible, frustumCulled, onBeforeShadow }, mesh.isInstancedMesh ? { count } : {}));
       });
-      return () => { for (const u of undo) u(); };
+      draw();
+      for (const u of undo) u();
     },
     dispose() {
       for (const d of disposables) d.dispose();

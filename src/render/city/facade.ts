@@ -471,9 +471,11 @@ normal = normalize((viewMatrix * vec4(worldFacing, 0.0)).xyz);`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = pane.shine;')
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
 material.specularColor = pane.f0;`)
+      // A wall the sun only just misses still has bricks turned toward it, and they
+      // would be lit through the wall's own shadow, in stripes.
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
         'getDirectionalLightInfo( directionalLight, directLight );',
-        'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= pane.sun;',
+        'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= pane.sun * smoothstep(0.0, 0.08, dot(vOut, inverseTransformDirection(directLight.direction, viewMatrix)));',
       ))
       .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
 if (pane.mirror > 0.0) {
