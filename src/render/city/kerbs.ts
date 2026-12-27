@@ -59,7 +59,7 @@ export class Kerbs {
   readonly corners: Stretch[] = [];
   private readonly signs: [Stretch[], Stretch[]];
 
-  constructor(private readonly track: Track, private readonly biomes: readonly BiomeSegment[]) {
+  constructor(private readonly track: Track, private readonly biomes: readonly BiomeSegment[], gates: readonly number[] = []) {
     let from: number | null = null;
     for (let s = 0; s <= track.length; s += 2) {
       const sharp = Math.abs(track.curvatureAt(s)) > CORNER;
@@ -71,7 +71,9 @@ export class Kerbs {
     }
     const ends = biomes.filter((b) => b.kind === 'city').flatMap((b) => [{ from: b.from - 1, to: b.from }, { from: b.to, to: b.to + 1 }]);
     this.theirs = [vergeless(track, -1), vergeless(track, 1)];
-    this.signs = [-1, 1].map((side) => signsBeside(track, side)) as [Stretch[], Stretch[]];
+    // The start and the finish are things to see coming as well.
+    const towers = gates.map((s) => ({ from: s - 0.5, to: s + 0.5 }));
+    this.signs = [-1, 1].map((side) => [...signsBeside(track, side), ...towers]) as [Stretch[], Stretch[]];
     // The pavement comes out round a sign as well, or there is a car parked
     // where its post goes and a van in front of what it says.
     this.shut = [-1, 1].map((side) => [

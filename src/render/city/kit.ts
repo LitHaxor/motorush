@@ -389,7 +389,12 @@ const THINGS: Record<string, Making> = {
       const x = -1 + i * 0.4;
       s.paint(WOOD).box(x, 0.83, 0.42, 0.37, 0.14, 0.62);
       s.paint(plain(heaps[i]!, 1.3));
-      for (let k = 0; k < 9; k++) s.tube(x - 0.11 + (k % 3) * 0.11, 0.95, 0.22 + Math.floor(k / 3) * 0.19, 0.06, 0.03, 0.09, 5);
+      for (let k = 0; k < 9; k++) {
+        // Round, near enough, and no two rows quite in line.
+        const [fx, fz] = [x - 0.115 + (k % 3) * 0.115, 0.2 + Math.floor(k / 3) * 0.19 + (k % 2) * 0.05];
+        s.tube(fx, 0.95, fz, 0.034, 0.058, 0.045, 7, false);
+        s.tube(fx, 0.995, fz, 0.058, 0.026, 0.05, 7);
+      }
     }
     s.paint(BULB).box(0, 2.2, 0.2, 1.6, 0.03, 0.05, true);
     return { reach: 220 };

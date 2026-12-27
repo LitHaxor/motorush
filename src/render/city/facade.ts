@@ -496,7 +496,7 @@ if (pane.mirror > 0.0) {
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 if (glowCount > 0) reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(vAt, worldFacing);
 // The street gives back what falls on it: most to the lowest floors.
-reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * mix(0.5, 1.0, exp(-max(0.0, lift) * 0.06)) * 0.72;
+reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * mix(0.5, 1.0, exp(-max(0.0, lift) * 0.06)) * 0.36;
 reflectedLight.indirectDiffuse *= pane.open;`);
   };
   material.customProgramCacheKey = () => 'town-facade';

@@ -36,6 +36,8 @@ import { Air } from './air';
 import { Exhausts } from './exhaust';
 import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
+import { buildRaceBanner } from './racebanner';
+import { installHeadlamps } from './headlamps';
 import { LAMP_POWER, Lights } from './lights';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
@@ -417,7 +419,7 @@ export class GameView {
       world.track, world.seed, this.preset, this.models,
       world.biomes, ground, this.treeVariants, this.turf, world.obstacles,
       this.textures.rock, this.plants, {
-        kit: this.town, crossings: world.crossings, soaking: this.soaking, hollows: this.road.patches,
+        kit: this.town, crossings: world.crossings, gates: [0, world.raceDistance], soaking: this.soaking, hollows: this.road.patches,
       },
     );
     this.scene.add(this.scenery.group);
@@ -441,6 +443,10 @@ export class GameView {
     this.trackProps = new THREE.Group();
     this.trackProps.add(buildStartLine(world.track));
     this.trackProps.add(buildFinishLine(world.track, world.raceDistance));
+    this.trackProps.add(
+      buildRaceBanner(world.track, 0, 'START', this.soaking.time),
+      buildRaceBanner(world.track, world.raceDistance, 'FINISH', this.soaking.time),
+    );
     this.scene.add(this.trackProps);
 
     for (const pickup of world.pickups) {
@@ -611,6 +617,12 @@ export class GameView {
     }
     if (this.trackProps) {
       this.scene.remove(this.trackProps);
+      this.trackProps.traverse((o) => {
+        const { geometry, material } = o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+        geometry?.dispose();
+        material?.map?.dispose();
+        material?.dispose();
+      });
       this.trackProps = null;
     }
     if (this.water) {

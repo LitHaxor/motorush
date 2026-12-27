@@ -75,11 +75,13 @@ export interface TownOptions {
   preset: SkyPreset;
   kit: TownKit;
   crossings: readonly { s: number }[];
+  /** Where the race starts and ends, and has a tower either side of the road. */
+  gates: readonly number[];
   soaking: Soaking;
   hollows: THREE.Texture;
 }
 
-export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings, soaking, hollows }: TownOptions): Towns {
+export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings, gates, soaking, hollows }: TownOptions): Towns {
   const rng = makeRng((seed ^ TOWN_SALT) >>> 0);
   const group = new THREE.Group();
   group.name = 'towns';
@@ -101,7 +103,7 @@ export function buildTowns({ track, seed, biomes, ground, preset, kit, crossings
 
   const field = new Field(thingFrom(kit, solid, glass));
   const plots = new Plots(track);
-  const kerbs = new Kerbs(track, biomes);
+  const kerbs = new Kerbs(track, biomes, gates);
   const yard: Yard = { field, people: [], cars: [], glows: [], lamps: [], murmur: [], smoke: [], plants: [], toSun: new THREE.Vector3(...preset.sunDir), tall: 0,
     free: (x, z) => plots.free(x, z),
   };

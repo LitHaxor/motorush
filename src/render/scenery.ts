@@ -171,7 +171,7 @@ export function buildScenery(
   /** Photographed trees. Null falls back to the ones built from leaves. */
   plants: PlantLibrary | null = null,
   /** What towns are built from, and where people cross the road in them. */
-  town: Pick<TownOptions, 'kit' | 'crossings' | 'soaking' | 'hollows'> | null = null,
+  town: Pick<TownOptions, 'kit' | 'crossings' | 'gates' | 'soaking' | 'hollows'> | null = null,
 ): SceneryHandle {
   const rng: Rng = makeRng((seed ^ SCENERY_SALT) >>> 0);
   // Appearance only - species, tint, which way a trunk faces. Positions and

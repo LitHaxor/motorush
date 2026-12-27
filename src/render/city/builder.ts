@@ -30,6 +30,8 @@ export interface Yard {
   /** Toward the sun, and how high the houses round here generally are. */
   toSun: THREE.Vector3;
   tall: number;
+  /** Where each sort of sign went up, so that none is in sight of itself. */
+  shown?: Map<string, { n: number; x: number; z: number }[]>;
   /** Whether a thing may stand here: see `Plots.free`. */
   free(x: number, z: number): boolean;
 }
@@ -68,6 +70,8 @@ export class Builder {
    * those are on ground that would otherwise be refused, and look after themselves.
    */
   guarded = true;
+  /** Which end of a building the race comes at first: 1 for its +x, -1 for the other. */
+  oncoming: -1 | 0 | 1 = 0;
   private cos = 1;
   private sin = 0;
 
@@ -141,9 +145,28 @@ export class Builder {
     this.yard.field.add(name, wx, this.y + y, wz, this.yaw + turn, scale, tint);
   }
 
-  sign(cell: Cell, x: number, y: number, z: number, w: number, h: number, turn = 0, glow = 0): void {
+  /** One of these with none the same within `apart` metres, or failing that the furthest from one. */
+  fresh(sort: string, list: readonly number[], apart: number): number {
+    const shown = (this.yard.shown ??= new Map<string, { n: number; x: number; z: number }[]>());
+    const up = shown.get(sort) ?? [];
+    shown.set(sort, up);
+    const gap = (n: number): number => up.reduce((least, o) => (o.n === n ? Math.min(least, Math.hypot(o.x - this.x, o.z - this.z)) : least), Infinity);
+    const gaps = list.map(gap);
+    const good = list.filter((_, i) => gaps[i]! > apart);
+    const n = good.length ? this.rng.pick(good) : list[gaps.indexOf(Math.max(...gaps))]!;
+    up.push({ n, x: this.x, z: this.z });
+    return n;
+  }
+
+  sign(cell: Cell, x: number, y: number, z: number, w: number, h: number, turn = 0, glow = 0, screen = 0): void {
     const p = this.point(x, y, z);
-    this.signs.add(cell, p.x, p.y, p.z, w, h, this.yaw + turn, glow);
+    this.signs.add(cell, p.x, p.y, p.z, w, h, this.yaw + turn, glow, screen);
+  }
+
+  /** Cloth, `cols` by `rows`, to be read from both sides: see `Signs.cloth`. */
+  cloth(cell: Cell, x: number, y: number, z: number, w: number, h: number, turn: number, cols: number, rows: number, loose: (across: number, down: number) => number): void {
+    const p = this.point(x, y, z);
+    this.signs.cloth(cell, p.x, p.y, p.z, w, h, this.yaw + turn, cols, rows, loose);
   }
 
   /** `turn` 0 faces out of the building, toward the street. */

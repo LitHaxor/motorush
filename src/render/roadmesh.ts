@@ -596,43 +596,10 @@ export function buildStartLine(track: Track): THREE.Group {
   return group;
 }
 
-/** Finish gantry: two towers and a banner across the road. */
+/** The finish: a wide band of checks. What hangs over it is in racebanner.ts. */
 export function buildFinishLine(track: Track, s: number): THREE.Group {
   const group = new THREE.Group();
   group.name = 'finish';
   group.add(...checkerStrips(track, s, 4));
-
-  const p = track.toWorld(s, 0);
-  const heading = p.heading;
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.6, metalness: 0.4 });
-  const postGeo = new THREE.BoxGeometry(0.7, 9, 0.7);
-
-  // Posts stand outside the tarmac at THIS point, which on a divided stretch
-  // is a good deal wider than the nominal half width.
-  const span = track.edgeAt(s) + 1.4;
-  for (const sign of [-1, 1]) {
-    const at = track.toWorld(s, sign * span);
-    const post = new THREE.Mesh(postGeo, postMat);
-    post.position.set(at.x, at.y + 4.5, at.z);
-    post.rotation.y = heading;
-    post.castShadow = true;
-    group.add(post);
-  }
-
-  // Banner across the top, spanning both carriageways.
-  const bannerW = span * 2;
-  const bannerGeo = new THREE.BoxGeometry(bannerW, 2.4, 0.35);
-  const bannerMat = new THREE.MeshStandardMaterial({
-    color: 0xff4d1c,
-    emissive: 0xff2a00,
-    emissiveIntensity: 0.45,
-    roughness: 0.5,
-  });
-  const banner = new THREE.Mesh(bannerGeo, bannerMat);
-  banner.position.set(p.x, p.y + 8.2, p.z);
-  banner.rotation.y = heading;
-  banner.castShadow = true;
-  group.add(banner);
-
   return group;
 }

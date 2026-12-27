@@ -136,7 +136,7 @@ if (soaked > 0.0) {
 vec3 worldFacing = inverseTransformDirection(normal, viewMatrix);
 if (glowCount > 0) reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(vAt, worldFacing);
 // What the street gives back, to anything that is not looking at the sky.
-reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * (0.6 - 0.45 * max(0.0, worldFacing.y));`)
+reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * (0.3 - 0.24 * max(0.0, worldFacing.y));`)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1.0 - soaked * (0.42 + 0.58 * lying);');
   };
   material.customProgramCacheKey = () => 'town-solid';

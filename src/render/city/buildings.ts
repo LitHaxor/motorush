@@ -9,7 +9,9 @@ import type { Builder } from './builder';
 import type { District } from './districts';
 import type { WallStyle, WindowKind } from './facade';
 import type { Paint } from './shape';
-import { BLADE_LIGHT, ICON, NEON_LIGHT, SIGNS, TRADES } from './signs';
+import { gableHoarding, hoarding, roofHoarding, screen, tubes, tubeSign } from './dressing';
+import { VALANCES } from './hoardings';
+import { ICON, SIGNS, TRADES } from './signs';
 import { paint, plain, rgb, shade, type Rgb, type SkinName } from './skins';
 
 export type Trade = 'cafe' | 'dinner' | 'shop' | 'works' | 'bar' | 'none';
@@ -22,6 +24,8 @@ export interface Lot {
   trade: Trade;
   /** How far the building stands back from the pavement. */
   forecourt: number;
+  /** One of the few with a great screen on the front of it. */
+  screen?: boolean;
 }
 
 const CLEAR: Rgb = [0.02, 0.024, 0.028];
@@ -85,14 +89,19 @@ function roof(
   }
 }
 
-const AWNINGS = [0x8e2f24, 0x2c5b41, 0x24405f, 0xc99a3b, 0x5d2a42, 0x37474b, 0xb5532c, 0x1f5a5f];
+/** What could be on a board hung out over each sort of shop. */
+const BOARDS: Record<Trade, readonly number[]> = {
+  cafe: [1, 15], dinner: [15, 2], bar: [2, 8, 15], shop: [3, 5, 6, 7, 11, 12, 13], works: [12, 14], none: [0, 9, 12],
+};
+/** What it says along the edge of an awning over each sort of shop. */
+const UNDER: Partial<Record<Trade, readonly number[]>> = { cafe: [0, 3], dinner: [4, 7], bar: [7, 4], shop: [1, 2, 5, 6] };
 
 /**
  * The bottom of a building: shops, with their signs and blinds, and whatever
  * they have put outside. Returns how high it comes.
  */
 function shopfront(
-  b: Builder, w: number, tall: number, trade: Trade, dressed: { stone: Paint; wood: Rgb; neon?: boolean },
+  b: Builder, w: number, tall: number, trade: Trade, dressed: { stone: Paint; wood: Rgb; kind: District },
 ): void {
   const { rng } = b;
   const units = Math.max(1, Math.round(w / rng.range(5.4, 7.6)));
@@ -119,33 +128,29 @@ function shopfront(
     b.solid.box(x0 + 0.1, 0, 0.09, 0.24, head + 0.72, 0.2);
     if (i === units - 1) b.solid.box(x0 + each - 0.1, 0, 0.09, 0.24, head + 0.72, 0.2);
 
-    const lit = dressed.neon && rng.chance(0.75);
-    if (lit) {
-      const n = rng.int(0, SIGNS.neon.length - 1);
-      const sw = Math.min(each - 0.5, 4.6);
-      b.sign(SIGNS.neon[n]!, cx, head + 0.36 + rng.range(0, 0.5), 0.26, sw, sw / 4, 0, 3);
-      b.glow(cx, head - 0.2, 2.2, NEON_LIGHT[n]!, 60);
-    } else {
+    if (!tubeSign(b, dressed.kind, cx, head, each)) {
       const list = own === 'cafe' ? TRADES.cafe : own === 'dinner' || own === 'bar' ? TRADES.dinner : own === 'works' ? TRADES.works : TRADES.shop;
       const sw = Math.min(each - 0.5, 2.6);
-      b.sign(SIGNS.painted[rng.pick(list)]!, cx, head + 0.36, 0.215, sw, sw / 4, 0, 0.55);
+      b.sign(SIGNS.painted[b.fresh('shops', list, 120)]!, cx, head + 0.36, 0.215, sw, sw / 4, 0, 0.55);
     }
     if (rng.chance(own === 'cafe' || own === 'dinner' ? 0.95 : 0.5) && !shut) {
-      const name = `${rng.chance(0.5) ? 'stripes' : 'awning'}:${rng.pick(AWNINGS).toString(16).padStart(6, '0')}`;
+      const says = rng.pick(UNDER[own] ?? UNDER.shop!);
+      const striped = rng.chance(0.42);
+      const name = `${striped ? 'stripes' : 'awning'}:${VALANCES[says]!.cloth.toString(16).padStart(6, '0')}`;
       const deep = rng.range(0.85, 1.1);
       const across = Math.max(1, Math.floor(each - 0.5));
       // Stripes have to stay the width they are, so a wide one is several.
-      if (name.startsWith('stripes')) for (let k = 0; k < across; k++) b.thing(name, x0 + (each - across) / 2 + k + 0.5, head - 0.62, 0.16, 0, [1, 0.82, deep]);
-      else b.thing(name, cx, head - 0.62, 0.16, 0, [each - 0.5, 0.82, deep]);
+      if (striped) for (let k = 0; k < across; k++) b.thing(name, x0 + (each - across) / 2 + k + 0.5, head - 0.62, 0.16, 0, [1, 0.82, deep]);
+      else {
+        b.thing(name, cx, head - 0.62, 0.16, 0, [each - 0.5, 0.82, deep]);
+        b.sign(SIGNS.valance[says]!, cx, head - 0.71, 0.165 + 1.55 * deep, 1.44, 0.17);
+      }
     }
     if (rng.chance(0.3)) {
-      const neon = dressed.neon && rng.chance(0.7);
-      if (!neon) {
-        const n = rng.int(0, SIGNS.blade.length - 1);
-        const at = x0 + 0.35;
-        b.paint(plain(0x1b1d20, 0.8, 0.5)).box(at, tall + 1.62, 0.4, 0.05, 0.05, 0.8, true);
-        for (const turn of [Math.PI / 2, -Math.PI / 2]) b.sign(SIGNS.blade[n]!, at + (turn > 0 ? 0.03 : -0.03), tall + 0.75, 0.45, 0.42, 1.68, turn, 0.7);
-      }
+      const n = b.fresh('boards', BOARDS[own], 60);
+      const at = x0 + 0.35;
+      b.paint(plain(0x1b1d20, 0.8, 0.5)).box(at, tall + 1.62, 0.4, 0.05, 0.05, 0.8, true);
+      for (const turn of [Math.PI / 2, -Math.PI / 2]) b.sign(SIGNS.blade[n]!, at + (turn > 0 ? 0.03 : -0.03), tall + 0.75, 0.45, 0.42, 1.68, turn, 0.7);
     }
     // Somebody is always in a doorway.
     if (rng.chance(0.34)) {
@@ -157,7 +162,8 @@ function shopfront(
 
 // ------------------------------------------------------------------ terrace
 
-const STUCCO = [0xd8ccb0, 0xe3d9c6, 0xc9b28b, 0xd5b9a0, 0xb9bfae, 0xc4cbd0, 0xdccfa6, 0xcfa98a, 0xe6e1d5, 0xb8a88f, 0xd9c3bd];
+// Limewash that has been out in the weather. Any brighter and it is a sweet shop.
+const STUCCO = [0xc6bda6, 0xd2cab9, 0xb3a588, 0xb9a592, 0xa3a899, 0xa9afb2, 0xc2b99d, 0xad9680, 0xd6d1c5, 0xa1957f, 0xb7a89f];
 const SHUTTERS = [0x3f5a4a, 0x5c6f7a, 0x6b4636, 0x2d4152, 0x7c8a78, 0x8a5a44];
 
 function terrace(b: Builder, { w, d, trade, corner }: Lot): void {
@@ -182,7 +188,8 @@ function terrace(b: Builder, { w, d, trade, corner }: Lot): void {
     b.volume(-w / 2, w / 2, -d, 0, 0, ground, { front: { ...body, windows: 'sash', hole: [0.31, 0.69, 0.3, 0.82], floor: ground, shutters: undefined }, side: { ...body, windows: 'none' } });
     door(b, -w / 2 + w / Math.max(1, Math.round(w / body.bay)) / 2, 0.02, rng.pick([0x20413a, 0x5a1f1f, 0x23344a, 0x2a2622]), stone);
   } else {
-    shopfront(b, w, ground, trade, { stone, wood });
+    shopfront(b, w, ground, trade, { stone, wood, kind: 'terrace' });
+    tubes(b, 'terrace', w, ground, top);
     b.volume(-w / 2, w / 2, -d, -0.02, 0, ground, { front: { ...body, windows: 'none' }, side: corner ? { ...body, windows: 'sash', hole: [0.32, 0.68, 0.32, 0.8], floor: ground } : undefined });
   }
   b.volume(-w / 2, w / 2, -d, 0, ground, top, { front: body, side: corner ? body : { ...body, windows: 'none' }, back: { ...body, windows: 'sash', shutters: undefined, hole: [0.33, 0.67, 0.3, 0.8] } });
@@ -304,7 +311,8 @@ function brick(b: Builder, { w, d, trade, corner, forecourt }: Lot): void {
     if (forecourt > 1.3) b.thing('pallets', rng.range(-w / 3, w / 3), 0, 0.75, rng() * 3);
     if (rng.chance(0.6)) for (let i = 0; i < 3; i++) b.thing('trashbag', w / 2 - 1 - i * 0.55, 0, 0.45, rng() * 6);
   } else {
-    shopfront(b, w, ground, trade, { stone, wood: rgb(rng.pick([0x1f2422, 0x2b3a34, 0x3a2820, 0x22303a])) });
+    shopfront(b, w, ground, trade, { stone, wood: rgb(rng.pick([0x1f2422, 0x2b3a34, 0x3a2820, 0x22303a])), kind: 'brick' });
+    tubes(b, 'brick', w, ground, ground + floors * tall);
     b.volume(-w / 2, w / 2, -d, -0.02, 0, ground, { front: { ...body, windows: 'none' }, side: corner ? { ...body, windows: 'none' } : undefined });
   }
   b.volume(-w / 2, w / 2, -d, 0, ground, top, { front: body, side: corner ? body : { ...body, windows: 'none' }, back: body });
@@ -333,10 +341,12 @@ function brick(b: Builder, { w, d, trade, corner, forecourt }: Lot): void {
     b.thing('aircon', -w / 2 + (rng.int(0, n - 1) + 0.5) * each, ground + rng.int(0, floors - 1) * tall + tall * 0.24, 0.02);
   }
   // Somebody's soap, painted on the end wall eighty years ago.
-  if (!corner && top > 16 && rng.chance(0.5)) {
-    const p = Math.min(d * 0.7, 8);
-    b.sign(rng.pick([SIGNS.wide[0], SIGNS.square[2], SIGNS.painted[11]!]), w / 2 + 0.03, top - 4.4, -d / 2, p, p / 2, Math.PI / 2, 0);
-  }
+  if (top > 16 && rng.chance(0.5)) {
+    const p = Math.min(d * 0.8, 10);
+    const e = b.oncoming || 1;
+    b.sign(rng.pick([SIGNS.hoarding[10]!, SIGNS.hoarding[4]!, SIGNS.painted[11]!, SIGNS.painted[20]!]), e * (w / 2 + 0.03), top - 1.4 - p / 4, -d / 2, p, p / 2, (e * Math.PI) / 2, 0);
+  } else if (top > 13 && rng.chance(0.4)) gableHoarding(b, w, d, top);
+  roofHoarding(b, 'brick', w, d, top);
   roof(b, -w / 2, w / 2, -d, 0, top, 0.9, paint(kind, colour), 'loft');
 }
 
@@ -346,10 +356,10 @@ const COATINGS: Rgb[] = [
   [0.1, 0.2, 0.25], [0.16, 0.2, 0.23], [0.22, 0.17, 0.11], [0.08, 0.13, 0.17], [0.13, 0.22, 0.2], [0.26, 0.28, 0.3],
 ];
 
-function downtown(b: Builder, { w, d, trade, corner }: Lot): void {
+function downtown(b: Builder, { w, d, trade, corner, screen: big }: Lot): void {
   const { rng } = b;
   if (w < 21) {
-    midrise(b, { w, d, trade, corner, forecourt: 0 });
+    midrise(b, { w, d, trade, corner, forecourt: 0, screen: big });
     return;
   }
   const glass = rng.pick(COATINGS);
@@ -361,7 +371,8 @@ function downtown(b: Builder, { w, d, trade, corner }: Lot): void {
   const stone = paint(cladding, stoneHue);
   const lobby = style(cladding, stoneHue, 'curtain', { bay: 2.4, floor: podium - 0.9, hole: [0.06, 0.94, 0.01, 0.97], recess: 0.5, frame: metal, mirror: 0.35, glass, lit: 0.95 });
   if (trade !== 'none' && rng.chance(0.62)) {
-    shopfront(b, w, 4.4, trade, { stone, wood: rgb(rng.pick([0x1b1e21, 0x2f3437, 0x3b342c])) });
+    shopfront(b, w, 4.4, trade, { stone, wood: rgb(rng.pick([0x1b1e21, 0x2f3437, 0x3b342c])), kind: 'downtown' });
+    tubes(b, 'downtown', w, 4.4, podium);
     b.volume(-w / 2, w / 2, -d, -0.02, 0, 4.4, { front: { ...lobby, windows: 'none' }, side: { ...lobby, windows: corner ? 'curtain' : 'none', floor: 4.3 } });
     b.volume(-w / 2, w / 2, -d, 0, 4.4, podium, { front: { ...lobby, floor: podium - 4.4 }, side: { ...lobby, floor: podium - 4.4 } });
   } else {
@@ -375,6 +386,8 @@ function downtown(b: Builder, { w, d, trade, corner }: Lot): void {
   }
   ledge(b, w, podium - 0.35, 0.35, 0.45, stone);
   roof(b, -w / 2, w / 2, -d, 0, podium, 1, stone, 'bare');
+  // Out on the corner of the podium, turned to the traffic.
+  if (big) screen(b, b.oncoming * (w / 2 - 7), podium + 1.3, 0.2, 13, 0.55);
 
   const inset = rng.range(1.2, 4.5);
   const floors = rng.int(11, 34);
@@ -430,7 +443,7 @@ function downtown(b: Builder, { w, d, trade, corner }: Lot): void {
 }
 
 /** Offices of an earlier day: stone and big windows, eight floors or so. */
-function midrise(b: Builder, { w, d, trade, corner }: Lot): void {
+function midrise(b: Builder, { w, d, trade, corner, screen: big }: Lot): void {
   const { rng } = b;
   const floors = rng.int(5, 11);
   const floor = 3.6;
@@ -443,7 +456,7 @@ function midrise(b: Builder, { w, d, trade, corner }: Lot): void {
   });
   const stone = paint(skin, shade(rgb(hue), 0.85));
   const ground = 4.6;
-  if (trade !== 'none') shopfront(b, w, ground, trade, { stone, wood: rgb(0x1d2124) });
+  if (trade !== 'none') shopfront(b, w, ground, trade, { stone, wood: rgb(0x1d2124), kind: 'downtown' });
   b.volume(-w / 2, w / 2, -d, trade === 'none' ? 0 : -0.02, 0, ground, {
     front: trade === 'none' ? { ...body, windows: 'curtain', floor: ground, hole: [0.1, 0.9, 0.02, 0.86], lit: 0.9 } : { ...body, windows: 'none' },
     side: corner ? { ...body, windows: 'curtain', floor: ground, hole: [0.1, 0.9, 0.1, 0.86] } : { ...body, windows: 'none' },
@@ -462,14 +475,18 @@ function midrise(b: Builder, { w, d, trade, corner }: Lot): void {
     for (let i = 0; i <= n; i++) b.solid.box(Math.max(-w / 2 + 0.22, Math.min(w / 2 - 0.22, -w / 2 + (i * w) / n)), ground + 0.25, 0.1, 0.42, top - ground - 0.7, 0.26);
   }
   roof(b, -w / 2, w / 2, -d, 0, top, 1, stone, 'office');
+  tubes(b, 'downtown', w, ground, top, !big);
+  if (big) screen(b, 0, ground + 2.4, 0.5, Math.min(w - 1.5, 15));
+  else if (rng.chance(0.3)) gableHoarding(b, w, d, top);
+  if (floors < 8) roofHoarding(b, 'downtown', w, d, top);
 }
 
 // --------------------------------------------------------------------- neon
 
 function neon(b: Builder, lot: Lot): void {
   const { rng } = b;
-  const { w, d, corner } = lot;
-  const floors = rng.int(1, 6);
+  const { w, d, corner, screen: big } = lot;
+  const floors = rng.int(big ? 3 : 1, 6);
   const floor = 3.3;
   const ground = rng.range(4.2, 5.2);
   const hue = rng.pick([0x3b3440, 0x4a4648, 0x6e5a4e, 0x2e3a44, 0x8a7f76, 0x54343a, 0x77808a, 0xa89a8a]);
@@ -480,51 +497,21 @@ function neon(b: Builder, lot: Lot): void {
   });
   const stone = plain(shade(rgb(hue), 0.6), 0.9);
   const top = ground + floors * floor;
-  shopfront(b, w, ground, rng.pick(['bar', 'dinner', 'shop', 'cafe']), { stone, wood: rgb(rng.pick([0x141318, 0x23141c, 0x101a20])), neon: true });
+  shopfront(b, w, ground, rng.pick(['bar', 'dinner', 'shop', 'cafe']), { stone, wood: rgb(rng.pick([0x141318, 0x23141c, 0x101a20])), kind: 'neon' });
   b.volume(-w / 2, w / 2, -d, -0.02, 0, ground, { front: { ...body, windows: 'none' }, side: corner ? { ...body, windows: 'none' } : undefined });
   b.volume(-w / 2, w / 2, -d, 0, ground, top, { front: body, side: corner ? body : { ...body, windows: 'none' }, back: body });
 
-  // Tubes round the edges of the front.
-  const tube = rng.pick([0xff3d8a, 0x35d8ff, 0xffb43a, 0x7dff8a, 0xb46bff, 0xff4a35]);
-  if (rng.chance(0.6)) {
-    b.paint(plain(tube, 1, 0, 0.75));
-    for (const y of rng.chance(0.5) ? [top - 0.2] : [ground + 0.1, top - 0.2]) b.solid.box(0, y, 0.12, w - 0.3, 0.07, 0.07, true);
-    if (rng.chance(0.6)) for (const x of [-w / 2 + 0.16, w / 2 - 0.16]) b.solid.box(x, ground + 0.1, 0.12, 0.07, top - ground - 0.3, 0.07);
-    b.glow(0, ground + 1, 2.4, tube, 50);
-  }
-  // Signs standing out over the pavement, one above another.
-  const blades = rng.int(1, 3);
-  for (let i = 0; i < blades; i++) {
-    const n = rng.int(0, SIGNS.neonBlade.length - 1);
-    const h = Math.min(top - ground + 0.6, rng.range(3.2, 6.5));
-    const x = -w / 2 + 0.5 + ((w - 1) * (i + rng.range(0.1, 0.9))) / blades;
-    const y = ground + h / 2 + rng.range(0, Math.max(0, top - ground - h));
-    const out = 0.35 + h / 8;
-    b.paint(plain(0x141416, 0.9, 0.3)).box(x, y - h / 2 - 0.05, out, 0.22, h + 0.1, h / 4 + 0.1, true);
-    for (const turn of [Math.PI / 2, -Math.PI / 2]) b.sign(SIGNS.neonBlade[n]!, x + (turn > 0 ? 0.12 : -0.12), y, out, h / 4, h, turn, 3);
-    b.glow(x, y - h * 0.3, out + 1.4, BLADE_LIGHT[n]!, 70);
-  }
-  const wide = rng();
-  if (wide < 0.24 && w > 10 && top > 11) {
-    // A screen, over most of the front.
-    const sw = w * 0.7;
-    const c = rng.pick([...SIGNS.wide, ...SIGNS.wide, SIGNS.square[1]!]);
-    const sh = c.w > c.h * 1.2 ? sw / 2 : sw;
-    const y = Math.max(ground + sh / 2 + 0.4, top - sh / 2 - 0.4);
-    b.paint(plain(0x0c0d0f, 0.8, 0.3)).box(0, y - sh / 2 - 0.15, 0.2, sw + 0.3, sh + 0.3, 0.4, true);
-    b.sign(c, 0, y, 0.42, sw, sh, 0, 1.7);
-    b.glow(0, y - sh / 3, 4, 0xbfd8ff, 130);
-  } else if (wide < 0.5) {
-    // Or a hoarding on legs on the roof.
-    const sw = Math.min(w * 0.9, 12);
-    b.paint(plain(0x3a3d42, 0.9, 0.4));
-    for (const x of [-sw / 3, 0, sw / 3]) {
-      b.solid.bar(x, top, -1.2, x, top + 2, -1.2, 0.14);
-      b.solid.bar(x, top, -3.2, x, top + 2 + sw * 0.35, -1.4, 0.1);
-    }
-    b.solid.box(0, top + 1.9, -1.3, sw + 0.3, sw / 2 + 0.3, 0.18, true);
-    b.sign(rng.pick(SIGNS.wide), 0, top + 2.05 + sw / 4, -1.18, sw, sw / 2, 0, 1.3);
-  }
+  const pasted = !big && top > 11 && rng.chance(0.2);
+  tubes(b, 'neon', w, ground, top, !big && !pasted);
+  if (big) screen(b, 0, Math.max(ground + 0.5, top - w * 0.42 - 0.5), 0.5, w * 0.84);
+  else if (pasted) {
+    // Pasted over most of the front.
+    const sw = w * 0.72;
+    b.paint(plain(0x0c0d0f, 0.8, 0.3)).box(0, top - sw / 2 - 0.65, 0.2, sw + 0.3, sw / 2 + 0.3, 0.4, true);
+    b.sign(hoarding(b), 0, top - sw / 4 - 0.5, 0.42, sw, sw / 2, 0, 1.4);
+    b.glow(0, top - sw / 3, 4, 0xffdcae, 90);
+  } else if (top > 10 && rng.chance(0.3)) gableHoarding(b, w, d, top);
+  if (!big) roofHoarding(b, 'neon', w, d, top);
   if (rng.chance(0.3) && w > 12) {
     // A marquee, edged with bulbs.
     b.paint(plain(0x7a1420, 0.6)).box(0, ground - 0.7, 1.05, 7, 0.8, 2.1, true);
@@ -594,6 +581,8 @@ function port(b: Builder, lot: Lot): void {
     b.wall(w / 2, eaves, -d, Math.PI, [[0, 0], [w, 0], [w / 2, rise]], { ...wall, windows: 'none' });
     for (let i = 0; i < 4; i++) b.thing('vent', 0, eaves + rise - 0.1, -d * (0.2 + i * 0.2), 0, 1.7);
   }
+  if (rng.chance(0.3)) gableHoarding(b, w, d, eaves + 0.6);
+  tubes(b, 'port', w, 4.9, eaves);
   const doors = Math.max(1, Math.round(w / 9));
   for (let i = 0; i < doors; i++) {
     const x = -w / 2 + ((i + 0.5) * w) / doors;
@@ -630,7 +619,7 @@ function modern(b: Builder, { w, d, trade, corner }: Lot): void {
   const plainer = { ...body, windows: 'curtain' as const, hole: [0.28, 0.72, 0.28, 0.8] as const, mirror: 0.1 };
   const edge = paint('concrete', 0xd4d1c8);
   if (trade !== 'none') {
-    shopfront(b, w, ground + 0.3, trade, { stone: edge, wood: rgb(0x24282b) });
+    shopfront(b, w, ground + 0.3, trade, { stone: edge, wood: rgb(0x24282b), kind: 'modern' });
     b.volume(-w / 2, w / 2, -d, -0.02, 0, ground, { front: { ...body, windows: 'none' }, side: { ...plainer, floor: ground } });
   } else {
     b.volume(-w / 2, w / 2, -d, 0, 0, ground, { front: { ...body, windows: 'curtain', floor: ground, hole: [0.06, 0.94, 0.02, 0.88], lit: 0.8, mirror: 0.15 }, side: plainer });

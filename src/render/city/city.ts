@@ -25,6 +25,8 @@ import { COMPANY, type District, type Quarter } from './districts';
 import { KERB, LIFT, REACHED, type Kerbs, type Stretch } from './kerbs';
 import type { Plots } from './plots';
 import type { Paint, Shape } from './shape';
+import { lampBanners, namePlates, slungBanner } from './dressing';
+import { PENNANT, STREETS } from './hoardings';
 import { ICON, SIGNS } from './signs';
 import { paint, plain, rgb, shade, type Rgb } from './skins';
 
@@ -93,12 +95,20 @@ function nextTo(zebras: readonly number[], from: number, to: number): number | n
 /** A plot along the street, and what is in it. */
 interface Let { s: number; w: number; trade: Trade; forecourt: number }
 
+/** Great screens to a district. Any more and it is another sort of city. */
+const SCREENS: Partial<Record<District, number>> = { downtown: 2, neon: 1 };
+
 class CityBuilder {
   private readonly rng: Rng;
   private readonly track: Track;
   private readonly yard: Yard;
   private readonly kind: District;
   /** Stretches cut out of each side of the street, for a side street. */
+  /** Which of the streets there are this is. */
+  private readonly name: number;
+  private screens: number;
+  /** Where the last screen went up. */
+  private lit = -Infinity;
   private readonly cuts: { side: -1 | 1; from: number; to: number }[] = [];
   private readonly p = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
@@ -107,6 +117,8 @@ class CityBuilder {
     this.track = plan.track;
     this.yard = plan.yard;
     this.kind = quarter.kind;
+    this.name = this.rng.int(0, STREETS.length - 1);
+    this.screens = SCREENS[this.kind] ?? 0;
   }
 
   private bucket = new Bucket();
@@ -145,6 +157,7 @@ class CityBuilder {
     }
     this.islands(from, to);
     this.lamps(from, to);
+    this.overhead(from, to);
   }
 
   /** Whether a crossing here has parked cars either side of it to build out past. */
@@ -327,10 +340,17 @@ class CityBuilder {
         ? (s < from + 1 ? 1 : end > to - 1 ? -1 : 0) : (s < from + 1 ? -1 : end > to - 1 ? 1 : 0);
       this.stand(b, side, mid, out);
       b.at(b.x, y + LIFT, b.z, b.yaw);
+      b.oncoming = side;
       // Down to the ground at the low end of the hill.
       b.paint(paint('concrete', 0x77736b)).box(0, -2.2, -d / 2, w - 0.02, 2.2, d - 0.02);
       if (forecourt > 0.3) b.paint(look.slab).box(0, -0.4, forecourt / 2, w, 0.405, forecourt + 0.3);
-      RECIPES[kind](b, { w: w - 0.06, d, corner: corner as Lot['corner'], trade, forecourt });
+      const big = this.screens > 0 && w > 12 && Math.abs(mid - this.lit) > 110 && rng.chance(0.4);
+      if (big) {
+        this.screens--;
+        this.lit = mid;
+      }
+      RECIPES[kind](b, { w: w - 0.06, d, corner: corner as Lot['corner'], trade, forecourt, screen: big });
+      b.oncoming = 0;
       if (seats && forecourt > 2) this.tables(b, w, forecourt);
       lots.push({ s, w: w / round, trade, forecourt });
       s = end;
@@ -599,10 +619,11 @@ class CityBuilder {
     // pavement there, and that is where the crossing is.
     b.guarded = false;
     const ours = plan.kerbs.ours(side, c, c + CITY.crossingLength);
-    for (const own of ours) this.pave(b.solid, side, own.from, own.to, 0.35, 1.2, LIFT + 0.006, TACTILE, 4);
+    const kerb = (d: number): number => plan.kerbs.out(side, d);
+    for (const own of ours) this.pave(b.solid, side, own.from, own.to, (d) => kerb(d) + 0.3, (d) => kerb(d) + 1.15, LIFT + 0.006, TACTILE, 2);
     const many = rng.int(3, 6);
     for (let i = 0; i < many; i++) {
-      this.stand(b, side, c + ((i + rng.range(0.3, 0.7)) * CITY.crossingLength) / many, REACHED + 0.4 + (i % 2) * 0.75 + rng.range(0, 0.25), LIFT);
+      this.stand(b, side, c + ((i + rng.range(0.3, 0.7)) * CITY.crossingLength) / many, Math.max(REACHED + 0.4, kerb(c) + 0.6) + (i % 2) * 0.75 + rng.range(0, 0.25), LIFT);
       if (plan.plots.gap(b.x, b.z, 6) < REACHED + 0.1 || track.clearanceAt(b.x, b.z) < 0.5) continue;
       b.person(rng.pick(['idle', 'phone_text', 'idle_look_around', 'phone_talk', 'listen']), 0, 0, 0, rng.range(-0.35, 0.35));
     }
@@ -755,6 +776,8 @@ class CityBuilder {
     const mid = (from + to) / 2;
     this.cuts.push({ side, from, to });
     const b = this.builder();
+    this.stand(b, side, to + 0.9, KERB + 0.35, LIFT);
+    if (plan.plots.free(b.x, b.z)) namePlates(b, this.name, (this.name + 1 + rng.int(0, STREETS.length - 2)) % STREETS.length);
     // What stands along it is on ground of its own, well back from the race.
     b.guarded = false;
     const g = b.solid;
@@ -1037,17 +1060,6 @@ class CityBuilder {
         }
       }
     }
-    // And the city going on behind.
-    for (let turn = 0; turn < Math.PI * 2; turn += 0.3) {
-      const away = rng.range(74, 112);
-      const [w, d] = [rng.range(18, 32), rng.range(15, 24)];
-      const plot = { x: x + Math.sin(turn) * (away + d / 2), z: z + Math.cos(turn) * (away + d / 2), hw: w / 2, hd: d / 2, yaw: turn + Math.PI };
-      if (!plan.plots.clear(plot, 30, 16) || !plan.plots.claim(plot, 0.4)) continue;
-      const b = this.builder();
-      b.at(x + Math.sin(turn) * away, y, z + Math.cos(turn) * away, turn + Math.PI);
-      b.paint(paint('concrete', 0x77736b)).box(0, -5, -d / 2, w, 5, d);
-      backdrop(b, kind, w, d, rng.range(kind === 'port' ? 8 : 15, kind === 'downtown' ? 80 : kind === 'port' ? 18 : 38));
-    }
     for (const { arm, heightAt } of plan.ground.sides.filter((g) => g.site === site)) {
       const b = this.builder();
       b.guarded = false;
@@ -1094,6 +1106,17 @@ class CityBuilder {
         b.paint(paint('concrete', 0x77736b)).box(0, -3, -8, w, 3, 16);
         backdrop(b, kind, w, 16, rng.range(16, 34));
       }
+    }
+    // And the city going on behind.
+    for (let turn = 0; turn < Math.PI * 2; turn += 0.3) {
+      const away = rng.range(74, 112);
+      const [w, d] = [rng.range(18, 32), rng.range(15, 24)];
+      const plot = { x: x + Math.sin(turn) * (away + d / 2), z: z + Math.cos(turn) * (away + d / 2), hw: w / 2, hd: d / 2, yaw: turn + Math.PI };
+      if (!plan.plots.clear(plot, 30, 16) || !plan.plots.claim(plot, 0.4)) continue;
+      const b = this.builder();
+      b.at(x + Math.sin(turn) * away, y, z + Math.cos(turn) * away, turn + Math.PI);
+      b.paint(paint('concrete', 0x77736b)).box(0, -5, -d / 2, w, 5, d);
+      backdrop(b, kind, w, d, rng.range(kind === 'port' ? 8 : 15, kind === 'downtown' ? 80 : kind === 'port' ? 18 : 38));
     }
   }
 
@@ -1200,7 +1223,27 @@ class CityBuilder {
       const head = b.point(0, old ? 5.6 : 8.92, look.reach);
       yard.lamps.push(head);
       yard.glows.push({ at: head, tint: lampTint(old ? 0.75 : 1), down: true });
-      if (this.kind === 'downtown' && rng.chance(0.4)) for (const e of [1, -1]) b.thing(`flag:${rng.pick(['8a2432', '1f4a7a', '2f6a4a'])}`, 0, 4.4, 0.05, e * 0.9);
+      if (rng.chance(this.kind === 'port' ? 0.3 : 0.62)) lampBanners(b, this.kind, !old);
+      else if (this.kind === 'downtown' && rng.chance(0.4)) for (const e of [1, -1]) b.thing(`flag:${rng.pick(['8a2432', '1f4a7a', '2f6a4a'])}`, 0, 4.4, 0.05, e * 0.9);
+    }
+  }
+
+  /** Now and then something slung across the whole street. */
+  private overhead(from: number, to: number): void {
+    const { rng, kind, plan, track } = this;
+    if (kind === 'port') return;
+    for (let s = from + rng.range(30, 80); s < to - 30; s += rng.range(130, 230)) {
+      // Between two straight kerbs, clear of the lights and of any crossing.
+      const good = track.medianAt(s) === 0 && Math.abs(track.curvatureAt(s)) < 0.004
+        && [-1, 1].every((e) => plan.kerbs.open(e, s) === 1 && !this.cuts.some((c) => c.side === e && s > c.from - 3 && s < c.to + 3))
+        && !plan.crossings.some((c) => Math.abs(c.s - s) < 9);
+      if (!good) continue;
+      this.nextBucket();
+      const b = this.builder();
+      const p = track.toWorld(s, 0, this.p);
+      b.at(p.x, p.y + LIFT, p.z, p.heading);
+      const cell = SIGNS.strung[rng.chance(0.6) ? PENNANT[kind] : rng.chance(0.5) ? PENNANT.festival : PENNANT.race]!;
+      slungBanner(b, cell, track.edgeAt(s, 1) + POST, 8.3);
     }
   }
 }

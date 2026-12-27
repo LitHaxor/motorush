@@ -1,16 +1,19 @@
 // Every sign in every town, on one sheet: shop names, blade signs, neon,
-// billboards and traffic signs. Drawn once, when the game loads.
+// billboards, banners and traffic signs. Drawn once, when the game loads, and
+// never again: a screen that changes picture is only looking at another part.
 //
 // All of the names are made up.
 
 import * as THREE from 'three';
 import { GLOW_GLSL } from './glow';
+import {
+  HOARDINGS, pennant, PENNANT_COUNT, streetName, STREETS, strung, STRUNG, valance, VALANCES, type Brush, type Face,
+} from './hoardings';
 import type { TownUniforms } from './solid';
 
-const W = 2048;
+const W = 4096;
 const H = 4096;
 
-type Face = 'serif' | 'sans' | 'round' | 'heavy' | 'script' | 'thin' | 'type';
 const FACES: Record<Face, string> = {
   serif: '600 SIZEpx Georgia, "Times New Roman", serif',
   sans: '600 SIZEpx "Helvetica Neue", Helvetica, Arial, sans-serif',
@@ -32,13 +35,13 @@ const PAINTED: Fascia[] = [
   ['MERIDIAN', '#ffffff', '#17212e', 'thin'],
   ['Nonna Pia', '#fff3dc', '#23613c', 'script'],
   ['HALCYON', '#1c1c1c', '#e9e4da', 'thin', 'eyewear'],
-  ['Pâtisserie Odile', '#6d3b4e', '#f3d7dc', 'script'],
+  ['Pâtisserie Odile', '#f2dcc2', '#4a1f33', 'script'],
   ['DELL’ARCO', '#f7f0e2', '#8a2f22', 'serif', 'ristorante'],
   ['Kettle & Crumb', '#ffe9b8', '#29506d', 'round'],
   ['FERN STREET MARKET', '#f6f2e6', '#2e5a34', 'round'],
   ['Marlow Pharmacy', '#ffffff', '#127a52', 'sans'],
   ['ATLAS HARDWARE', '#ffdf5c', '#1b1d21', 'heavy'],
-  ['Lin’s Laundry', '#1f4b78', '#e8eef2', 'round'],
+  ['Lin’s Laundry', '#eef3f2', '#1f4b78', 'round'],
   ['THE COPPER HARE', '#e8b770', '#1f1a17', 'serif', 'public house'],
   ['Bakkerij Zon', '#51331d', '#f0c572', 'round'],
   ['NORTHLIGHT', '#f1f1ee', '#3b4148', 'sans', 'studio'],
@@ -53,7 +56,7 @@ const PAINTED: Fascia[] = [
   ['GRANGE BANK', '#f5f5f5', '#24324a', 'serif'],
   ['Papelería Sol', '#3c2a12', '#efb63f', 'round'],
   ['OAKES TAILORS', '#c9b98d', '#22262b', 'serif'],
-  ['Mr Pickle', '#fdf6d8', '#4c7a34', 'round', 'deli'],
+  ['Dill & Daughters', '#fdf6d8', '#3f6328', 'round', 'deli'],
   ['STANDARD FREIGHT', '#e9e4d6', '#35506b', 'heavy'],
   ['HARBOUR COLD STORE', '#ffffff', '#4d5a61', 'heavy'],
   ['DOCKSIDE SUPPLY CO.', '#f0c94f', '#2a2a28', 'heavy'],
@@ -66,35 +69,35 @@ const PAINTED: Fascia[] = [
 
 /** Tubes on a dark board. The third entry is the second colour. */
 const NEON: Fascia[] = [
-  ['PARADISO', '#ff3d7f', '#38e1ff', 'heavy'],
-  ['Blue Orchid', '#4ac8ff', '#ff5fc4', 'script'],
-  ['OPEN LATE', '#ff4a2e', '#ffe04a', 'round'],
-  ['LUCKY 88', '#ffcf3d', '#ff3b3b', 'heavy'],
-  ['Moonlight Lounge', '#c98bff', '#58f0d0', 'script'],
-  ['RAMEN', '#ff5a36', '#ffffff', 'heavy'],
-  ['ARCADIA', '#40ffb3', '#ff4fd0', 'round'],
-  ['Club Vertigo', '#ff44c0', '#6a7bff', 'script'],
-  ['NOODLE BAR', '#ff9a3c', '#51e8ff', 'round'],
-  ['THE STARDUST', '#ffe27a', '#ff4d6d', 'heavy'],
-  ['Karaoke Box', '#7cf6ff', '#ff66a8', 'round'],
-  ['HOTEL ROYALE', '#ff3131', '#ffd36b', 'heavy'],
-  ['TATTOO', '#ff3fa0', '#52ffa8', 'heavy'],
-  ['Billiards', '#6dff8c', '#ffe25e', 'script'],
-  ['COCKTAILS', '#ff70d2', '#66d9ff', 'round'],
-  ['JAZZ CELLAR', '#8fa3ff', '#ffb14a', 'round'],
-  ['PIZZA', '#ff4d2a', '#7dff9a', 'heavy'],
-  ['CINEMA LUX', '#fff0b8', '#ff3a5e', 'heavy'],
-  ['Dragon Palace', '#ff5533', '#ffd24a', 'script'],
-  ['GRAND CASINO', '#ffd84a', '#ff3f6c', 'heavy'],
+  ['PARADISO', '#ff2f62', '#18c8ff', 'heavy'],
+  ['Blue Orchid', '#2fa8ff', '#ff2f8a', 'script'],
+  ['OPEN LATE', '#ff3b22', '#ffc21f', 'round'],
+  ['LUCKY 88', '#ffbe2e', '#ff2b2b', 'heavy'],
+  ['Moonlight Lounge', '#5b6bff', '#2fe0c0', 'script'],
+  ['RAMEN', '#ff4a26', '#ffe0b0', 'heavy'],
+  ['ARCADIA', '#1fe09a', '#ff2f9a', 'round'],
+  ['Club Vertigo', '#ff2a9c', '#3f5bff', 'script'],
+  ['NOODLE BAR', '#ff8a24', '#22c8f0', 'round'],
+  ['THE STARLING', '#ffd060', '#ff3048', 'heavy'],
+  ['Karaoke Box', '#22d8f0', '#ff2f78', 'round'],
+  ['HOTEL ROYALE', '#ff2626', '#ffc24a', 'heavy'],
+  ['TATTOO', '#ff2a86', '#24e08a', 'heavy'],
+  ['Billiards', '#30e060', '#ffd23a', 'script'],
+  ['COCKTAILS', '#ff3a9c', '#2fc0ff', 'round'],
+  ['JAZZ CELLAR', '#5f7dff', '#ff9a2a', 'round'],
+  ['PIZZA', '#ff3a1c', '#3fe070', 'heavy'],
+  ['CINEMA LUX', '#ffe2a0', '#ff2646', 'heavy'],
+  ['Dragon Palace', '#ff3f22', '#ffc02e', 'script'],
+  ['GRAND CASINO', '#ffc930', '#ff2a54', 'heavy'],
 ];
 
 /** Blade signs, read down. */
 const BLADES: [string, string, string, boolean][] = [
-  ['HOTEL', '#ff3b3b', '#160b0e', true], ['BAR', '#46d9ff', '#0a1016', true], ['CASINO', '#ffd23f', '#1a0d08', true],
-  ['カラオケ', '#ff5fd0', '#120a16', true], ['CLUB', '#b478ff', '#0d0a18', true], ['拉麺', '#ff6a3a', '#170b08', true],
-  ['DINER', '#5cffb0', '#08140f', true], ['LIVE', '#ff4584', '#170a10', true], ['OPEN', '#66f0ff', '#081216', true],
-  ['SPA', '#ff9ad8', '#160b13', true], ['MOTEL', '#ffb13d', '#160e06', true], ['BINGO', '#7dff6a', '#0a1408', true],
-  ['酒場', '#ff4a3a', '#160909', true], ['SHOW', '#ffe45c', '#15120a', true], ['CAFÉ', '#ff8f5a', '#160d09', true], ['24H', '#66ff9e', '#08140d', true],
+  ['HOTEL', '#ff2a2a', '#160b0e', true], ['BAR', '#1fc4ff', '#0a1016', true], ['CASINO', '#ffc42a', '#1a0d08', true],
+  ['カラオケ', '#ff2fa0', '#120a16', true], ['CLUB', '#5a6cff', '#0d0a18', true], ['拉麺', '#ff5524', '#170b08', true],
+  ['DINER', '#22e08c', '#08140f', true], ['LIVE', '#ff2550', '#170a10', true], ['OPEN', '#22d4ec', '#081216', true],
+  ['SPA', '#ff3a78', '#160b13', true], ['MOTEL', '#ffb13d', '#160e06', true], ['BINGO', '#48e03c', '#0a1408', true],
+  ['酒場', '#ff3626', '#160909', true], ['SHOW', '#ffd43a', '#15120a', true], ['CAFÉ', '#ff7a32', '#160d09', true], ['24H', '#30e874', '#08140d', true],
   ['HOTEL', '#f6efe0', '#29364a', false], ['CAFÉ', '#3a2a1c', '#e8d6b4', false], ['BAR', '#f1d9a6', '#401c1a', false],
   ['LIBRI', '#ffffff', '#2b4a5e', false], ['PARK', '#ffffff', '#1c5fb0', false], ['GYM', '#111111', '#f1c531', false],
   ['BIKES', '#ffffff', '#c13b2a', false], ['MARKET', '#fdf3d8', '#2f5b36', false], ['PUB', '#e9c583', '#1d2a22', false],
@@ -109,13 +112,23 @@ const cell = (x: number, y: number, w: number, h: number): Cell => ({
 });
 const fascia = (i: number): Cell => cell((i % 4) * 512, Math.floor(i / 4) * 128, 512, 128);
 
+/** Where the advertisements start, and how big each of them is. */
+const ADS = 2048;
+const AD_WIDE = 1024;
+const AD_TALL = 512;
+
 /** Where each kind of sign is on the sheet. */
 export const SIGNS = {
   painted: PAINTED.map((_, i) => fascia(i)),
   neon: NEON.map((_, i) => fascia(PAINTED.length + i)),
   neonBlade: BLADES.slice(0, 16).map((_, i) => cell(i * 128, 2048, 128, 512)),
   blade: BLADES.slice(16).map((_, i) => cell(i * 128, 2560, 128, 512)),
-  wide: [cell(0, 3072, 1024, 512), cell(1024, 3072, 1024, 512)],
+  /** Two to a row from here, which is how a screen finds the next one. */
+  hoarding: HOARDINGS.map((_, i) => cell(ADS + (i % 2) * AD_WIDE, Math.floor(i / 2) * AD_TALL, AD_WIDE, AD_TALL)),
+  strung: STRUNG.map((_, i) => cell((i % 2) * 1024, 3072 + Math.floor(i / 2) * 128, 1024, 128)),
+  pennant: Array.from({ length: PENNANT_COUNT }, (_, i) => cell(ADS + i * 256, 3072, 256, 768)),
+  street: STREETS.map((_, i) => cell(ADS + (i % 8) * 256, 3840 + Math.floor(i / 8) * 64, 256, 64)),
+  valance: VALANCES.map((_, i) => cell(ADS + (i % 4) * 512, 3968 + Math.floor(i / 4) * 64, 512, 64)),
   square: [0, 1, 2, 3].map((i) => cell(i * 512, 3584, 512, 512)),
   icon: Array.from({ length: 32 }, (_, i) => cell((i % 16) * 128, 1792 + Math.floor(i / 16) * 128, 128, 128)),
 } as const;
@@ -246,6 +259,22 @@ export function drawSigns(): THREE.CanvasTexture {
   });
 
   // ------------------------------------------------------------- hoardings
+  const brush: Brush = { ctx, font, fitted, chance };
+  const inside = ({ u, v, w, h }: Cell, draw: (w: number, h: number) => void): void => {
+    ctx.save();
+    ctx.translate(Math.round(u * W) - 2, Math.round(v * H) - 2);
+    const [wide, high] = [Math.round(w * W) + 4, Math.round(h * H) + 4];
+    ctx.beginPath();
+    ctx.rect(0, 0, wide, high);
+    ctx.clip();
+    draw(wide, high);
+    ctx.restore();
+  };
+  HOARDINGS.forEach((picture, i) => inside(SIGNS.hoarding[i]!, (w, h) => picture(brush, w, h)));
+  SIGNS.strung.forEach((c, i) => inside(c, (w, h) => strung(brush, i, w, h)));
+  SIGNS.pennant.forEach((c, i) => inside(c, (w, h) => pennant(brush, i, w, h)));
+  SIGNS.street.forEach((c, i) => inside(c, (w, h) => streetName(brush, i, w, h)));
+  SIGNS.valance.forEach((c, i) => inside(c, (w, h) => valance(brush, i, w, h)));
   const sweep = (x: number, y: number, w: number, h: number, from: string, to: string, down = false): void => {
     const g = ctx.createLinearGradient(x, y, down ? x : x + w, y + h);
     g.addColorStop(0, from);
@@ -261,46 +290,11 @@ export function drawSigns(): THREE.CanvasTexture {
     draw();
     ctx.restore();
   };
-  clipped(0, 3072, 1024, 512, () => {
-    sweep(0, 3072, 1024, 512, '#ff7a3c', '#7b1f5c', true);
-    ctx.fillStyle = '#ffd27a';
-    ctx.beginPath();
-    ctx.arc(720, 3400, 150, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#2a0f2e';
-    ctx.beginPath();
-    ctx.moveTo(0, 3500);
-    for (let x = 0; x <= 1024; x += 32) ctx.lineTo(x, 3470 + Math.sin(x / 90) * 28 + Math.sin(x / 37) * 9);
-    ctx.lineTo(1024, 3584);
-    ctx.lineTo(0, 3584);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.textAlign = 'left';
-    font('heavy', 118);
-    ctx.fillText('NO RULES', 50, 3190);
-    font('sans', 40);
-    ctx.fillText('MotoRush · seven kilometres, one winner', 54, 3286);
-    ctx.textAlign = 'center';
-  });
-  clipped(1024, 3072, 1024, 512, () => {
-    sweep(1024, 3072, 1024, 512, '#0d2d4f', '#1fa3a0');
-    ctx.fillStyle = 'rgba(255,255,255,.16)';
-    for (let i = 0; i < 24; i++) {
-      ctx.beginPath();
-      ctx.arc(1024 + chance() * 1024, 3072 + chance() * 512, 10 + chance() * 60, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#eafcff';
-    font('thin', 130);
-    ctx.fillText('AQUALIS', 1536, 3290);
-    font('sans', 38);
-    ctx.fillText('water, from a long way down', 1536, 3400);
-  });
   const squares: [string, string, string, string, string, Face][] = [
-    ['#f7c531', '#e2602c', '#241510', 'FRESH', 'every single morning', 'heavy'],
-    ['#211a4a', '#b12d8d', '#ffe9ff', 'NOVA', 'the new sound of night', 'thin'],
+    ['#e8a81c', '#b8401a', '#1f120c', 'FRESH', 'every single morning', 'heavy'],
+    ['#0f1238', '#7a1650', '#ffe6d2', 'NOVA', 'the new sound of night', 'thin'],
     ['#e8e4da', '#c7bda8', '#26231f', 'Maison Verel', 'spring, and everything after', 'serif'],
-    ['#083b2f', '#1a8a5a', '#eafff2', 'GO', 'electric, by the minute', 'heavy'],
+    ['#062a22', '#0f6a44', '#e6f7ea', 'GO', 'electric, by the minute', 'heavy'],
   ];
   squares.forEach(([a, b, ink, head, line, face], i) => {
     clipped(i * 512, 3584, 512, 512, () => {
@@ -404,6 +398,8 @@ export class Signs {
   private readonly normal: number[] = [];
   private readonly uv: number[] = [];
   private readonly glow: number[] = [];
+  /** How far the wind moves it, which screen it is, and whether it is failing. */
+  private readonly manner: number[] = [];
   private readonly index: number[] = [];
   count = 0;
 
@@ -411,18 +407,52 @@ export class Signs {
    * One flat sign, its middle at `x`, `y`, `z`. `glow` is how hard it burns at
    * night: 0 for paint, 1 for a lit box, 3 for neon.
    */
-  add(c: Cell, x: number, y: number, z: number, w: number, h: number, yaw: number, glow: number, flip = false): void {
+  add(c: Cell, x: number, y: number, z: number, w: number, h: number, yaw: number, glow: number, screen = 0): void {
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
     const first = this.count;
+    // One tube in fourteen is on its way out.
+    const failing = glow > 2 && (first * 7919) % 14 === 0 ? 1 : 0;
     for (const [a, b] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] as const) {
       this.position.push(x + a * w * cos, y + b * h, z - a * w * sin);
       this.normal.push(sin, 0, cos);
-      this.uv.push(c.u + (flip ? 0.5 - a : a + 0.5) * c.w, c.v + (0.5 - b) * c.h);
+      this.uv.push(c.u + (a + 0.5) * c.w, c.v + (0.5 - b) * c.h);
       this.glow.push(glow);
+      this.manner.push(0, screen, failing);
       this.count++;
     }
     this.index.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  }
+
+  /**
+   * A piece of cloth, to be read from either side. `loose` is how far the wind can
+   * shift it, in metres, across it and down it from 0 to 1.
+   */
+  cloth(c: Cell, x: number, y: number, z: number, w: number, h: number, yaw: number, cols: number, rows: number, loose: (across: number, down: number) => number): void {
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    for (const face of [1, -1]) {
+      const first = this.count;
+      for (let j = 0; j <= rows; j++) {
+        for (let i = 0; i <= cols; i++) {
+          const a = i / cols - 0.5;
+          const down = j / rows;
+          this.position.push(x + a * w * cos + face * 0.008 * sin, y + (0.5 - down) * h, z - a * w * sin + face * 0.008 * cos);
+          this.normal.push(face * sin, 0, face * cos);
+          this.uv.push(c.u + (0.5 + a * face) * c.w, c.v + down * c.h);
+          this.glow.push(0);
+          this.manner.push(loose(a + 0.5, down) * face, 0, 0);
+          this.count++;
+        }
+      }
+      for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++) {
+          const at = first + j * (cols + 1) + i;
+          const [p, q] = face > 0 ? [at, at + 1] : [at + 1, at];
+          this.index.push(p + cols + 1, q + cols + 1, q, p + cols + 1, q, p);
+        }
+      }
+    }
   }
 
   geometry(): THREE.BufferGeometry {
@@ -431,33 +461,84 @@ export class Signs {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     geo.setAttribute('burn', new THREE.Float32BufferAttribute(this.glow, 1));
+    geo.setAttribute('manner', new THREE.Float32BufferAttribute(this.manner, 3));
     geo.setIndex(this.index);
     geo.computeBoundingSphere();
     return geo;
   }
 }
 
-export function signMaterial(sheet: THREE.Texture, { glow, night }: TownUniforms, clock: { value: number }): THREE.MeshStandardMaterial {
+/** A share of the sheet, as the shader has it. */
+const share = (n: number): string => n.toFixed(8);
+
+export function signMaterial(sheet: THREE.Texture, { glow, night, street }: TownUniforms, clock: { value: number }): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ map: sheet, roughness: 0.55, metalness: 0 });
+  const [first] = SIGNS.hoarding;
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, glow.uniforms, { nightLevel: night, clock });
+    Object.assign(shader.uniforms, glow.uniforms, { nightLevel: night, clock, streetLight: street });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float burn;\nvarying float vBurn;\nvarying vec3 vAt;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvBurn = burn;\nvAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', `#include <common>
+attribute float burn;
+attribute vec3 manner;
+uniform float clock;
+varying float vBurn;
+varying vec3 vManner;
+varying vec3 vAt;`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+// Cloth in a breeze: two waves crossing it, one quicker than the other. What
+// makes it look like cloth is the light on the folds, so the normal goes too.
+float along = (position.x + position.z) * 0.8 + position.y * 1.3;
+float slow = clock * 2.1 + along;
+float quick = clock * 4.7 + along * 2.3;
+if (manner.x != 0.0) {
+  vec3 weft = vec3(normal.z, 0.0, -normal.x);
+  float slope = manner.x * (0.65 * cos(slow) + 0.8 * cos(quick));
+  objectNormal = normalize(normal - weft * slope * (weft.x + weft.z) * 0.8 - vec3(0.0, slope * 1.3, 0.0));
+}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+transformed += normal * manner.x * (0.65 * sin(slow) + 0.35 * sin(quick));`)
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvBurn = burn;\nvManner = manner;\nvAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform float nightLevel;
 uniform float clock;
+uniform vec3 streetLight;
 varying float vBurn;
+varying vec3 vManner;
 varying vec3 vAt;
 ${GLOW_GLSL}`)
+      .replace('#include <map_fragment>', `
+vec2 sheet = vMapUv;
+vec2 perX = dFdx(vMapUv), perY = dFdy(vMapUv);
+float lamps = 0.0;
+if (vManner.y > 0.5) {
+  // A screen. It shows each advertisement in turn, the next wiped over the last.
+  vec2 at = (vMapUv - vec2(${share(first!.u)}, ${share(first!.v)})) / vec2(${share(first!.w)}, ${share(first!.h)});
+  float reel = clock / 6.5 + vManner.y * 0.37;
+  float shown = floor(reel) + step(at.x, smoothstep(0.92, 1.0, fract(reel)) * 1.01);
+  float n = mod(shown * 5.0 + floor(vManner.y) * 3.0, ${HOARDINGS.length}.0);
+  // Never quite still.
+  at = (at - 0.5) * (0.99 - 0.05 * fract(reel)) + 0.5;
+  sheet = vec2(${share(first!.u)}, ${share(first!.v)}) + at * vec2(${share(first!.w)}, ${share(first!.h)})
+    + vec2(mod(n, 2.0) * ${share(AD_WIDE / W)}, floor(n / 2.0) * ${share(AD_TALL / H)});
+  // Close to, it is a great many little lamps.
+  vec2 lamp = fract(at * vec2(256.0, 128.0)) - 0.5;
+  lamps = mix(1.0, 1.7 * smoothstep(0.52, 0.22, length(lamp)), smoothstep(0.75, 0.3, fwidth(at.x * 256.0) + fwidth(at.y * 128.0) * 0.5));
+}
+diffuseColor *= textureGrad(map, sheet, perX, perY);`)
       .replace('#include <emissivemap_fragment>', `
 // Neon is on all day, for what good it does. The odd tube is failing.
-float faulty = step(0.94, fract(vAt.x * 0.37 + vAt.z * 0.21)) * step(2.0, vBurn);
-float flicker = 1.0 - faulty * step(0.55, fract(sin(floor(clock * 14.0)) * 43.7));
-totalEmissiveRadiance = diffuseColor.rgb * vBurn * mix(vBurn > 2.0 ? 0.5 : 0.0, 1.6, nightLevel) * flicker;`)
+float flicker = 1.0 - vManner.z * step(0.55, fract(sin(floor(clock * 14.0) + floor(vManner.y)) * 43.7));
+totalEmissiveRadiance = diffuseColor.rgb * vBurn * mix(vBurn > 2.0 ? 0.5 : 0.0, 1.6, nightLevel) * flicker;
+if (lamps > 0.0) {
+  totalEmissiveRadiance = diffuseColor.rgb * lamps * mix(2.4, 2.0, nightLevel);
+  diffuseColor.rgb *= 0.06;
+}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-if (glowCount > 0) reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(vAt, inverseTransformDirection(normal, viewMatrix));`);
+vec3 worldFacing = inverseTransformDirection(normal, viewMatrix);
+if (glowCount > 0) reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(vAt, worldFacing);
+// The street gives back what falls on it, or a sign in the shade by day is grey.
+reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * 0.34;`);
   };
   material.customProgramCacheKey = () => 'town-signs';
   return material;
