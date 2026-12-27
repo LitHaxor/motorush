@@ -1,17 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { SKY_PRESETS } from '../../src/render/palette';
-import { pickWeather, Rain, soak, underWeather, WEATHERS, type WeatherKind } from '../../src/render/weather';
+import { Rain, soak, underWeather, WEATHERS, type WeatherKind } from '../../src/render/weather';
+import { weatherOf } from '../../src/sim/weather';
 
 describe('the weather', () => {
   it('is the same for everybody in a room', () => {
-    for (let seed = 0; seed < 50; seed++) expect(pickWeather(seed)).toBe(pickWeather(seed));
+    for (let seed = 0; seed < 50; seed++) expect(weatherOf(seed)).toBe(weatherOf(seed));
   });
 
   it('is fair more often than not, and everything else in its turn', () => {
     const counts: Record<string, number> = {};
     for (let i = 0; i < 4000; i++) {
-      const kind = pickWeather(Math.imul(i + 1, 2654435761) >>> 1);
+      const kind = weatherOf(Math.imul(i + 1, 2654435761) >>> 1);
       counts[kind] = (counts[kind] ?? 0) + 1;
     }
     for (const kind of Object.keys(WEATHERS)) expect(counts[kind], kind).toBeGreaterThan(200);
@@ -22,7 +23,7 @@ describe('the weather', () => {
   it('turns up at every hour, not one kind to each', () => {
     for (let hour = 0; hour < SKY_PRESETS.length; hour++) {
       const seen = new Set<WeatherKind>();
-      for (let seed = hour; seed < 600; seed += SKY_PRESETS.length) seen.add(pickWeather(seed));
+      for (let seed = hour; seed < 600; seed += SKY_PRESETS.length) seen.add(weatherOf(seed));
       expect(seen.size).toBe(Object.keys(WEATHERS).length);
     }
   });

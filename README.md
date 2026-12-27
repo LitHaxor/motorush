@@ -76,12 +76,17 @@ src/
 │   ├── roundabout.ts The shape of the way through a roundabout
 │   ├── track.ts      Procedural centreline baked into flat arrays
 │   ├── pace.ts       How fast each metre can be ridden, and by what line
-│   ├── physics.ts    Arcade handling: speed, steering, cornering drift
+│   ├── handling.ts   What a motorcycle will do: pull, brake, lean, and run out of grip
+│   ├── engine.ts     Six gears, and the revs in each
+│   ├── weather.ts    Which weather a race has, and how slippery it is
+│   ├── physics.ts    One step of one bike: all of that, the hill, and what it runs into
 │   ├── combat.ts     Wind-up → strike → recovery melee
 │   ├── nitrous.ts    The tank: burning it, refilling it, near misses
 │   ├── traffic.ts    Recycled car pool + collision resolution
 │   ├── ai.ts         Rival and police brains
 │   └── world.ts      Orchestrator; step(dt, input) → SimEvent[]
+├── between.ts  Draws the race part of the way between two steps, on any screen
+├── forecast.ts Picks the next road so that it does not look like the last
 ├── render/     Three.js layer. Reads sim state, never writes it.
 │   └── physics/      What a crash looks like, in Jolt: bodies, bikes, cars, clutter
 ├── audio/      Web Audio synthesis (no sound files)
@@ -136,6 +141,15 @@ only through `directionAt`, as a packed one has two numbers in it and not three.
 been given up on, so everything the renderer fetches goes through `download.ts`,
 which stops waiting once the line has been silent for a few seconds, and everything
 that can be missing has something to stand in for it.
+
+**Handling.** A bike has so much grip and everything comes out of it. Off the line
+that is the limit (0-100 km/h in two and a half seconds), then the engine's power is,
+then the air. The brakes take their share of it, so there is less to turn with while
+they are on, and the wet takes a fifth to a quarter. Nobody steers sideways: the bars
+ask for some speed across the road, the bike leans as far as that takes and no quicker
+than it rolls, and the lean is what turns it. A bend is held for you up to what the
+tyres will take, and past that you run wide. The long bends of the open road are
+cambered, so they can be ridden flat out; a street corner is flat.
 
 **One pace.** `track.pace` is worked out once from the same sums the handling
 uses. Rivals and patrols ride to it, traffic drives to a share of it, and the

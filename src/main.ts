@@ -9,6 +9,7 @@ import { clamp } from './sim/mathx';
 import { World } from './sim/world';
 import type { Bang } from './render/exhaust';
 import { GameView } from './render/view';
+import { askedWeather } from './render/weather';
 import { GameAudio } from './audio/audio';
 import { InputManager, type AttackSide } from './input/input';
 import { Hud } from './ui/hud';
@@ -648,6 +649,8 @@ class Game {
       // As does the difficulty, or there are cars only some of them can see.
       difficulty: this.online?.difficulty ?? this.options.difficulty,
       riderName: this.options.riderName,
+      // Everybody in a room has to have the same tyres under them.
+      weather: this.online ? undefined : askedWeather() ?? undefined,
     });
     // A guest took a seat other than 0, and that is the bike their camera and
     // HUD belong to. Set before the renderer is built so it never shows a
@@ -905,6 +908,8 @@ class Game {
       isRiding(me),
       heard && cop ? Math.abs(me.s - cop.s) : null,
       heard && isBoosting(me) && this.mode !== 'paused',
+      me.gear,
+      heard ? me.slide : 0,
     );
     if (heard) this.view?.exhausts.hear(this.onBang);
   };

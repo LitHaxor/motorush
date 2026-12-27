@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { World } from '../../src/sim/world';
 import { Track, type Ring } from '../../src/sim/track';
 import { ROUNDABOUT, farSweep } from '../../src/sim/roundabout';
-import { corneringDrift, NEUTRAL_INPUT, steerAuthority, stepRacer } from '../../src/sim/physics';
+import { NEUTRAL_INPUT, stepRacer } from '../../src/sim/physics';
 import { createRacer, knockDown } from '../../src/sim/racer';
 import { TrafficSystem } from '../../src/sim/traffic';
 import { makeRng } from '../../src/sim/mathx';
@@ -116,7 +116,8 @@ describe('the way through', () => {
       const { track, ring } = road(0);
       const r = createRacer({ id: 1, speed: 45, lateral, s: ring.enter - 90 });
       while (r.s < ring.enter - 1) {
-        const steer = -corneringDrift(track.curvatureAt(r.s), r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
+        // Nobody has to do anything but keep to their side.
+        const steer = Math.max(-1, Math.min(1, (track.laneAt(4.5, r.s) - r.lateral) * 0.1));
         const was = r.lateral;
         stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 0.5, steer }, DT);
         expect(r.state, `from ${lateral}`).toBe('ride');
@@ -129,9 +130,7 @@ describe('the way through', () => {
 
 describe('riding it', () => {
   const steerFor = (track: Track, r: { s: number; speed: number; lateral: number }): number => {
-    const bend = track.curvatureAt(r.s) / track.stretch(r.s, r.lateral);
-    const hold = -corneringDrift(bend, r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
-    return Math.max(-1, Math.min(1, hold + (track.pace.lineAt(r.s + r.speed * 0.15) - r.lateral) * 0.25));
+    return Math.max(-1, Math.min(1, (track.pace.lineAt(r.s + r.speed * 0.15) - r.lateral) * 0.25));
   };
 
   it('can be done at the pace, by the line, without touching anything', () => {
@@ -218,19 +217,28 @@ describe('coming at it too fast', () => {
   });
 
   it('takes longer than slowing down for it does', () => {
+    // From far enough back to do something about it.
+    const back = 230;
     for (const turn of TURNS) {
-      const { track, ring } = road(turn);
-      const r = createRacer({ id: 1, speed: 72, lateral: 4.5, s: ring.enter - ROUNDABOUT.going });
-      let sensible = 0;
-      for (; r.s < ring.leave + 60; sensible += DT) {
-        // Quicker than the paint says, as somebody who knows the road can.
-        const slow = r.speed > track.pace.speedAt(r.s + r.speed * 0.3) * 1.25;
-        const bend = track.curvatureAt(r.s) / track.stretch(r.s, r.lateral);
-        const hold = -corneringDrift(bend, r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
-        const steer = Math.max(-1, Math.min(1, hold + (track.pace.lineAt(r.s + r.speed * 0.15) - r.lateral) * 0.25));
-        stepRacer(r, track, { ...NEUTRAL_INPUT, steer, throttle: slow ? 0 : 1, brake: slow ? 1 : 0 }, DT);
-      }
-      for (const [name, steer] of Object.entries(RIDERS)) expect(through(turn, steer).t, `${name} against ${sensible}`).toBeGreaterThan(sensible + 0.3);
+      const { track, ring } = road(turn, 21);
+      const time = (hands: (r: Racer) => { steer: number; throttle: number; brake: number }): number => {
+        const r = createRacer({ id: 1, kind: 'player', speed: 70, lateral: 4.5, s: ring.enter - back });
+        let t = 0;
+        // And on until they are up to speed again, which is when it is paid for.
+        for (; t < 60 && r.s < ring.leave + 200; t += DT) stepRacer(r, track, { ...NEUTRAL_INPUT, ...hands(r) }, DT);
+        return t;
+      };
+      const line = (r: Racer): number =>
+        Math.max(-1, Math.min(1, (track.pace.lineAt(r.s + r.speed * 0.2) - r.lateral) * 0.25));
+      // Somebody who knows the road, and so how much quicker than the paint it can be.
+      const sensible = Math.min(...[1.1, 1.2, 1.3].map((share) => time((r) => {
+        const slow = r.speed > track.pace.speedAt(r.s + r.speed * 0.1) * share;
+        return { steer: line(r), throttle: slow ? 0 : 1, brake: slow ? 1 : 0 };
+      })));
+      const flatOut = time((r) => ({ steer: line(r), throttle: 1, brake: 0 }));
+      const handsOff = time((r) => ({ steer: r.s > ring.leave ? line(r) : 0, throttle: 1, brake: 0 }));
+      expect(flatOut, `turning ${turn}, against ${sensible}`).toBeGreaterThan(sensible + 0.2);
+      expect(handsOff, `turning ${turn}, against ${sensible}`).toBeGreaterThan(sensible + 0.5);
     }
   });
 
@@ -242,7 +250,7 @@ describe('coming at it too fast', () => {
     expect(track.roundMiddle(r.s)).toBe(false);
     expect(events).toMatchObject([{ type: 'scrape', racer: r, fatal: false }]);
     expect(r.speed).toBeLessThan(50 * 0.6);
-    expect(r.speed).toBeGreaterThan(12);
+    expect(r.speed).toBeGreaterThan(7);
     expect(r.hop + r.hopVel).toBe(0);
     expect(r.state).toBe('ride');
   });
@@ -252,7 +260,7 @@ describe('coming at it too fast', () => {
     const r = createRacer({ id: 1, speed, lateral: 0, s: ring.on + 4 });
     const step = (steer: number): SimEvent[] => stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer }, DT);
     // Straight on to it, however hard the bend would throw them the other way.
-    r.lateral = -track.wallAt(r.s, -1) - 0.2 - corneringDrift(track.curvatureAt(r.s), speed) * DT;
+    r.lateral = -track.wallAt(r.s, -1) - 0.2;
     const events = step(-1);
     expect(track.roundMiddle(r.s)).toBe(true);
     expect(events).toMatchObject([{ type: 'jump', racer: r }]);
@@ -273,7 +281,7 @@ describe('coming at it too fast', () => {
 
   it('does not go on jumping somebody who leans on it for ever', () => {
     const { track, ring } = road(1);
-    const r = createRacer({ id: 1, speed: 24, lateral: -1.8, s: ring.on + 2 });
+    const r = createRacer({ id: 1, speed: 16, lateral: -1.6, s: ring.on + 2 });
     let jumps = 0;
     for (let t = 0; t < 12 && r.s < ring.off; t += DT) {
       jumps += stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 0.4, steer: -1 }, DT).filter((e) => e.type === 'jump').length;
@@ -309,8 +317,8 @@ describe('coming at it too fast', () => {
       const r = createRacer({ id: 1, speed: 72, lateral: 4.5, s: ring.enter - ROUNDABOUT.going });
       for (let t = 0; t < 60 && r.s < ring.leave + 60; t += DT) {
         const was = r.lateral;
-        // What the bend and the bars could have done between them.
-        const could = (Math.abs(corneringDrift(track.curvatureAt(r.s), r.speed)) + BIKE.steerSpeed) * DT;
+        // Going across the road as it was, and the half lane it squeezes to one side.
+        const could = Math.abs(r.across) * DT;
         stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer: steer(track, r) }, DT);
         expect(Math.abs(r.lateral - was), `${name}, turning ${turn}, at ${r.s}`).toBeLessThan(could + 0.6);
       }

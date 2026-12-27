@@ -218,6 +218,11 @@ button { font-family: inherit; cursor: pointer; }
   font-variant-numeric: tabular-nums;
   text-shadow: 0 4px 0 rgba(0,0,0,0.55), 0 0 30px rgba(255,90,31,0.4);
 }
+.speedo__side { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.speedo__gear {
+  font-family: var(--display); font-size: clamp(20px, 2.6vw, 30px); line-height: 1; color: var(--hot-2);
+  text-shadow: 0 2px 0 rgba(0,0,0,0.55);
+}
 .speedo__unit { font-size: 12px; letter-spacing: 0.2em; color: var(--muted); }
 
 /* --- nitrous ---

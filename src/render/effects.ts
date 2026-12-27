@@ -21,6 +21,10 @@ export const roughness = (speedNorm: number, offRoad: boolean): number =>
 export const barWobble = (time: number, id: number, rough: number): number =>
   tremor.at(time * 9, id * 7.3 + 0.5) * rough * 0.1;
 
+/** What the springs have not taken up of the road, in metres, by where on it they are. */
+export const roadBuzz = (s: number, speed: number): number =>
+  tremor.at(s * 0.45, 31.5) * 0.011 * clamp(speed / 30, 0, 1);
+
 /**
  * Camera shake from two sources: trauma, added on impact and decaying on its
  * own, and a steady tremble from the road that follows how rough it is.

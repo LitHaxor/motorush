@@ -5,7 +5,8 @@ import { makeRng } from '../../src/sim/mathx';
 import { createRacer, speedCap, knockDown, remount } from '../../src/sim/racer';
 import { World } from '../../src/sim/world';
 import { CAR_TYPES } from '../../src/sim/traffic';
-import { stepRacer, corneringDrift, steerAuthority, NEUTRAL_INPUT } from '../../src/sim/physics';
+import { steerRate } from '../../src/sim/handling';
+import { stepRacer, NEUTRAL_INPUT } from '../../src/sim/physics';
 import { BIKE, CRASH, HEALTH, TRACK } from '../../src/sim/config';
 import type { Car, RacerInput } from '../../src/sim/types';
 
@@ -71,19 +72,11 @@ describe('physics: longitudinal', () => {
 });
 
 describe('physics: lateral', () => {
-  it('scales steering authority with speed', () => {
-    expect(steerAuthority(0)).toBeCloseTo(BIKE.steerLowSpeed);
-    expect(steerAuthority(BIKE.maxSpeed)).toBeCloseTo(1);
-    expect(steerAuthority(30)).toBeGreaterThan(steerAuthority(5));
-    expect(steerAuthority(1e9)).toBeLessThanOrEqual(1);
-  });
-
-  it('pushes toward the outside of a corner, quadratically in speed', () => {
-    // Positive curvature is a left turn, so drift is to the rider's right.
-    expect(corneringDrift(0.004, 60)).toBeGreaterThan(0);
-    expect(corneringDrift(-0.004, 60)).toBeLessThan(0);
-    expect(corneringDrift(0.004, 60)).toBeCloseTo(corneringDrift(0.004, 30) * 4, 5);
-    expect(corneringDrift(0, 60)).toBe(0);
+  it('asks for less of the bars at a walk', () => {
+    expect(steerRate(0)).toBeCloseTo(BIKE.steerSpeed * BIKE.steerLowSpeed);
+    expect(steerRate(BIKE.maxSpeed)).toBeCloseTo(BIKE.steerSpeed);
+    expect(steerRate(30)).toBeGreaterThan(steerRate(5));
+    expect(steerRate(1e9)).toBeLessThanOrEqual(BIKE.steerSpeed);
   });
 
   it('steers right on positive input', () => {
@@ -367,17 +360,13 @@ describe('physics: a split opening underneath you', () => {
     throw new Error('no fork generated');
   };
 
-  /** Just enough steering to hold a line, so any sideways move is the split's. */
-  const holdLine = (r: Parameters<typeof stepRacer>[0], tk: Track) =>
-    -corneringDrift(tk.curvatureAt(r.s), r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
-
   it('carries a rider out with their lane as the median opens', () => {
     const { track: tk, fork } = forkTrack();
     const r = createRacer({ id: 1, speed: 55, lateral: 4.5 });
     // Start well before the split and ride straight through the ramp.
     r.s = fork.from - TRACK.medianRamp - 60;
     for (let i = 0; i < 60 * 12; i++) {
-      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: holdLine(r, tk) }, 1 / 60);
+      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: 0 }, 1 / 60);
       if (r.s > fork.from + 60) break;
     }
     // Still on tarmac, on the same side, rather than stranded on the island.
@@ -403,7 +392,7 @@ describe('physics: a split opening underneath you', () => {
     const r = createRacer({ id: 1, speed: 55, lateral: -4.5 });
     r.s = fork.from - TRACK.medianRamp - 60;
     for (let i = 0; i < 60 * 12; i++) {
-      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: holdLine(r, tk) }, 1 / 60);
+      stepRacer(r, tk, { ...NEUTRAL_INPUT, throttle: 1, steer: 0 }, 1 / 60);
       if (r.s > fork.from + 60) break;
     }
     expect(r.lateral).toBeLessThan(-tk.medianAt(r.s));

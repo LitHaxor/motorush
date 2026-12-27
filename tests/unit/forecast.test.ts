@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { Forecast } from '../../src/forecast';
-import { pickWeather, type WeatherKind } from '../../src/render/weather';
+import { weatherOf, type WeatherKind } from '../../src/sim/weather';
 import { SKY_PRESETS } from '../../src/render/palette';
 import { makeRng } from '../../src/sim/mathx';
 
@@ -15,7 +15,7 @@ const evening = (forecast: Forecast, races = 400): number[] => Array.from({ leng
 
 describe('an evening of races', () => {
   const seeds = evening(new Forecast(shelf(), makeRng(5)));
-  const skies = seeds.map((s) => pickWeather(s));
+  const skies = seeds.map((s) => weatherOf(s));
 
   it('never has the same weather twice running, unless it is fine', () => {
     for (let i = 1; i < skies.length; i++) if (skies[i] !== 'clear') expect(skies[i]).not.toBe(skies[i - 1]);
@@ -49,8 +49,8 @@ describe('what it remembers', () => {
   it('carries over to the next time the game is opened', () => {
     const store = shelf();
     for (let i = 0; i < 60; i++) {
-      const before = pickWeather(new Forecast(store, makeRng(i * 2 + 1)).next());
-      const after = pickWeather(new Forecast(store, makeRng(i * 2 + 2)).next());
+      const before = weatherOf(new Forecast(store, makeRng(i * 2 + 1)).next());
+      const after = weatherOf(new Forecast(store, makeRng(i * 2 + 2)).next());
       if (wet(before)) expect(wet(after)).toBe(false);
     }
   });

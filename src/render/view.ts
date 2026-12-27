@@ -47,7 +47,7 @@ import { LAMP_POWER, Lights } from './lights';
 import { installMatte } from './matte';
 import { installPacking, picturesBack, sendAhead } from './packing';
 import {
-  Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
+  Lightning, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
 } from './weather';
 import { RacingLine } from './racingline';
 import { buildRoadFeatures, type FeatureHandle } from './roadfeatures';
@@ -61,7 +61,7 @@ import { rehearse } from './rehearsal';
 import { Struggling } from './struggling';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { Chase, keepInView } from './chase';
-import { barWobble, CameraShake, ParticleField, roughness } from './effects';
+import { barWobble, CameraShake, ParticleField, roadBuzz, roughness } from './effects';
 import {
   loadGroundTextures, type GroundTextures,
 } from './assets';
@@ -82,6 +82,9 @@ interface CrashFx {
   /** How high off the road they were last time, and how far up the front of the bike is. */
   hop: number;
   nose: number;
+  /** How fast they were going, and how hard they are speeding up, m/s². */
+  speed: number;
+  surge: number;
   runPhase: number;
 }
 
@@ -241,6 +244,9 @@ export class GameView {
   );
 
   private readonly chase = new Chase();
+  /** How far the camera has gone over with the bike, in radians. */
+  private tilt = 0;
+  private readonly steady = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   private aftermath: Aftermath | null = null;
   /** Whether the tank has gone up yet, once. */
   private blown = false;
@@ -299,7 +305,7 @@ export class GameView {
   private constructor(canvas: HTMLCanvasElement, world: World, opts: GameViewOptions) {
     this.canvas = canvas;
     this.world = world;
-    this.weather = pickWeather(world.seed);
+    this.weather = world.weather;
     this.preset = underWeather(pickSky(world.seed), this.weather);
     this.autoQuality = (opts.quality ?? 'auto') === 'auto';
     if (opts.quality === 'low' || opts.quality === 'high') this.quality = opts.quality;
@@ -607,7 +613,7 @@ export class GameView {
   rebuild(world: World): void {
     this.teardownWorld();
     this.world = world;
-    const weather = pickWeather(world.seed);
+    const { weather } = world;
     const nextPreset = underWeather(pickSky(world.seed), weather);
     if (nextPreset.key !== this.preset.key || weather !== this.weather) {
       const before = this.preset.photo.key;
@@ -928,7 +934,7 @@ export class GameView {
         rider.root.position.copy(bike.seatOffset);
 
         this.ragdolls.set(r.id, new Ragdoll());
-        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0, hop: 0, nose: 0 });
+        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0, hop: 0, nose: 0, speed: r.speed, surge: 0 });
 
         // Hung off the root rather than the chassis so the name stays upright
         // while the bike leans and cartwheels underneath it.
@@ -1041,8 +1047,24 @@ export class GameView {
       const rising = dt > 0 ? (r.hop - fx.hop) / dt : 0;
       if (fx.hop > 0.35 && r.hop < 0.05 && r === this.world.localRacer) this.shake.add(0.25);
       fx.hop = r.hop;
-      fx.nose = damp(fx.nose, r.hop > 0.02 ? clamp(rising * 0.06, -0.2, 0.34) : 0, 13, dt);
-      bike.chassis.position.set(0, 0, 0);
+      // On the ground it is the weight going back and forward: sat down on its back
+      // wheel under power, the front in the air if there is enough of it, and up on its
+      // nose with both brakes on.
+      const surge = dt > 0 ? clamp((r.speed - fx.speed) / dt, -30, 30) : 0;
+      fx.speed = r.speed;
+      fx.surge = damp(fx.surge, surge, 9, dt);
+      const poise = fx.surge > 0
+        ? fx.surge * 0.0035 + clamp((fx.surge - 9.5) / 4, 0, 1) * 0.17
+        : fx.surge * 0.003 - clamp((-fx.surge - 13) / 5, 0, 1) * 0.05;
+      fx.nose = damp(fx.nose, r.hop > 0.02 ? clamp(rising * 0.06, -0.2, 0.34) : poise, r.hop > 0.02 ? 13 : 6, dt);
+      // Asked for more than the tyre has.
+      if (r.slide > 0.06 && r.hop === 0 && Math.random() < Math.min(0.9, r.slide * 3)) {
+        const back = track.toWorld(r.s - 0.8, r.lateral, this.tmpSample);
+        this.particles.smoke(this.tmpVec.set(back.x, back.y + 0.3, back.z), 2, 0xd8d6d0);
+      }
+      // Over on the shoulder of the tyre, which is as far from the middle of it as the
+      // bottom is; and never quite still, as no road is.
+      bike.chassis.position.set(0, Math.abs(Math.sin(r.lean)) * 0.05 + roadBuzz(r.s, r.speed), 0);
       bike.chassis.quaternion.identity();
       bike.chassis.rotation.x = pitchAt(this.world.track, r.s) + fx.nose;
       bike.chassis.rotation.y = 0;
@@ -1052,7 +1074,7 @@ export class GameView {
       );
       bike.chassis.rotation.z = -r.lean * (1 - down) + wobble * 0.3;
       // Fork dive under braking and from the weight transfer of hard accel.
-      const braking = r.id === this.world.localRacer.id ? this.playerBrake : 0;
+      const braking = Math.max(r.id === this.world.localRacer.id ? this.playerBrake : 0, clamp((-fx.surge - 4) / 10, 0, 1));
       const dive = clamp(braking * 0.85 + (r.stagger > 0 ? 0.3 : 0), 0, 1);
       // Smooth the travel so the forks settle rather than snapping.
       fx.standT = damp(fx.standT, dive, 9, dt);
@@ -1529,7 +1551,9 @@ export class GameView {
     const shakeOffset = this.shake.offset(this.tmpVec);
     this.camera.position.add(shakeOffset);
     this.camera.lookAt(this.tmpVec2);
-    this.camera.rotateZ(this.shake.roll);
+    // Over with them, a little: enough to feel it, and not enough to need to hold on.
+    this.tilt = damp(this.tilt, riding && !this.steady ? p.lean * 0.13 : 0, 5, dt);
+    this.camera.rotateZ(this.shake.roll - this.tilt);
 
     const targetFov =
       (CAM.baseFov + speedNorm * CAM.speedFov + boost * CAM.boostFov) * this.fovScale;

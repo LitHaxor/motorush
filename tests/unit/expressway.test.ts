@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { World } from '../../src/sim/world';
 import { Track } from '../../src/sim/track';
-import { corneringDrift, NEUTRAL_INPUT, steerAuthority, stepRacer } from '../../src/sim/physics';
+import { NEUTRAL_INPUT, stepRacer } from '../../src/sim/physics';
 import { createRacer, knockDown } from '../../src/sim/racer';
 import { TrafficSystem } from '../../src/sim/traffic';
 import { makeRng } from '../../src/sim/mathx';
@@ -19,11 +19,6 @@ const track = new Track({
   seed: 7, length: 2400, divided: [{ from: FROM, to: TO, fork: false, halfWidth: TRACK.medianHalfWidth, expressway: true }],
 });
 const worlds = Array.from({ length: 60 }, (_, i) => new World({ seed: Math.imul(i + 1, 2654435761) >>> 0 }));
-
-/** Hold a line against whatever bend there is. */
-const hold = (r: { s: number; speed: number; lateral: number }): number =>
-  -corneringDrift(track.curvatureAt(r.s) / track.stretch(r.s, r.lateral), r.speed)
-  / (BIKE.steerSpeed * steerAuthority(r.speed));
 
 describe('where they are', () => {
   it('is in open country, in a good share of races, and long', () => {
@@ -112,7 +107,7 @@ describe('the barrier', () => {
     for (const lateral of [-1.5, -0.4, -0.01, 0, 0.3, 1.2]) {
       const r = createRacer({ id: 1, speed: 70, lateral, s: FROM - 200 });
       while (r.s < FROM + 100) {
-        stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer: hold(r) }, DT);
+        stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer: 0 }, DT);
         expect(r.state, `from ${lateral} at ${r.s}`).toBe('ride');
       }
     }

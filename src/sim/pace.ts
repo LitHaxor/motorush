@@ -5,23 +5,22 @@
 // painted ahead of the player is coloured by it. One answer, so what the paint
 // says and what the field does never disagree.
 //
-// It comes from the same sums the handling does (physics.ts). A corner pushes
-// a bike wide with the square of its speed and the bars push back with a good
-// deal less than that, so for every corner there is a speed past which full
-// lock is not enough. The pace is a little under it, carried back up the road
-// by how hard a bike can brake.
+// It comes from the same sums the handling does (handling.ts). A corner throws a bike
+// out with the square of its speed, and the tyres hold it in with what they have and
+// no more, so for every corner there is a speed past which there is no holding it. The
+// pace is a little under that, carried back up the road by how hard a bike can brake.
 
 import { BIKE, TRACK } from './config';
-import { corneringDrift, steerAuthority } from './physics';
+import { drag, steerRate, thrown } from './handling';
 import type { Track } from './track';
 
 export const PACE = {
   /** Share of full lock a corner is taken with. The rest is for putting it right. */
-  lock: 0.76,
+  lock: 0.83,
   /** And of what the tyres will take, before they let go. */
-  grip: 0.85,
-  /** Braking the pace allows for. A bike can do a third better in a panic. */
-  brake: 19,
+  grip: 0.74,
+  /** Braking the pace allows for, in the dry. A bike can do a third better in a panic. */
+  brake: 11,
   /** Quick enough to mean "as fast as it will go", nitrous and downhill included. */
   flat: 110,
   /** Nothing is ever slower than this: it is a corner, not a car park. */
@@ -78,29 +77,29 @@ export class Pace {
       this.corner[i] = this.fastest(i * step, across);
     }
     // Backwards up the road: no faster here than leaves room to slow for there.
+    // The air does a good deal of the braking up at the top end.
+    const slows = (v: number): number => PACE.brake * track.grip + 0.8 * drag(v, BIKE.maxSpeed);
     let ahead: number = PACE.flat;
     for (let i = n - 1; i >= 0; i--) {
-      ahead = Math.min(this.corner[i]!, Math.sqrt(ahead * ahead + 2 * PACE.brake * step));
+      ahead = Math.min(this.corner[i]!, Math.sqrt(ahead * ahead + 2 * slows(ahead) * step));
       this.target[i] = ahead;
     }
     this.against = new Float64Array(n);
     ahead = PACE.flat;
     for (let i = 0; i < n; i++) {
-      ahead = Math.min(this.corner[i]!, Math.sqrt(ahead * ahead + 2 * PACE.brake * step));
+      ahead = Math.min(this.corner[i]!, Math.sqrt(ahead * ahead + 2 * slows(ahead) * step));
       this.against[i] = ahead;
     }
   }
 
-  /** The most speed at which the bars can still hold the line here. */
+  /** The most speed at which the tyres can still hold the line here. */
   private fastest(s: number, across: number): number {
     const at = this.track.sampleAt(s).curvature;
     const round = this.track.stretch(s, this.lineAt(s));
     const bend = Math.abs(at / round);
-    const needed = (v: number): number =>
-      Math.abs((across * v) / round - corneringDrift(at / round, v));
     const spare = (v: number): boolean =>
-      needed(v) <= PACE.lock * BIKE.steerSpeed * steerAuthority(v)
-      && (bend < BIKE.tightFrom || bend * v * v <= BIKE.grip * PACE.grip);
+      thrown(bend, v) <= BIKE.grip * this.track.grip * PACE.grip
+      && Math.abs((across * v) / round) <= PACE.lock * steerRate(v);
     if (spare(PACE.flat)) return PACE.flat;
     let low: number = PACE.crawl;
     let high: number = PACE.flat;

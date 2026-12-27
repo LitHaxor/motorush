@@ -78,7 +78,7 @@ const FRAGMENT = /* glsl */ `
     // across it where it goes into the road.
     if (hides) {
       float behind = vLens.y / (texelFetch(nearest, ivec2(gl_FragCoord.xy), 0).r * 2.0 - 1.0 + vLens.x);
-      cover *= smoothstep(0.0, 0.7, behind - vAway);
+      cover *= smoothstep(0.0, 0.3, behind - vAway);
     }
     float fogged = 1.0 - exp(-fogDensity * fogDensity * vAway * vAway);
     gl_FragColor = vec4(mix(vTint * sunlight, fogColor, fogged) * cover, cover);

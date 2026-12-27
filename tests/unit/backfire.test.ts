@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Backfire } from '../../src/render/backfire';
 import { BIKE } from '../../src/sim/config';
-import { revsAt } from '../../src/sim/engine';
+import { gearFor, revsAt } from '../../src/sim/engine';
 import { makeRng } from '../../src/sim/mathx';
 
 const DT = 1 / 60;
@@ -77,9 +77,10 @@ describe('an exhaust', () => {
 
 describe('the rev counter', () => {
   it('climbs through each gear and drops at the change', () => {
-    const gear = BIKE.maxSpeed / 6;
-    expect(revsAt(gear * 1.9)).toBeGreaterThan(revsAt(gear * 1.1));
-    expect(revsAt(gear * 2.05)).toBeLessThan(revsAt(gear * 1.9));
+    // Second into third, which is at a hundred and forty or so.
+    const change = Array.from({ length: 300 }, (_, i) => 30 + i * 0.05).find((v) => gearFor(v, 2) === 3)!;
+    expect(revsAt(change - 0.1, 1, 2)).toBeGreaterThan(revsAt(change - 8, 1, 2));
+    expect(revsAt(change, 1, 3)).toBeLessThan(revsAt(change - 0.1, 1, 2) * 0.85);
   });
 
   it('is on the red line flat out, and past it on nitrous', () => {

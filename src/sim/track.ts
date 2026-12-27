@@ -53,6 +53,8 @@ export interface TrackOptions {
   divided?: readonly DividedSection[];
   /** Corners and the like, already sited (see `siteFeatures`). */
   features?: readonly RoadFeature[];
+  /** What tyres have to hold on to, against a dry road. */
+  grip?: number;
 }
 
 const TMP: TrackSample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
@@ -133,6 +135,7 @@ export class Track {
   readonly divided: readonly DividedSection[];
   /** Corners and everything else the road does on purpose, in order. */
   readonly features: readonly RoadFeature[];
+  readonly grip: number;
 
   readonly xs: Float64Array;
   readonly ys: Float64Array;
@@ -165,7 +168,9 @@ export class Track {
     biomes = [],
     divided = [],
     features = [],
+    grip = 1,
   }: TrackOptions = {}) {
+    this.grip = grip;
     this.biomes = biomes;
     this.divided = divided;
     this.features = features;
