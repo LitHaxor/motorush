@@ -37,7 +37,6 @@ import { Exhausts } from './exhaust';
 import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
-import { installHeadlamps } from './headlamps';
 import { LAMP_POWER, Lights } from './lights';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,

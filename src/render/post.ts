@@ -137,20 +137,62 @@ const BOUNCE_STEPS = 8;
 const TRACE = /* glsl */ `
   layout(location = 0) out vec4 light;
   layout(location = 1) out vec4 shade;
+  layout(location = 2) out vec4 gloss;
   in vec2 vUv;
   uniform sampler2D scene;
   uniform mat4 project;
+  uniform mat3 toView;
+  uniform float wet;
   uniform vec3 toSun;
   uniform vec2 texel;
   uniform float frame;
   ${VIEW_AT}
   ${GRAIN}
+  /** What a level wet surface at p shows, found by walking across the picture. */
+  vec4 mirrored(vec3 p, vec3 up) {
+    vec3 ray = reflect(normalize(p), up);
+    // A film of water on tarmac is not quite flat, so what is far off is drawn
+    // out toward you. That stretch is most of what makes a road look wet.
+    float jitter = fract(grain(gl_FragCoord.xy) + frame * 0.61803399);
+    ray = normalize(ray + up * (jitter - 0.5) * 0.05);
+    float at = 0.25 + jitter * 0.3;
+    float was = 0.0;
+    for (int i = 0; i < 34; i++) {
+      vec3 q = p + ray * at;
+      vec4 c = project * vec4(q, 1.0);
+      vec2 uv = c.xy / c.w * 0.5 + 0.5;
+      if (c.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+      float behind = viewAt(uv).z - q.z;
+      if (behind > 0.0 && behind < 0.6 + at * 0.16) {
+        // Back up to where it went in.
+        float near = was, far = at;
+        for (int k = 0; k < 5; k++) {
+          float mid = (near + far) * 0.5;
+          vec4 m = project * vec4(p + ray * mid, 1.0);
+          uv = m.xy / m.w * 0.5 + 0.5;
+          if (viewAt(uv).z > (p + ray * mid).z) far = mid; else near = mid;
+        }
+        vec2 inset = min(uv, 1.0 - uv);
+        return vec4(min(texture(scene, uv).rgb, vec3(12.0)), smoothstep(0.0, 0.08, inset.x) * smoothstep(0.0, 0.04, inset.y));
+      }
+      was = at;
+      at *= 1.18;
+      at += 0.05;
+    }
+    return vec4(0.0);
+  }
   vec2 seenAt(vec3 q) { vec4 c = project * vec4(q, 1.0); return c.xy / c.w * 0.5 + 0.5; }
   void main() {
     vec3 p = viewAt(vUv);
     float away = -p.z;
     light = vec4(0.0);
     shade = vec4(1.0, 1.0, away, 1.0);
+    gloss = vec4(0.0);
+    // The road says in its alpha how wet it is. Nothing else writes less than 1.
+    if (wet > 0.0 && away < 220.0 && texture(scene, vUv).a < 0.97) {
+      gloss = mirrored(p, normalize(toView * vec3(0.0, 1.0, 0.0)));
+      gloss.rgb *= gloss.a;
+    }
     if (away > 150.0) return;
     vec3 r = viewAt(vUv + vec2(texel.x, 0.0)) - p, l = p - viewAt(vUv - vec2(texel.x, 0.0));
     vec3 u = viewAt(vUv + vec2(0.0, texel.y)) - p, d = p - viewAt(vUv - vec2(0.0, texel.y));
@@ -208,11 +250,14 @@ const SETTLE = /* glsl */ `
   layout(location = 0) out vec4 light;
   layout(location = 1) out vec4 shade;
   layout(location = 2) out vec4 haze;
+  layout(location = 3) out vec4 gloss;
   in vec2 vUv;
   uniform sampler2D newLight;
   uniform sampler2D newShade;
   uniform sampler2D newHaze;
   uniform sampler2D oldHaze;
+  uniform sampler2D newGloss;
+  uniform sampler2D oldGloss;
   uniform sampler2D oldLight;
   uniform sampler2D oldShade;
   uniform sampler2D depths;
@@ -226,6 +271,7 @@ const SETTLE = /* glsl */ `
     light = texture(newLight, vUv);
     shade = texture(newShade, vUv);
     haze = texture(newHaze, vUv);
+    gloss = texture(newGloss, vUv);
     vec4 at = unprojectWorld * vec4(vUv * 2.0 - 1.0, texture(depths, vUv).r * 2.0 - 1.0, 1.0);
     vec3 here = at.xyz / at.w;
     for (int i = 0; i < moverCount; i++) {
@@ -239,17 +285,19 @@ const SETTLE = /* glsl */ `
     // Somewhere else now, or it was hidden before: what was there is no use here.
     if (abs(was.b - then.w) > 0.12 + then.w * 0.03) return;
     // And never further from what is here now than the neighbours are.
-    vec4 low = shade, high = shade, lowL = light, highL = light, lowH = haze, highH = haze;
+    vec4 low = shade, high = shade, lowL = light, highL = light, lowH = haze, highH = haze, lowG = gloss, highG = gloss;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
       vec2 by = vUv + vec2(x, y) * texel;
-      vec4 s = texture(newShade, by), g = texture(newLight, by), h = texture(newHaze, by);
+      vec4 s = texture(newShade, by), g = texture(newLight, by), h = texture(newHaze, by), m = texture(newGloss, by);
       low = min(low, s); high = max(high, s);
       lowL = min(lowL, g); highL = max(highL, g);
       lowH = min(lowH, h); highH = max(highH, h);
+      lowG = min(lowG, m); highG = max(highG, m);
     }
     light = mix(light, clamp(texture(oldLight, uv), lowL, highL), 0.94);
     shade.rg = mix(shade.rg, clamp(was.rg, low.rg, high.rg), 0.94);
     haze = mix(haze, clamp(texture(oldHaze, uv), lowH, highH), 0.9);
+    gloss = mix(gloss, clamp(texture(oldGloss, uv), lowG, highG), 0.8);
   }
 `;
 
@@ -337,49 +385,16 @@ const HAZE = /* glsl */ `
 
 const COMBINE = /* glsl */ `
   varying vec2 vUv;
-  uniform mat4 project;
   uniform mat3 toView;
   uniform float wet;
   uniform sampler2D scene;
   uniform sampler2D light;
   uniform sampler2D shade;
   uniform sampler2D haze;
+  uniform sampler2D gloss;
   uniform vec2 halfTexel;
   ${VIEW_AT}
   ${GRAIN}
-  /** What a level wet surface at p shows, found by walking across the picture. */
-  vec4 mirrored(vec3 p, vec3 up) {
-    vec3 ray = reflect(normalize(p), up);
-    // A film of water on tarmac is not quite flat, so what is far off is drawn
-    // out toward you. That stretch is most of what makes a road look wet.
-    float jitter = grain(gl_FragCoord.xy);
-    ray = normalize(ray + up * (jitter - 0.5) * 0.05);
-    float at = 0.25 + jitter * 0.3;
-    float was = 0.0;
-    for (int i = 0; i < 34; i++) {
-      vec3 q = p + ray * at;
-      vec4 c = project * vec4(q, 1.0);
-      vec2 uv = c.xy / c.w * 0.5 + 0.5;
-      if (c.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
-      float behind = viewAt(uv).z - q.z;
-      if (behind > 0.0 && behind < 0.6 + at * 0.16) {
-        // Back up to where it went in.
-        float near = was, far = at;
-        for (int k = 0; k < 5; k++) {
-          float mid = (near + far) * 0.5;
-          vec4 m = project * vec4(p + ray * mid, 1.0);
-          uv = m.xy / m.w * 0.5 + 0.5;
-          if (viewAt(uv).z > (p + ray * mid).z) far = mid; else near = mid;
-        }
-        vec2 inset = min(uv, 1.0 - uv);
-        return vec4(min(texture2D(scene, uv).rgb, vec3(12.0)), smoothstep(0.0, 0.08, inset.x) * smoothstep(0.0, 0.04, inset.y));
-      }
-      was = at;
-      at *= 1.18;
-      at += 0.05;
-    }
-    return vec4(0.0);
-  }
   void main() {
     vec3 here = viewAt(vUv);
     float away = -here.z;
@@ -389,6 +404,7 @@ const COMBINE = /* glsl */ `
     vec2 open = vec2(0.0);
     vec3 bounced = vec3(0.0);
     vec4 air = vec4(0.0);
+    vec4 seen = vec4(0.0);
     float total = 0.0;
     for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
       vec2 at = vUv + (vec2(x, y) - 0.5) * halfTexel * 1.3;
@@ -397,20 +413,20 @@ const COMBINE = /* glsl */ `
       open += s.rg * w;
       bounced += texture2D(light, at).rgb * w;
       air += texture2D(haze, at) * w;
+      if (wet > 0.0) seen += texture2D(gloss, at) * w;
       total += w;
     }
     open /= total;
     bounced /= total;
     air /= total;
+    seen /= total;
     vec4 drawn = texture2D(scene, vUv);
     vec3 colour = drawn.rgb;
-    // The road says in its alpha how wet it is. Nothing else writes less than 1.
     float shine = clamp(1.0 - drawn.a, 0.0, 1.0);
-    if (wet > 0.0 && shine > 0.03 && away < 220.0) {
+    if (wet > 0.0 && shine > 0.03) {
       vec3 up = normalize(toView * vec3(0.0, 1.0, 0.0));
-      vec4 seen = mirrored(here, up);
-      float glance = 0.04 + 0.96 * pow(1.0 - max(dot(up, -normalize(here)), 0.0), 4.0);
-      colour = mix(colour, seen.rgb, seen.a * glance * shine);
+      float glance = (0.04 + 0.96 * pow(1.0 - max(dot(up, -normalize(here)), 0.0), 4.0)) * shine;
+      colour = colour * (1.0 - seen.a * glance) + seen.rgb * glance;
     }
     // Shade is the absence of sky light. Something lit hard by the sun barely
     // notices it.
@@ -581,11 +597,11 @@ export class Post {
   private readonly tracePass = pass(TRACE, {
     depths: { value: null }, unproject: { value: new THREE.Matrix4() }, scene: { value: null },
     project: { value: new THREE.Matrix4() }, toSun: { value: new THREE.Vector3() },
-    texel: { value: new THREE.Vector2() }, frame: { value: 0 },
+    texel: { value: new THREE.Vector2() }, frame: { value: 0 }, toView: { value: new THREE.Matrix3() }, wet: { value: 0 },
   }, true);
   private readonly settlePass = pass(SETTLE, {
     newLight: { value: null }, newShade: { value: null }, oldLight: { value: null }, oldShade: { value: null },
-    newHaze: { value: null }, oldHaze: { value: null },
+    newHaze: { value: null }, oldHaze: { value: null }, newGloss: { value: null }, oldGloss: { value: null },
     depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() }, wasProjected: { value: new THREE.Matrix4() },
     texel: { value: new THREE.Vector2() }, movers: { value: this.movers.at }, moved: { value: this.movers.moved },
     moverCount: { value: 0 },
@@ -598,9 +614,9 @@ export class Post {
     beamCount: { value: 0 }, beamAt: { value: blanks() }, beamToward: { value: blanks() }, beamTint: { value: blanks() }, beamShape: { value: blanks() },
   });
   private readonly combinePass = pass(COMBINE, {
-    scene: { value: null }, light: { value: null }, shade: { value: null }, haze: { value: null }, depths: { value: null },
+    scene: { value: null }, light: { value: null }, shade: { value: null }, haze: { value: null }, gloss: { value: null }, depths: { value: null },
     unproject: { value: new THREE.Matrix4() }, halfTexel: { value: new THREE.Vector2() },
-    project: { value: new THREE.Matrix4() }, toView: { value: new THREE.Matrix3() }, wet: { value: 0 },
+    toView: { value: new THREE.Matrix3() }, wet: { value: 0 },
   });
   private readonly blurPass = pass(BLUR, {
     picture: { value: null }, depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() },
@@ -624,9 +640,9 @@ export class Post {
     const plain = (type: THREE.TextureDataType = THREE.HalfFloatType) =>
       new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false });
     const several = (count: number) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, count });
-    this.traced = several(2);
-    this.settled = several(3);
-    this.wasSettled = several(3);
+    this.traced = several(3);
+    this.settled = several(4);
+    this.wasSettled = several(4);
     this.haze = plain();
     this.first = plain();
     this.second = plain();
@@ -717,6 +733,8 @@ export class Post {
       (trace.toSun!.value as THREE.Vector3).copy(sun.position).sub(sun.target.position)
         .transformDirection(camera.matrixWorldInverse);
       trace.frame!.value = this.frames++ % 64;
+      (trace.toView!.value as THREE.Matrix3).setFromMatrix4(camera.matrixWorldInverse);
+      trace.wet!.value = frame.wet;
       this.draw(this.tracePass, this.traced);
 
       const haze = uniformsOf(this.hazePass);
@@ -739,9 +757,9 @@ export class Post {
       this.draw(this.hazePass, this.haze);
 
       const settle = uniformsOf(this.settlePass);
-      [settle.newLight!.value, settle.newShade!.value] = this.traced.textures;
+      [settle.newLight!.value, settle.newShade!.value, settle.newGloss!.value] = this.traced.textures;
       settle.newHaze!.value = this.haze.texture;
-      [settle.oldLight!.value, settle.oldShade!.value, settle.oldHaze!.value] = this.wasSettled.textures;
+      [settle.oldLight!.value, settle.oldShade!.value, settle.oldHaze!.value, settle.oldGloss!.value] = this.wasSettled.textures;
       settle.depths!.value = depths;
       (settle.unprojectWorld!.value as THREE.Matrix4).copy(this.projected).invert();
       (settle.wasProjected!.value as THREE.Matrix4).copy(this.wasProjected);
@@ -750,10 +768,9 @@ export class Post {
 
       const combine = uniformsOf(this.combinePass);
       combine.scene!.value = this.world.texture;
-      [combine.light!.value, combine.shade!.value, combine.haze!.value] = this.settled.textures;
+      [combine.light!.value, combine.shade!.value, combine.haze!.value, combine.gloss!.value] = this.settled.textures;
       combine.depths!.value = depths;
       (combine.unproject!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
-      (combine.project!.value as THREE.Matrix4).copy(camera.projectionMatrix);
       (combine.toView!.value as THREE.Matrix3).setFromMatrix4(camera.matrixWorldInverse);
       combine.wet!.value = frame.wet;
       this.draw(this.combinePass, this.first);
