@@ -22,6 +22,10 @@ export interface SkyPreset {
   grassAccent: string;
   cloud: number;
   cloudAmount: number;
+  /** Mist lying over the ground, and the shafts the sun makes in it. */
+  mist: { density: number; lift: number; shafts: number; glow: number };
+  /** Added to the shadows and to the highlights when the picture is finished. */
+  grade: { low: [number, number, number]; high: [number, number, number] };
 }
 
 export const SKY_PRESETS: SkyPreset[] = [
@@ -41,11 +45,13 @@ export const SKY_PRESETS: SkyPreset[] = [
     ambientIntensity: 0.55,
     hemiGround: 0x5a3a2e,
     sunIntensity: 2.7,
-    exposure: 1.02,
+    exposure: 1.4,
     grass: '#6b6238',
     grassAccent: '#4f4a29',
     cloud: 0xffcfa0,
     cloudAmount: 0.45,
+    mist: { density: 0.0032, lift: 13, shafts: 0.17, glow: 0.3 },
+    grade: { low: [-0.004, 0.004, 0.018], high: [0.03, 0.012, -0.022] },
   },
   {
     key: 'highnoon',
@@ -64,11 +70,13 @@ export const SKY_PRESETS: SkyPreset[] = [
     ambientIntensity: 0.78,
     hemiGround: 0x6b4a33,
     sunIntensity: 3.1,
-    exposure: 0.98,
+    exposure: 1.62,
     grass: '#6e7540',
     grassAccent: '#555c31',
     cloud: 0xffffff,
     cloudAmount: 0.55,
+    mist: { density: 0.0011, lift: 18, shafts: 0.22, glow: 0.35 },
+    grade: { low: [-0.006, 0.002, 0.012], high: [0.012, 0.006, -0.008] },
   },
   {
     key: 'duskrun',
@@ -91,11 +99,13 @@ export const SKY_PRESETS: SkyPreset[] = [
     ambientIntensity: 0.62,
     hemiGround: 0x3d2a34,
     sunIntensity: 2.5,
-    exposure: 1.06,
+    exposure: 1.5,
     grass: '#5a5236',
     grassAccent: '#423c28',
     cloud: 0xa886b4,
     cloudAmount: 0.5,
+    mist: { density: 0.0036, lift: 10, shafts: 0.17, glow: 0.32 },
+    grade: { low: [0.0, -0.004, 0.026], high: [0.034, 0.01, -0.02] },
   },
 ];
 

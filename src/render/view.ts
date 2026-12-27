@@ -2,10 +2,6 @@
 // every frame. The sim never knows this file exists.
 
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 import type { World } from '../sim/world';
 import type { Car, Racer, RacerInput, SimEvent } from '../sim/types';
@@ -34,6 +30,7 @@ import { buildGround } from './ground';
 import { GrassField } from './grass';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
+import { Post } from './post';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
@@ -145,8 +142,7 @@ export class GameView {
    */
   private fovScale = 1;
 
-  private composer!: EffectComposer;
-  private bloom!: UnrealBloomPass;
+  private post!: Post;
   /** How far scenery is worth drawing, set from the preset's fog density. */
   private cullRadius = 2000;
   private readonly canvas: HTMLCanvasElement;
@@ -329,11 +325,7 @@ export class GameView {
       console.warn('[motorush] environment map unavailable', err);
     }
 
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.52, 0.5, 0.86);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    this.post = new Post(this.renderer, p);
   }
 
   /** Build everything that depends on the current track. */
@@ -418,6 +410,7 @@ export class GameView {
       this.sun.intensity = this.preset.sunIntensity;
       this.hemi.color.set(this.preset.ambient);
       this.hemi.groundColor.set(this.preset.hemiGround);
+      this.post.setSky(this.preset);
       this.renderer.toneMappingExposure = this.preset.exposure;
     }
     this.shake.reset();
@@ -517,7 +510,8 @@ export class GameView {
     this.renderer.shadowMap.enabled = high;
     this.sun.castShadow = high;
     this.sun.shadow.mapSize.set(SHADOW.size, SHADOW.size);
-    this.bloom.enabled = high;
+    this.post.bloom.enabled = high;
+    this.post.setFull(high);
     this.water?.setMirror(high);
     this.grass?.setShare(high ? fullGrass() : LOW_GRASS);
     this.scene.traverse((o) => {
@@ -629,7 +623,17 @@ export class GameView {
 
     const start = performance.now();
     this.water?.reflect(this.renderer, this.scene, this.camera);
-    this.composer.render();
+    const rider = this.world.localRacer;
+    this.listMovers();
+    this.post.render({
+      scene: this.scene,
+      camera: this.camera,
+      sun: this.sun,
+      dt,
+      time: this.time,
+      floor: this.world.track.sampleAt(rider.s, this.tmpSample).y,
+      rush: clamp(rider.speed / BIKE.maxSpeed, 0, 1),
+    });
     this.monitorPerformance(performance.now() - start + dt * 1000);
   }
 
@@ -1183,6 +1187,19 @@ export class GameView {
     this.sun.target.updateMatrixWorld();
   }
 
+  /** Tell the blur about everything that is moving on its own account. */
+  private listMovers(): void {
+    const { movers } = this.post;
+    movers.begin();
+    for (const [id, bike] of this.bikeRigs) {
+      if (bike.root.visible) movers.add(id, this.tmpVec.copy(bike.root.position).setY(bike.root.position.y + 0.95), 1.5);
+    }
+    for (const [id, car] of this.carRigs) {
+      if (car.root.visible) movers.add(10_000 + id, this.tmpVec.copy(car.root.position).setY(car.root.position.y + 1.2), 3);
+    }
+    movers.end();
+  }
+
   // ------------------------------------------------------------------ misc
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth;
@@ -1191,8 +1208,8 @@ export class GameView {
     this.fovScale = fovScaleFor(this.camera.aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
-    this.bloom.setSize(w, h);
+    const ratio = this.renderer.getPixelRatio();
+    this.post.setSize(Math.floor(w * ratio), Math.floor(h * ratio));
   }
 
   dispose(): void {
@@ -1212,7 +1229,7 @@ export class GameView {
       colour.dispose();
       facing.dispose();
     }
-    this.composer.dispose();
+    this.post.dispose();
     disposeBikeGeometry();
     disposeCarGeometry();
     this.renderer.dispose();
