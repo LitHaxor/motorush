@@ -308,7 +308,7 @@ export class GameAudio {
     // In quick, or the push comes before the noise of it. Out quicker.
     const ease = lit ? 0.05 : 0.03;
     this.hiss?.gain.setTargetAtTime(lit ? 0.11 : 0, now, ease);
-    this.roar?.gain.setTargetAtTime(lit ? 0.62 : 0, now, ease);
+    this.roar?.gain.setTargetAtTime(lit ? 0.5 : 0, now, ease);
     // Wandering a little. Held perfectly steady it is a radio off its station.
     if (lit) this.hissFilter?.frequency.setTargetAtTime(2900 + Math.random() * 900, now, 0.08);
     if (this.burning && !lit) {
