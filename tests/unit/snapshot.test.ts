@@ -434,12 +434,26 @@ describe('a buffer between two races', () => {
     buffer.push(frame(1, 106, [racer(0)]), 1000);
     expect(buffer.size).toBe(1);
 
-    buffer.clear();
+    buffer.clear(1000);
 
     // Nothing held, and nothing to draw until the new race starts talking.
     expect(buffer.size).toBe(0);
     expect(buffer.sample(1000)).toBeNull();
-    expect(buffer.ageMs(1000)).toBe(Infinity);
+  });
+
+  it('counts the wait for the first frame from the start of the race', () => {
+    // It counted from the beginning of time, so the first thing every guest saw
+    // of every race was a panel telling them the connection had been lost.
+    const buffer = new SnapshotBuffer(0.1);
+    buffer.push(frame(1, 106, [racer(0)]), 1000);
+    buffer.clear(60_000);
+    expect(buffer.ageMs(60_000)).toBe(0);
+    // Real silence still adds up, so a link that never opened is still found out.
+    expect(buffer.ageMs(72_001)).toBe(12_001);
+    // The frame clock can read a little earlier than the one the race was built by.
+    expect(buffer.ageMs(59_990)).toBe(0);
+    buffer.push(frame(2, 0.1, [racer(0)]), 60_300);
+    expect(buffer.ageMs(60_350)).toBe(50);
   });
 
   it('still refuses a frame it has already seen', () => {
@@ -447,7 +461,7 @@ describe('a buffer between two races', () => {
     // let a frame that really is stale walk back in as if it were new.
     const buffer = new SnapshotBuffer(0.1);
     buffer.push(frame(7, 106, [racer(0, { s: 4628 })]), 1000);
-    buffer.clear();
+    buffer.clear(1005);
     buffer.push(frame(7, 106, [racer(0, { s: 4628 })]), 1010);
     expect(buffer.size).toBe(0);
 

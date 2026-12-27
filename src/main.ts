@@ -961,21 +961,24 @@ class Game {
       if (sent) this.pendingSwings.length = 0;
     }
 
-    // How long since the host last said anything. Infinity before the first
-    // frame, which is the case that matters most: a link that never opened.
+    // How long since the host last said anything, counted from the start of the
+    // race until it has: a link that never opened is noticed like any other.
     const silentMs = online.snapshotAgeMs(nowMs);
     const live = silentMs < GUEST_HOLD_MS;
-    this.setLocalControl(!live);
+    // It is still building the race, or its first word is on the way.
+    const waiting = online.buffered() === 0;
+    this.setLocalControl(!live && !waiting);
     // While frames are arriving, the other bikes are drawn rather than ridden.
     // The moment they stop, the AI picks them up again - see `fieldFrozen`.
     this.world.fieldFrozen = live;
 
     // A decision is on screen. Hold the world exactly where it is rather than
     // riding on unsteered behind the panel - the controls are underneath it -
-    // while still listening, because the host may yet come back.
-    if (this.linkTrouble) {
+    // while still listening, because the host may yet come back. Nor do we start
+    // without it: the lights are the host's, and ours would have to be put back.
+    if (this.linkTrouble || waiting) {
       this.accumulator = 0;
-      if (live) this.clearLinkTrouble();
+      if (live && !waiting) this.clearLinkTrouble();
       else this.judgeLink(silentMs, nowMs);
       return;
     }

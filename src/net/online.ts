@@ -198,7 +198,10 @@ export interface OnlineRace {
   ping(nowMs: number): number | null;
   /** One word for the state of the link this browser depends on. */
   quality(nowMs: number): LinkQuality;
-  /** Guest only: how long since a snapshot landed. Infinity before the first. */
+  /**
+   * Guest only: how long since a snapshot landed, or since the race began if
+   * none has yet. Infinity before there has been a race.
+   */
   snapshotAgeMs(nowMs: number): number;
   /**
    * Host only: punches thrown by remote riders since the last call.
@@ -455,7 +458,7 @@ export async function goOnline(
 
     buffered: () => (handle.isHost ? 0 : buffer.size),
 
-    resetStream: () => buffer.clear(),
+    resetStream: () => buffer.clear(now()),
 
     tick(nowMs) {
       // Both ends ping, so both ends have their own measurement rather than

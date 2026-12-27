@@ -94,6 +94,8 @@ export class TwoMachines {
         t: 'input', seq: ++this.seq, input, claim: { s, lateral, speed, lean, state, riderPhase },
       }));
     }
+    // The lights are the host's, so nothing moves until it has said something.
+    if (buffer.size === 0) return;
     const live = buffer.ageMs(now) < 600;
     guest.fieldFrozen = live;
     guest.step(STEP, input);

@@ -438,6 +438,8 @@ export class SnapshotBuffer {
   private held: Held[] = [];
   private lastSeq = -1;
   private lastArrivalMs: number | null = null;
+  /** When we began waiting for a race's first frame. Null if we never have. */
+  private waitingSinceMs: number | null = null;
   /** Smoothed spread of arrival times, in seconds. */
   private arrivalJitter = 0;
   private adaptiveDelay: number;
@@ -475,11 +477,16 @@ export class SnapshotBuffer {
     return this.adaptiveDelay;
   }
 
-  /** Milliseconds since the last frame landed. Infinity before the first. */
+  /**
+   * How long the host has been quiet, in milliseconds: since its last frame, or
+   * since the race began if it has yet to send one. Infinity if there is no race.
+   *
+   * Nobody's first frame can be there before they are. Calling that a silence
+   * without end put CONNECTION LOST up at the start of every guest's race.
+   */
   ageMs(localNowMs: number): number {
-    const newest = this.held.at(-1);
-    if (!newest) return Infinity;
-    return Math.max(0, localNowMs - newest.localAtMs);
+    const since = this.held.at(-1)?.localAtMs ?? this.waitingSinceMs;
+    return since === null ? Infinity : Math.max(0, localNowMs - since);
   }
 
   /**
@@ -492,9 +499,10 @@ export class SnapshotBuffer {
    * previous race's clock, which reads minutes ahead of the one starting, and
    * a buffer is drained by comparing those clocks.
    */
-  clear(): void {
+  clear(localNowMs: number): void {
     this.held = [];
     this.lastArrivalMs = null;
+    this.waitingSinceMs = localNowMs;
   }
 
   /** Take a frame. Out-of-order and duplicate frames are dropped. */
