@@ -53,6 +53,23 @@ describe('paddies', () => {
     }
   });
 
+  it('hold their water, with a bed under it from one end of each field to the other', () => {
+    // Level water needs level land. Left to follow the road uphill, the land comes
+    // up through the top end of every field.
+    for (const { seed, track, ground } of built) {
+      for (const { from, to } of ground.paddies[0].fields) {
+        for (let s = from; s <= to; s += 3) {
+          for (const side of [-1, 1]) {
+            const lateral = side * (middle(0) + track.medianAt(s));
+            const under = ground.waterAt(s, lateral) - track.sampleAt(s).y - ground.heightAt(s, lateral);
+            expect(under, `${seed} at ${s} m`).toBeGreaterThan(0);
+            expect(under, `${seed} at ${s} m`).toBeLessThan(0.5);
+          }
+        }
+      }
+    }
+  });
+
   it('lie in the land, with the verge still meeting the road', () => {
     for (const { track, ground } of built) {
       for (const { from, to } of ground.paddies[0].fields) {
@@ -91,7 +108,9 @@ describe('paddies', () => {
       for (let i = 1; i < paddy.fields.length; i++) {
         const [before, after] = [paddy.fields[i - 1], paddy.fields[i]];
         const s = (before.to + after.from) / 2;
-        const p = track.toWorld(s, PADDY.near + PADDY.wide + track.medianAt(s));
+        // At the near end of the one across, which has nothing to do with the
+        // long ones that run beside the road.
+        const p = track.toWorld(s, PADDY.near + track.medianAt(s));
         let top = -Infinity;
         let foot = Infinity;
         for (let k = 0; k < at.count; k++) {

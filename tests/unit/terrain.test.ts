@@ -71,11 +71,11 @@ describe('terrain', () => {
 describe('the ground round a corner', () => {
   // Lines square to the road all cross on the inside of a bend, and the fields
   // beside the road before it are the fields beside the road after it.
-  const landscape = (kind: BiomeKind, radius: number) => {
+  const landscape = (kind: BiomeKind, radius: number, relief: Relief | null = BUMPS) => {
     const biomes = all(kind);
     const features = [corner(1500, radius, 1), corner(2000, radius, -1), corner(2300, radius, -1)];
     const track = new Track({ seed: 12, length: 3600, biomes, features });
-    return { track, ground: buildGround(track, biomes, BUMPS) };
+    return { track, ground: buildGround(track, biomes, relief) };
   };
 
   it('is never folded over', () => {
@@ -153,6 +153,25 @@ describe('the ground round a corner', () => {
         }
       }
     }
+  });
+
+  it('keeps the bumps of a cliff off the line where two legs of it meet', () => {
+    // Each leg lifts the rock by its own bit of the photograph, two or three metres
+    // of it, and neither knows how far the other did.
+    const [bumpy, smooth] = [BUMPS, null].map((relief) => landscape('mountain', 24, relief).ground.chunks);
+    let [out, edge] = [0, 0];
+    bumpy.forEach(({ geometry, rows, cols, fromS, step, laterals }, n) => {
+      const [at, was] = [geometry, smooth[n].geometry].map((g) => g.getAttribute('position'));
+      for (let i = 0; i < rows * cols; i++) {
+        const s = fromS + Math.floor(i / cols) * step;
+        const left = laterals(s, cols - 1) - laterals(s, i % cols);
+        const moved = Math.abs(at.getY(i) - was.getY(i));
+        if (left > 8) out = Math.max(out, moved);
+        else if (left < 1) edge = Math.max(edge, moved);
+      }
+    });
+    expect(out).toBeGreaterThan(3);
+    expect(edge).toBeLessThan(0.6);
   });
 
   it('never rises through any part of the road', () => {
