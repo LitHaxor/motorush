@@ -14,8 +14,6 @@ export const GLOWS = 28;
 const REACH = 230;
 /** And beyond this from the lamp there is nothing left of it. */
 const SPREAD = 26;
-/** The eye may have moved on a little since they were put in order. */
-const SLACK = 4;
 
 export interface Glow {
   at: THREE.Vector3;
@@ -37,20 +35,14 @@ uniform vec4 glowAt[${GLOWS}];
 uniform vec3 glowTint[${GLOWS}];
 vec3 lampGlow(vec3 at, vec3 facing) {
   vec3 sum = vec3(0.0);
-  // They come nearest the eye first, each with how far off that is, so most of them
-  // can be told to be too near or too far to reach here without working anything out.
-  float mine = distance(at.xz, cameraPosition.xz);
   for (int i = 0; i < glowCount; i++) {
-    float gap = abs(glowAt[i].w);
-    if (gap > mine + ${(SPREAD + SLACK).toFixed(1)}) break;
-    if (gap < mine - ${(SPREAD + SLACK).toFixed(1)}) continue;
     vec3 to = glowAt[i].xyz - at;
     float far = dot(to, to);
     if (far > ${(SPREAD * SPREAD).toFixed(1)}) continue;
     float each = inversesqrt(far + 0.01);
     float fall = 1.0 - far / ${(SPREAD * SPREAD).toFixed(1)};
     float turned = max(0.0, dot(to, facing) * each) * 0.88 + 0.12;
-    float under = mix(1.0, smoothstep(0.12, 0.62, to.y * each), step(0.0, glowAt[i].w));
+    float under = mix(1.0, smoothstep(0.12, 0.62, to.y * each), glowAt[i].w);
     sum += glowTint[i] * (turned * under * fall * fall / (far + 2.0));
   }
   return sum;
@@ -112,9 +104,7 @@ export class GlowField {
       let left = 1;
       for (const light of lit) if (light.position.equals(glow.at)) left = 1 - Math.min(1, light.intensity / Math.max(1, full * night));
       const fade = Math.min(1, (edge - gaps[i]!) / (edge * 0.25));
-      // How far off it is, and in the sign of that whether it only shines down.
-      const off = Math.max(0.001, gaps[i]!);
-      uniforms.glowAt.value[i]!.set(glow.at.x, glow.at.y, glow.at.z, glow.down ? off : -off);
+      uniforms.glowAt.value[i]!.set(glow.at.x, glow.at.y, glow.at.z, glow.down ? 1 : 0);
       uniforms.glowTint.value[i]!.copy(glow.tint).multiplyScalar(night * left * fade);
     }
     uniforms.glowCount.value = count;
