@@ -19,6 +19,19 @@ describe('giving up on the full picture', () => {
     }
   });
 
+  it('is not decided by a slow load, or by a clock that ran backwards after one', () => {
+    const watch = new Struggling();
+    // The first frame after a long load is stamped from before it began.
+    expect(watch.frame(-14000)).toBe(false);
+    expect(after(1000 / 60, 60, watch)).toBeNull();
+    // Loading, menus and results are not riding, and whatever they took is forgotten.
+    for (let i = 0; i < 40; i++) {
+      expect(after(250, 12, watch)).toBeNull();
+      watch.rest();
+    }
+    expect(after(1000 / 60, 600, watch)).toBeNull();
+  });
+
   it('happens to one that cannot be ridden on at all', () => {
     const frames = after(1000 / 14, 2000)!;
     expect(frames).not.toBeNull();

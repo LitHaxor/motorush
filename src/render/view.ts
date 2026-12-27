@@ -245,6 +245,8 @@ export class GameView {
   private quality: QualityLevel = 'high';
   private autoQuality: boolean;
   private readonly struggling = new Struggling();
+  /** Whether somebody is racing on what is drawn. Loading and menus are not judged. */
+  riding = false;
 
   private textures!: GroundTextures;
   /** Photographed building fronts, or an empty set if they did not load. */
@@ -641,7 +643,12 @@ export class GameView {
   }
 
   private monitorPerformance(dtMs: number): void {
-    if (!this.autoQuality || this.quality === 'low' || !this.struggling.frame(dtMs)) return;
+    if (!this.autoQuality || this.quality === 'low') return;
+    if (!this.riding) {
+      this.struggling.rest();
+      return;
+    }
+    if (!this.struggling.frame(dtMs)) return;
     console.info('[motorush] dropping to low quality: this machine cannot draw the full picture');
     this.quality = 'low';
     this.applyQuality();

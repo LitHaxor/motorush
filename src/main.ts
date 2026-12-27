@@ -3,6 +3,7 @@
 
 import './style.css';
 
+import { clamp } from './sim/mathx';
 import { World } from './sim/world';
 import type { Bang } from './render/exhaust';
 import { GameView } from './render/view';
@@ -742,7 +743,9 @@ class Game {
   // ------------------------------------------------------------------- loop
   private readonly frame = (now: number): void => {
     this.rafId = requestAnimationFrame(this.frame);
-    const dt = Math.min((now - this.lastFrame) / 1000, 0.25);
+    // `now` is when the frame was asked for. After a long load that is before the
+    // clock was last read, by as long as the load took.
+    const dt = clamp((now - this.lastFrame) / 1000, 0, 0.25);
     this.lastFrame = now;
 
     const input = this.input.sample();
@@ -770,6 +773,7 @@ class Game {
         this.world.step(dt, NEUTRAL);
       }
 
+      if (this.view) this.view.riding = this.mode === 'racing';
       if (this.mode !== 'paused') {
         this.view?.render(dt, input);
       }

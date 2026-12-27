@@ -13,8 +13,15 @@ export class Struggling {
   private usual = 1000 / 60;
   private slow = 0;
 
+  /** Forget everything: nobody is riding, so how long a frame takes says nothing. */
+  rest(): void {
+    this.usual = 1000 / 60;
+    this.slow = 0;
+  }
+
   /** True once, on the frame it is time to give up. */
   frame(ms: number): boolean {
+    if (!(ms > 0)) return false;
     // One long frame is a hitch, and says nothing about the next.
     this.usual += (Math.min(ms, 120) - this.usual) * 0.06;
     this.slow = this.usual > HOPELESS ? this.slow + ms / 1000 : Math.max(0, this.slow - ms / 250);
