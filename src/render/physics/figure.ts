@@ -6,13 +6,40 @@
 
 import * as THREE from 'three';
 import { BONES, J, makeSkeleton, type Skeleton } from '../rider';
+import { standing } from '../riderbody';
 import { clamp, lerp } from '../../sim/mathx';
 
-const THIGH = 0.43;
-const SHIN = 0.42;
-const UPPER_ARM = 0.28;
-const FOREARM = 0.26;
-const ANKLE = 0.09;
+/** How somebody is put together, off where their joints are when they stand up straight. */
+export interface Frame {
+  /** From the hips up to each part of the trunk, and from the neck to the head. */
+  chest: THREE.Vector3;
+  neck: THREE.Vector3;
+  head: THREE.Vector3;
+  /** Those on the right, from the hips; the left is the same the other way round. */
+  shoulder: THREE.Vector3;
+  hip: THREE.Vector3;
+  upperArm: number;
+  forearm: number;
+  thigh: number;
+  shin: number;
+  /** How tall they are, next to a rider. */
+  scale: number;
+}
+
+export function frameOf(stood: Skeleton, scale = 1): Frame {
+  const from = (a: number, b: number): THREE.Vector3 => stood[b].clone().sub(stood[a]);
+  return {
+    chest: from(J.pelvis, J.chest), neck: from(J.pelvis, J.neck), head: from(J.neck, J.head),
+    shoulder: from(J.pelvis, J.shoulderR), hip: from(J.pelvis, J.hipR),
+    upperArm: from(J.shoulderR, J.elbowR).length(), forearm: from(J.elbowR, J.handR).length(),
+    thigh: from(J.hipR, J.kneeR).length(), shin: from(J.kneeR, J.footR).length(),
+    scale,
+  };
+}
+
+export const RIDER = frameOf(standing());
+/** The ankle joint, off the floor. */
+const ANKLE = 0.11;
 
 type Triple = [number, number, number];
 
@@ -31,15 +58,15 @@ export interface Stance {
 }
 
 export const STANDING: Stance = {
-  hips: [0, 0.92, 0], lean: 0.06, tilt: 0, look: 0,
+  hips: [0, 0.965, 0], lean: 0.06, tilt: 0, look: 0,
   footL: [-0.13, ANKLE, 0.02], footR: [0.13, ANKLE, -0.03],
-  handL: [-0.29, 0.86, -0.06], handR: [0.29, 0.86, -0.06],
+  handL: [-0.3, 0.82, -0.06], handR: [0.3, 0.82, -0.06],
 };
 
 /** Hands and one knee on the ground, about to push up. */
 export const KNEELING: Stance = {
   hips: [0, 0.5, 0.1], lean: 0.95, tilt: 0.05, look: 0.45,
-  footL: [-0.16, ANKLE, -0.2], footR: [0.14, 0.1, 0.52],
+  footL: [-0.16, ANKLE, -0.2], footR: [0.14, 0.12, 0.52],
   handL: [-0.2, 0.5, -0.36], handR: [0.27, 0.07, -0.42],
 };
 
@@ -90,12 +117,12 @@ export function running(phase: number, speed: number): Stance {
   const hand = (side: number): Triple => {
     const forward = swing * side;
     return [
-      side * lerp(0.28, 0.2, pace) , lerp(0.88, 1.08, pace) + Math.max(0, forward) * 0.2 * pace,
+      side * lerp(0.28, 0.2, pace), lerp(0.84, 1.08, pace) + Math.max(0, forward) * 0.2 * pace,
       -0.12 * pace - forward * lerp(0.16, 0.34, pace),
     ];
   };
   return {
-    hips: [0, lerp(0.91, 0.86, pace) + Math.cos(phase * Math.PI * 4) * lerp(0.012, 0.035, pace), 0],
+    hips: [0, lerp(0.95, 0.9, pace) + Math.cos(phase * Math.PI * 4) * lerp(0.012, 0.035, pace), 0],
     lean: lerp(0.07, 0.3, pace),
     tilt: 0,
     look: 0.1 * pace,
@@ -107,7 +134,6 @@ export function running(phase: number, speed: number): Stance {
   };
 }
 
-const root = new THREE.Vector3();
 const goal = new THREE.Vector3();
 const away = new THREE.Vector3();
 const bend = new THREE.Vector3();
@@ -135,30 +161,28 @@ export function reach(
 const KNEE = new THREE.Vector3(0, 0.15, -1);
 const ELBOW_L = new THREE.Vector3(-0.45, -0.3, 0.9);
 const ELBOW_R = new THREE.Vector3(0.45, -0.3, 0.9);
-const spine = new THREE.Vector3();
-const neckLine = new THREE.Vector3();
-const across = new THREE.Vector3();
+const bent = new THREE.Quaternion();
+const level = new THREE.Quaternion();
+const fold = new THREE.Euler();
 
-export function poseStance(out: Skeleton, st: Stance): Skeleton {
-  const hips = out[J.pelvis].set(...st.hips);
-  spine.set(Math.sin(st.tilt), Math.cos(st.lean) * Math.cos(st.tilt), -Math.sin(st.lean)).normalize();
-  across.set(Math.cos(st.tilt), -Math.sin(st.tilt), 0);
-  out[J.chest].copy(hips).addScaledVector(spine, 0.4);
-  out[J.neck].copy(hips).addScaledVector(spine, 0.545);
-  neckLine.set(spine.x, Math.cos(st.lean - st.look), -Math.sin(st.lean - st.look) - 0.12).normalize();
-  out[J.head].copy(out[J.neck]).addScaledVector(neckLine, 0.13);
+export function poseStance(out: Skeleton, st: Stance, f: Frame = RIDER): Skeleton {
+  const hips = out[J.pelvis].set(...st.hips).multiplyScalar(f.scale);
+  bent.setFromEuler(fold.set(-st.lean, 0, -st.tilt));
+  level.setFromEuler(fold.set(0, 0, -st.tilt));
+  out[J.chest].copy(f.chest).applyQuaternion(bent).add(hips);
+  out[J.neck].copy(f.neck).applyQuaternion(bent).add(hips);
+  arc.setFromEuler(fold.set(st.look - st.lean, 0, -st.tilt));
+  out[J.head].copy(f.head).applyQuaternion(arc).add(out[J.neck]);
   for (const [side, shoulder, elbow, hand, hip, knee, foot] of [
     [-1, J.shoulderL, J.elbowL, J.handL, J.hipL, J.kneeL, J.footL],
     [1, J.shoulderR, J.elbowR, J.handR, J.hipR, J.kneeR, J.footR],
   ] as const) {
-    root.copy(hips).addScaledVector(spine, 0.485).addScaledVector(across, side * 0.19);
-    out[shoulder].copy(root);
-    goal.set(...(side < 0 ? st.handL : st.handR));
-    reach(root, goal, UPPER_ARM, FOREARM, side < 0 ? ELBOW_L : ELBOW_R, out[elbow], out[hand]);
-    root.copy(hips).addScaledVector(across, side * 0.115).addScaledVector(spine, -0.03);
-    out[hip].copy(root);
-    goal.set(...(side < 0 ? st.footL : st.footR));
-    reach(root, goal, THIGH, SHIN, KNEE, out[knee], out[foot]);
+    out[shoulder].copy(f.shoulder).setX(f.shoulder.x * side).applyQuaternion(bent).add(hips);
+    goal.set(...(side < 0 ? st.handL : st.handR)).multiplyScalar(f.scale);
+    reach(out[shoulder], goal, f.upperArm, f.forearm, side < 0 ? ELBOW_L : ELBOW_R, out[elbow], out[hand]);
+    out[hip].copy(f.hip).setX(f.hip.x * side).applyQuaternion(level).add(hips);
+    goal.set(...(side < 0 ? st.footL : st.footR)).multiplyScalar(f.scale);
+    reach(out[hip], goal, f.thigh, f.shin, KNEE, out[knee], out[foot]);
   }
   return out;
 }

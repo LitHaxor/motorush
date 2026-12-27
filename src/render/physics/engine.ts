@@ -90,6 +90,14 @@ export interface Contact {
   fresh: boolean;
 }
 
+/** What a ray ran into first. Reused, like the contacts. */
+export interface Met {
+  /** Metres from where it started. */
+  distance: number;
+  /** Which way the surface faces. */
+  nx: number; ny: number; nz: number;
+}
+
 /** One part of a shape made of several. */
 export interface Piece {
   shape: Jolt.Shape;
@@ -259,6 +267,14 @@ export class PhysicsWorld {
   readonly q1: Jolt.Quat;
   readonly zero: Jolt.Vec3;
 
+  /** Everything a ray needs, which is a good deal. Only ever for the ground. */
+  private readonly look: {
+    ray: Jolt.RRayCast; settings: Jolt.RayCastSettings; found: Jolt.CastRayClosestHitCollisionCollector;
+    broad: Jolt.SpecifiedBroadPhaseLayerFilter; layer: Jolt.SpecifiedObjectLayerFilter;
+    body: Jolt.BodyFilter; shape: Jolt.ShapeFilter;
+  };
+  private readonly met: Met = { distance: 0, nx: 0, ny: 1, nz: 0 };
+
   private readonly shapes = new Map<string, Jolt.Shape>();
   private readonly tags: (Tag | null)[] = [null];
   private readonly freeTags: number[] = [];
@@ -277,6 +293,13 @@ export class PhysicsWorld {
     for (let l = 0; l < LAYER_COUNT; l++) {
       broad.MapObjectToBroadPhaseLayer(l, l === LAYER.ground ? still : moving);
     }
+    this.look = {
+      ray: new J.RRayCast(), settings: new J.RayCastSettings(),
+      found: new J.CastRayClosestHitCollisionCollector(),
+      broad: new J.SpecifiedBroadPhaseLayerFilter(still),
+      layer: new J.SpecifiedObjectLayerFilter(LAYER.ground),
+      body: new J.BodyFilter(), shape: new J.ShapeFilter(),
+    };
     J.destroy(still);
     J.destroy(moving);
 
@@ -393,6 +416,42 @@ export class PhysicsWorld {
   step(finely = true): void {
     this.touching = 0;
     this.jolt.Step(STEP, finely ? 2 : 1);
+  }
+
+  /**
+   * Clear up after bodies that have been taken away. A step does this anyway;
+   * but nothing is stepped while nobody is down, and the road goes by all the
+   * same, until there is no room left and the whole module gives up.
+   */
+  tidy(): void {
+    this.system.OptimizeBroadPhase();
+  }
+
+  /**
+   * Look along a line for the ground, or anything standing on it. Null if there
+   * is nothing there, or if it starts inside something and so cannot say.
+   */
+  ray(x: number, y: number, z: number, dx: number, dy: number, dz: number): Met | null {
+    const { ray, settings, found, broad, layer, body, shape } = this.look;
+    this.r1.Set(x, y, z);
+    ray.mOrigin = this.r1;
+    this.v1.Set(dx, dy, dz);
+    ray.mDirection = this.v1;
+    found.Reset();
+    this.system.GetNarrowPhaseQuery().CastRay(ray, settings, found, broad, layer, body, shape);
+    if (!found.HadHit()) return null;
+    const hit = found.mHit;
+    const far = hit.mFraction;
+    if (far <= 0) return null;
+    const on = this.system.GetBodyLockInterfaceNoLock().TryGetBody(hit.mBodyID);
+    this.r1.Set(x + dx * far, y + dy * far, z + dz * far);
+    const n = on.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, this.r1);
+    const { met } = this;
+    met.nx = n.GetX();
+    met.ny = n.GetY();
+    met.nz = n.GetZ();
+    met.distance = far * Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return met;
   }
 
   // ---------------------------------------------------------------- shapes
@@ -560,6 +619,7 @@ export class PhysicsWorld {
     for (const shape of this.shapes.values()) shape.Release();
     this.shapes.clear();
     const { J } = this;
+    for (const o of Object.values(this.look)) J.destroy(o);
     J.destroy(this.listener);
     J.destroy(this.jolt);
     J.destroy(this.v1);

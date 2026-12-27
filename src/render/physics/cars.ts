@@ -12,7 +12,7 @@ import type { CarRig } from '../carmesh';
 import { GRAVITY } from './bodies';
 import type { Bits } from './bits';
 import { LAYER, STEP, type Contact, type PhysicsWorld, type Solid, type Tag } from './engine';
-import { locate, type Lie, type Spot } from './place';
+import { pitchAt, type Lie } from './place';
 import { lean } from './steer';
 
 /** Kilograms, by how big a thing it is. */
@@ -48,7 +48,9 @@ const homeTurn = new THREE.Quaternion();
 const q = new THREE.Quaternion();
 const spin = new THREE.Vector3();
 const accel = new THREE.Vector3();
-const spot: Spot = { s: 0, lateral: 0 };
+const facing = new THREE.Quaternion();
+const nose = new THREE.Euler(0, 0, 0, 'YXZ');
+const sample = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
 
 /** Bodies for cars, by type, handed round as cars come and go. */
 export class Garage {
@@ -144,16 +146,24 @@ export class Shell {
 
   /** Where the simulation has it. */
   private homeward(out: THREE.Vector3, turn: THREE.Quaternion): void {
-    const p = this.lie.track.toWorld(this.car.s, this.car.lateral);
+    const { track } = this.lie;
+    const { s, lateral, dir } = this.car;
+    // Round the far side of a roundabout, if that is the way it is going.
+    const far = dir === -1 ? track.oncoming(s, lateral, sample) : null;
+    if (far) {
+      out.set(far.x, far.y, far.z);
+      turn.setFromAxisAngle(UP, far.heading);
+      return;
+    }
+    const p = track.toWorld(s, lateral, sample);
     out.set(p.x, p.y, p.z);
-    turn.setFromAxisAngle(UP, p.heading + (this.car.dir === 1 ? 0 : Math.PI));
+    turn.setFromEuler(nose.set(pitchAt(track, s) * dir, p.heading + (dir === 1 ? 0 : Math.PI), 0));
   }
 
   /** The way it is really going, in the world. */
   private driven(out: THREE.Vector3): THREE.Vector3 {
-    const h = this.lie.track.headingAt(this.car.s);
-    const speed = this.car.speed * this.car.dir;
-    return out.set(-Math.sin(h) * speed, 0, -Math.cos(h) * speed);
+    this.homeward(out, facing);
+    return out.set(0, 0, -this.car.speed).applyQuaternion(facing).setY(0);
   }
 
   /** Hit, this hard, here. The physics has already bounced the other thing. */
@@ -218,8 +228,7 @@ export class Shell {
         at.set(x * width * 0.42, 0, z * length * 0.33).applyQuaternion(this.turn);
         const down = w.y + spin.z * at.x - spin.x * at.z;
         at.add(this.at);
-        locate(this.lie.track, at.x, at.z, this.car.s, spot);
-        const squash = this.lie.floorAt(spot.s, spot.lateral) + travel - at.y;
+        const squash = this.lie.floor(at, this.car.s) + travel - at.y;
         // A wheel in the air pushes nothing, and cannot pull.
         const push = clamp(
           squash * BOUNCE * BOUNCE - 2 * DAMPING * BOUNCE * down, 0, GRAVITY * 3.2,

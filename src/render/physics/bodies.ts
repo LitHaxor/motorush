@@ -2,6 +2,7 @@
 // joint goes. Numbers only - nothing in here has heard of Jolt, which is what
 // lets the tests read it.
 
+import { FRONT_AXLE, REAR_AXLE } from '../fit';
 import type { JointName } from '../rider';
 
 /**
@@ -42,13 +43,13 @@ export const PART_SPECS: Record<PartName, PartSpec> = {
   torso: { from: 'chest', to: 'neck', radius: 0.15, beyond: 0, mass: 31, parent: 'pelvis' },
   head: { from: 'neck', to: 'head', radius: 0.135, beyond: 0, mass: 6.5, parent: 'torso' },
   upperArmL: { from: 'shoulderL', to: 'elbowL', radius: 0.055, beyond: 0, mass: 2.6, parent: 'torso' },
-  forearmL: { from: 'elbowL', to: 'handL', radius: 0.05, beyond: 0.05, mass: 2.2, parent: 'upperArmL' },
+  forearmL: { from: 'elbowL', to: 'handL', radius: 0.05, beyond: 0.03, mass: 2.2, parent: 'upperArmL' },
   upperArmR: { from: 'shoulderR', to: 'elbowR', radius: 0.055, beyond: 0, mass: 2.6, parent: 'torso' },
-  forearmR: { from: 'elbowR', to: 'handR', radius: 0.05, beyond: 0.05, mass: 2.2, parent: 'upperArmR' },
+  forearmR: { from: 'elbowR', to: 'handR', radius: 0.05, beyond: 0.03, mass: 2.2, parent: 'upperArmR' },
   thighL: { from: 'hipL', to: 'kneeL', radius: 0.08, beyond: 0, mass: 8.5, parent: 'pelvis' },
-  shinL: { from: 'kneeL', to: 'footL', radius: 0.065, beyond: 0.06, mass: 5, parent: 'thighL' },
+  shinL: { from: 'kneeL', to: 'footL', radius: 0.065, beyond: 0.05, mass: 5, parent: 'thighL' },
   thighR: { from: 'hipR', to: 'kneeR', radius: 0.08, beyond: 0, mass: 8.5, parent: 'pelvis' },
-  shinR: { from: 'kneeR', to: 'footR', radius: 0.065, beyond: 0.06, mass: 5, parent: 'thighR' },
+  shinR: { from: 'kneeR', to: 'footR', radius: 0.065, beyond: 0.05, mass: 5, parent: 'thighR' },
 };
 
 /**
@@ -115,28 +116,29 @@ export interface Lump {
   at: [number, number, number];
 }
 
+export const WHEEL_RADIUS = FRONT_AXLE.y;
+
 export const BIKE_LUMPS: { boxes: Lump[]; wheels: Lump[]; mass: number } = {
   mass: 185,
   boxes: [
     // Engine, frame and tank, then the nose, then the tail.
-    { size: [0.2, 0.3, 0.42], at: [0, 0.55, -0.02] },
-    { size: [0.17, 0.2, 0.26], at: [0, 0.8, -0.52] },
-    { size: [0.13, 0.1, 0.28], at: [0, 0.88, 0.58] },
+    { size: [0.165, 0.36, 0.34], at: [0, 0.6, -0.03] },
+    { size: [0.16, 0.17, 0.17], at: [0, 1.04, -0.52] },
+    { size: [0.15, 0.1, 0.38], at: [0, 0.87, 0.66] },
     // Bars and pegs stick out furthest, and are what a bike on its side is
     // really lying on.
-    { size: [0.38, 0.035, 0.05], at: [0, 0.96, -0.44] },
-    { size: [0.27, 0.03, 0.05], at: [0, 0.35, 0.16] },
+    { size: [0.345, 0.03, 0.05], at: [0, 1.15, -0.25] },
+    { size: [0.245, 0.03, 0.05], at: [0, 0.305, 0.14] },
   ],
   wheels: [
-    { size: [0.31, 0.07], at: [0, 0.31, -0.7] },
-    { size: [0.31, 0.09], at: [0, 0.31, 0.7] },
+    { size: [WHEEL_RADIUS, 0.068], at: [0, WHEEL_RADIUS, FRONT_AXLE.z] },
+    { size: [WHEEL_RADIUS, 0.068], at: [0, WHEEL_RADIUS, REAR_AXLE.z] },
   ],
 };
 
 /** Metal and plastic on tarmac: slides a long way, throwing sparks. */
 export const BIKE_FRICTION = 0.38;
 export const BIKE_RESTITUTION = 0.22;
-export const WHEEL_RADIUS = 0.31;
 
 // ------------------------------------------------------------ broken bits
 
@@ -162,11 +164,11 @@ export const BIT_SPECS: Record<BitKind, BitSpec> = {
 
 /** What comes off a motorcycle, where from, and how hard it has to be hit. */
 export const BIKE_BITS: { kind: BitKind; at: [number, number, number]; hit: number; count: number }[] = [
-  { kind: 'mirror', at: [-0.28, 1.1, -0.53], hit: 3, count: 1 },
-  { kind: 'mirror', at: [0.28, 1.1, -0.53], hit: 3, count: 1 },
-  { kind: 'indicator', at: [-0.2, 0.8, 0.72], hit: 3, count: 1 },
-  { kind: 'indicator', at: [0.2, 0.8, 0.72], hit: 4, count: 1 },
-  { kind: 'screen', at: [0, 1.02, -0.58], hit: 5, count: 5 },
-  { kind: 'fairing', at: [0.24, 0.64, -0.36], hit: 7, count: 1 },
-  { kind: 'fairing', at: [-0.24, 0.64, -0.36], hit: 12, count: 1 },
+  { kind: 'mirror', at: [-0.25, 1.33, -0.3], hit: 3, count: 1 },
+  { kind: 'mirror', at: [0.25, 1.33, -0.3], hit: 3, count: 1 },
+  { kind: 'indicator', at: [-0.14, 0.84, 0.98], hit: 3, count: 1 },
+  { kind: 'indicator', at: [0.14, 0.84, 0.98], hit: 4, count: 1 },
+  { kind: 'screen', at: [0, 1.16, -0.58], hit: 5, count: 5 },
+  { kind: 'fairing', at: [0.17, 0.6, -0.24], hit: 7, count: 1 },
+  { kind: 'fairing', at: [-0.17, 0.6, -0.24], hit: 12, count: 1 },
 ];

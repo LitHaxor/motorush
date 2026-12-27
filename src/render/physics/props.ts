@@ -51,6 +51,13 @@ const GAP: [number, number] = [38, 104];
 /** Inside edge of the clutter, out from the tarmac, and the room it has. */
 const NEAREST = 0.95;
 const FURTHEST = 3.7;
+/** Room wanted between the tarmac and the barrier, and how straight a road. */
+const ROOM = 4.2;
+const STRAIGHT = 0.02;
+/** Stay this far back from where another road comes in. */
+const MOUTH = 34;
+/** Metres of road each sort of group takes up, at most. */
+const LONG = 36;
 
 type Group = 'works' | 'bins' | 'crates' | 'bales' | 'fences' | 'cones';
 
@@ -66,6 +73,20 @@ const COUNTRY: Record<string, Group[]> = {
   village: ['bales', 'bins', 'crates', 'fences'],
 };
 
+/**
+ * Is this a bit of verge like any other? Not where it is a roundabout's kerb, or
+ * the mouth of a street, or a hard shoulder with somebody doing seventy along it;
+ * and not round a corner, where people are busy.
+ */
+function plain(track: Track, from: number, side: number): boolean {
+  for (let s = from - 4; s <= from + LONG; s += 5) {
+    if (track.ringAt(s) || track.junctionAt(s, MOUTH)) return false;
+    if (track.expresswayAt(s) > 0 || Math.abs(track.curvatureAt(s)) > STRAIGHT) return false;
+    if (track.limitAt(s, side) - track.edgeAt(s, side) < ROOM) return false;
+  }
+  return true;
+}
+
 export function placeProps(
   track: Track, biomes: readonly BiomeSegment[], seed: number, finish: number,
 ): Prop[] {
@@ -73,13 +94,14 @@ export function placeProps(
   const out: Prop[] = [];
   const put = (kind: PropKind, s: number, off: number, side: number, yaw = 0, up = 0): void => {
     const room = Math.max(NEAREST, Math.min(FURTHEST, off));
-    out.push({ id: out.length, kind, s, lateral: side * (track.edgeAt(s) + room), up, yaw });
+    out.push({ id: out.length, kind, s, lateral: side * (track.edgeAt(s, side) + room), up, yaw });
   };
 
   for (let s = FROM; s < finish - BEFORE_END; s += rng.range(GAP[0], GAP[1])) {
     const side = rng.chance(0.5) ? 1 : -1;
     const group = rng.pick(COUNTRY[biomeAt(biomes, s)] ?? COUNTRY.country);
     const off = rng.range(1.3, 3);
+    if (!plain(track, s, side)) continue;
     switch (group) {
       case 'works': {
         // A taper of cones out from the barrier, a sign to warn you of it and

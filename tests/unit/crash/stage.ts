@@ -10,6 +10,9 @@ import { J, poseRiding, restSkeleton, type RiderRig } from '../../../src/render/
 import type { Pedestrian } from '../../../src/sim/pedestrians';
 import { Crashes } from '../../../src/render/physics/crashes';
 import { poseStance, STANDING } from '../../../src/render/physics/figure';
+import { SEAT } from '../../../src/render/fit';
+import { pitchAt } from '../../../src/render/physics/place';
+import { builtAlong } from './built';
 import { startJolt } from './jolt';
 
 export const DT = 1 / 60;
@@ -24,7 +27,7 @@ export function fakeBike(): BikeRig {
     setDive() {}, contactShadows: [], brakeLight: new THREE.MeshStandardMaterial(),
     headlight: new THREE.Sprite(), lightBar: null, exhausts: [],
     lamps: { head: new THREE.Vector3(0, 0.84, -0.86), tail: new THREE.Vector3(0, 0.92, 0.88) },
-    seatOffset: new THREE.Vector3(0, 0.83, 0.3), dispose() {},
+    seatOffset: SEAT.clone(), dispose() {},
   };
 }
 
@@ -55,8 +58,9 @@ export class Stage {
     this.riders.clear();
     this.cars.clear();
     this.world = new World({ seed, difficulty: 'hard' });
+    const ground = buildGround(this.world.track, this.world.biomes, null);
     this.crashes.enter(
-      this.world, buildGround(this.world.track, this.world.biomes, null), [],
+      this.world, ground, { scenery: [], features: builtAlong(this.world.track, ground) },
       { bikes: this.bikes, riders: this.riders, cars: this.cars, people: this.people },
     );
     // The crowd as figures with joints, which is all that is asked of them.
@@ -90,7 +94,7 @@ export class Stage {
       bike.root.rotation.set(0, p.heading, 0);
       if (crashes.show(r, bike, rider, this.scene)) continue;
       bike.chassis.position.set(0, 0, 0);
-      bike.chassis.rotation.set(0, 0, 0);
+      bike.chassis.rotation.set(pitchAt(world.track, r.s), 0, 0);
       if (rider.root.parent !== bike.chassis) {
         rider.root.removeFromParent();
         bike.chassis.add(rider.root);

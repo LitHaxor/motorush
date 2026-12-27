@@ -282,7 +282,7 @@ export class Person {
    */
   launch(pose: Skeleton, velocity: THREE.Vector3, spin: THREE.Vector3): void {
     this.fit(pose);
-    const { bodies, J } = this.world;
+    const { bodies } = this.world;
     this.active = true;
     this.age = 0;
     this.comeFree(false);
@@ -302,7 +302,6 @@ export class Person {
       joint.ResetWarmStart();
       this.world.system.AddConstraint(joint);
     }
-    void J;
 
     // Carry over whatever the bones would not reach, so nothing jumps.
     this.slackLeft = 0;

@@ -14,21 +14,22 @@ import type { BikeRig } from '../bikemesh';
 import type { CarRig } from '../carmesh';
 import type { Ground } from '../ground';
 import type { ParticleField } from '../particles';
-import { makeSkeleton, restSkeleton, type RiderRig, type Skeleton } from '../rider';
+import { makeSkeleton, type RiderRig, type Skeleton } from '../rider';
+import { standing } from '../riderbody';
 import { BIKE_BITS } from './bodies';
 import { Bits } from './bits';
 import { Garage, Shell, Traffic } from './cars';
 import { Clutter, Loose, PropStore } from './clutter';
-import { Crowd } from './crowd';
+import { Crowd, type People } from './crowd';
 import { loadJolt, PhysicsWorld, STEP, type Contact, type JoltModule, type Tag } from './engine';
 import { Flinch } from './flinch';
 import { measure, Person, personFilter } from './person';
-import { Lie, type Spot } from './place';
+import { Lie, pitchAt, type Spot } from './place';
 import { placeProps } from './props';
 import { Puppet, type Faller } from './puppet';
 import { Spill, type Throw } from './spill';
 import { closeSlip, slideDistance, throwDistance, throwSpeed } from './steer';
-import { Surroundings, type Solidity } from './surroundings';
+import { Surroundings, type Drawn, type Solidity } from './surroundings';
 import { Wreck } from './wreck';
 
 /** Bikes kept ready: the whole grid, and the law. */
@@ -57,8 +58,14 @@ export interface Rigs {
   bikes: ReadonlyMap<number, BikeRig>;
   riders: ReadonlyMap<number, RiderRig>;
   cars: ReadonlyMap<number, CarRig>;
-  /** Whatever draws the people on foot. See `figureOf` for what it must have. */
-  people: ReadonlyMap<number, object>;
+  /** Whatever draws the people on foot. See `figureOf` for what it must give. */
+  people: People;
+}
+
+/** Everything beside the road that was put up, and is there to be run into. */
+export interface Standing {
+  scenery: readonly Solidity[];
+  features: readonly Drawn[];
 }
 
 /** What is remembered about each rider between frames. */
@@ -94,6 +101,9 @@ interface Impact {
   cause: 'traffic' | 'barrier' | null;
 }
 
+/** Half a motorcycle, and half of the thickest barrier there is. */
+const CLEAR = 0.52;
+
 const V = (): THREE.Vector3 => new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 const v = V();
@@ -102,6 +112,7 @@ const spin = V();
 const turn = new THREE.Quaternion();
 const forward = V();
 const right = V();
+const clear = V();
 const spot: Spot = { s: 0, lateral: 0 };
 const pose: Skeleton = makeSkeleton();
 const NO_SLIP: Readonly<Spot> = { s: 0, lateral: 0 };
@@ -131,6 +142,8 @@ export class Crashes {
   private clock = 0;
   private lastElapsed = 0;
   private busyBefore = false;
+  /** Set if the module has died under us. Nothing here may touch it again. */
+  private broken = false;
   /** Milliseconds the last frame's physics took, for the profiler. */
   cost = 0;
   /** Told when the rider on this screen runs into something loose. 0..1. */
@@ -155,7 +168,7 @@ export class Crashes {
     this.group.add(this.bits.group);
     // All made now, behind the loading screen, and never again.
     const filter = personFilter(this.world);
-    const build = measure(restSkeleton());
+    const build = measure(standing());
     const tag = (surface: Tag['surface']): Tag => ({ surface, listen: true, owner: null });
     for (let i = 0; i < MOST_BODIES; i++) {
       const body = tag('body');
@@ -177,12 +190,13 @@ export class Crashes {
   }
 
   /** A new race: a new road to land on. */
-  enter(race: World, ground: Ground, standing: readonly Solidity[], rigs: Rigs): void {
+  enter(race: World, ground: Ground, solids: Standing, rigs: Rigs): void {
     this.leave();
+    if (this.broken) return;
     this.race = race;
     this.rigs = rigs;
-    this.lie = new Lie(race.track, race.biomes, ground);
-    this.around = new Surroundings(this.world, this.lie, race.obstacles, standing);
+    this.lie = new Lie(race.track, race.biomes, ground, this.world);
+    this.around = new Surroundings(this.world, this.lie, race.obstacles, solids.scenery, solids.features);
     this.traffic = new Traffic(this.garage, this.lie, this.bits);
     this.clutter = new Clutter(
       this.store, this.lie, placeProps(race.track, race.biomes, race.seed, race.raceDistance), this.bits,
@@ -195,15 +209,22 @@ export class Crashes {
   }
 
   leave(): void {
-    for (const m of this.memory.values()) m.spill?.end();
+    if (!this.broken) {
+      for (const m of this.memory.values()) m.spill?.end();
+      this.crowd.clear();
+      this.clutter?.dispose();
+      this.around?.dispose();
+      this.traffic?.dispose();
+      this.bits.clear();
+    }
+    this.letGo();
+  }
+
+  /** Forget the race and everybody in it, without a word to Jolt. */
+  private letGo(): void {
     this.memory.clear();
     this.knocks.clear();
     this.impacts.clear();
-    this.crowd.clear();
-    this.clutter?.dispose();
-    this.around?.dispose();
-    this.traffic?.dispose();
-    this.bits.clear();
     this.race = null;
     this.lie = null;
     this.around = null;
@@ -213,6 +234,7 @@ export class Crashes {
 
   // ---------------------------------------------------------------- events
   handle(e: SimEvent): void {
+    if (!this.race) return;
     if (e.type === 'hit') {
       this.knocks.set(e.victim.id, { dir: e.dir, weapon: e.weapon, fatal: e.fatal });
       this.memory.get(e.victim.id)?.flinch.hit(e.dir, e.weapon);
@@ -221,7 +243,7 @@ export class Crashes {
       this.memory.get(e.a.id)?.flinch.jolt(-way, 1.8);
       this.memory.get(e.b.id)?.flinch.jolt(way, 1.8);
     } else if (e.type === 'scrape') {
-      const way = e.car.id < 0 ? -Math.sign(e.racer.lateral || 1)
+      const way = e.car.id < 0 ? -this.against(e.racer).way
         : Math.sign(e.racer.lateral - e.car.lateral) || 1;
       this.memory.get(e.racer.id)?.flinch.jolt(way, 2.4);
     } else if (e.type === 'pedestrianHit') {
@@ -237,8 +259,24 @@ export class Crashes {
   }
 
   // ----------------------------------------------------------------- frame
-  /** Once a frame, before anything is posed. */
+  /**
+   * Once a frame, before anything is posed. If Jolt ever gives up in the middle
+   * of a race it is over for good, but only it is: the riders are handed back,
+   * the view does its own simpler falling over, and the race goes on.
+   */
   update(dt: number): void {
+    if (this.broken) return;
+    try {
+      this.work(dt);
+    } catch (err) {
+      console.warn('[motorush] physics gave up, using the simple crashes', err);
+      this.broken = true;
+      this.group.visible = false;
+      this.letGo();
+    }
+  }
+
+  private work(dt: number): void {
     const { race, lie, around, traffic, clutter, crowd, rigs } = this;
     if (!race || !lie || !around || !traffic || !clutter || !rigs) return;
     const began = performance.now();
@@ -416,9 +454,9 @@ export class Crashes {
     for (let i = 0; i < pose.length; i++) {
       pose[i].copy(rider.skeleton[i]).applyMatrix4(rider.root.matrixWorld);
     }
-    const { body, frame } = this.kick(r, m, lie!);
-    m.spill = new Spill(lie!, person, wreck, r, m.speed);
-    m.spill.begin(pose, bike, m.speed, body, frame);
+    const { body, frame, out } = this.kick(r, m, lie!);
+    m.spill = new Spill(lie!, person, wreck, r, m.speed, out);
+    m.spill.begin(pose, bike, m.speed, body, frame, this.clearOf(r));
     m.seen.s = r.s + m.slip.s;
     m.seen.lateral = r.lateral + m.slip.lateral;
     m.seen.live = true;
@@ -435,8 +473,32 @@ export class Crashes {
     return false;
   }
 
+  /** What stops somebody going any further sideways here, and which way that is. */
+  private against(r: Racer): { kind: 'rail' | 'kerb' | 'middle' | null; way: number } {
+    const { track } = this.lie!;
+    const { s, lateral } = r;
+    if (track.medianAt(s) > 0 && Math.abs(lateral) < track.clearOfMiddle(s) + 0.6
+      && (track.barrierAt(s) || track.isBlocked(0, s))) {
+      return { kind: 'middle', way: -Math.sign(lateral || 1) };
+    }
+    const side = track.sideOf(lateral, s);
+    if (track.limitAt(s, side) - side * lateral > 1.6) return { kind: null, way: side };
+    return { kind: this.lie!.besideRail(s, lateral, 1.6) ? 'rail' : 'kerb', way: side };
+  }
+
+  /** How far, and which way, a bike here has to be moved to be out of the barrier. */
+  private clearOf(r: Racer): THREE.Vector3 {
+    const { track } = this.lie!;
+    const { kind, way } = this.against(r);
+    if (!kind || kind === 'kerb') return clear.set(0, 0, 0);
+    const line = kind === 'middle' ? track.clearOfMiddle(r.s) : track.limitAt(r.s, way);
+    const from = kind === 'middle' ? Math.abs(r.lateral) - line : line - way * r.lateral;
+    const h = track.headingAt(r.s);
+    return clear.set(Math.cos(h), 0, -Math.sin(h)).multiplyScalar(-way * Math.max(0, CLEAR - from));
+  }
+
   /** How everything is moving the instant after, by what sort of crash it was. */
-  private kick(r: Racer, m: Memory, lie: Lie): { body: Throw; frame: Throw } {
+  private kick(r: Racer, m: Memory, lie: Lie): { body: Throw; frame: Throw; out: number } {
     const h = lie.track.headingAt(r.s);
     forward.set(-Math.sin(h), 0, -Math.cos(h));
     right.set(Math.cos(h), 0, -Math.sin(h));
@@ -451,6 +513,8 @@ export class Crashes {
     // And the bike, which has further to slide and longer to do it in.
     const roll = throwSpeed(slideDistance(r.speed, 9), was);
 
+    const wall = this.against(r);
+    let out = 0;
     const body: Throw = { velocity: V(), spin: V() };
     const frame: Throw = { velocity: V(), spin: V() };
     const move = (t: Throw, along: number, side: number, up: number): void => {
@@ -471,16 +535,21 @@ export class Crashes {
       // Not at full tilt into a lorry: a car's length a frame helps nobody.
       move(frame, Math.min(was, car + 24), side * 0.3, 0.6 + pace);
       tip(frame, 2 + 2 * pace, jitter(1.6), jitter(2.4));
+    } else if (impact?.cause === 'barrier' && wall.kind === null) {
+      // Into a tree, or a boulder. You just stop.
+      move(body, go * 0.8, clamp(m.drift, -4, 4) * 0.4 + jitter(1), 2.4 + 2.2 * pace);
+      tip(body, 5.5, jitter(1.5), jitter(2));
+      move(frame, roll, 0, 0.7 + 0.9 * pace);
+      tip(frame, 0.6, jitter(2), jitter(3));
     } else if (impact?.cause === 'barrier') {
-      const out = Math.sign(r.lateral || 1);
-      const rail = Math.abs(r.lateral) > lie.railAt(r.s) - 1.6;
-      // Into a rail you go over the top of it. Into a tree you just stop.
-      const over = rail ? 2.6 + 2.8 * sev * pace : clamp(m.drift, -4, 4) * 0.4;
-      const side = rail ? out * over : over + jitter(1);
-      move(body, go * (rail ? 0.95 : 0.8), side, rail ? 3.9 + 1.4 * pace : 2.4 + 2.2 * pace);
-      tip(body, rail ? 2.5 : 5.5, side * 1.5, jitter(2));
-      move(frame, rail ? roll : was * 0.9, rail ? out * (2.5 + 2 * pace) : 0, 0.7 + 0.9 * pace);
-      tip(frame, 0.6, rail ? out * -1.2 : jitter(2), out * (1.5 + 2 * pace) + jitter(1.5));
+      // Over the top of a rail or a kerb, and the bike along it. But off a wall
+      // down the middle you come back: there are lorries on the other side.
+      out = wall.kind === 'middle' ? -wall.way : wall.way;
+      const over = wall.kind === 'middle' ? 1.2 + pace : 2.6 + 2.8 * sev * pace;
+      move(body, go * 0.95, out * over, 3.9 + 1.4 * pace);
+      tip(body, 2.5, out * over * 1.5, jitter(2));
+      move(frame, roll, wall.way * (2.5 + 2 * pace), 0.7 + 0.9 * pace);
+      tip(frame, 0.6, wall.way * -1.2, wall.way * (1.5 + 2 * pace) + jitter(1.5));
     } else if (knock && Math.random() > 0.35) {
       // Off the side they were hit toward, and the bike the other way.
       const force = knock.weapon === 'fist' ? 3 : 4.6;
@@ -496,7 +565,7 @@ export class Crashes {
       move(frame, roll, side * 1.4, 1.2 + 1.5 * pace);
       tip(frame, jitter(1), side * (3 + 3.5 * pace), side * -(1.5 + 1.5 * pace));
     }
-    return { body, frame };
+    return { body, frame, out };
   }
 
   // -------------------------------------------------------------- contacts
@@ -606,7 +675,9 @@ export class Crashes {
       m.spill.show(bike, rider, scene, null);
     } else {
       const p = track.toWorld(r.s + m.slip.s, r.lateral + m.slip.lateral);
-      m.spill.show(bike, rider, scene, { at: at.set(p.x, p.y, p.z), heading: p.heading });
+      m.spill.show(bike, rider, scene, {
+        at: at.set(p.x, p.y, p.z), heading: p.heading, pitch: pitchAt(track, r.s + m.slip.s),
+      });
     }
     bike.frontWheel.rotation.x = -r.wheelAngle - m.spill.wreck.frontAngle;
     bike.rearWheel.rotation.x = -r.wheelAngle - m.spill.wreck.rearAngle;
@@ -659,9 +730,14 @@ export class Crashes {
     bike.steering.rotation.y -= flinch.sway * 0.22;
   }
 
-  /** Draw somebody who has been knocked down. False if they are still walking about. */
+  /** Draw everybody who has been knocked down. */
+  showPeople(): void {
+    if (this.race) this.crowd.showAll();
+  }
+
+  /** Draw one of them. False if they are still walking about. */
   showPerson(id: number): boolean {
-    return this.crowd.show(id);
+    return this.race !== null && this.crowd.show(id);
   }
 
   poseCar(rig: CarRig, id: number): void {
@@ -690,6 +766,8 @@ export class Crashes {
 
   dispose(): void {
     this.leave();
+    this.group.removeFromParent();
+    if (this.broken) return;
     this.garage.dispose();
     this.store.dispose();
     this.crowd.dispose();
@@ -697,6 +775,5 @@ export class Crashes {
     for (const p of this.people) p.destroy();
     for (const w of this.wrecks) w.destroy();
     this.world.dispose();
-    this.group.removeFromParent();
   }
 }

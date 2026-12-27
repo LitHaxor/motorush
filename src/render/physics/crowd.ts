@@ -11,7 +11,9 @@ import type { Pedestrian } from '../../sim/pedestrians';
 import type { PedestrianRig } from '../scenery';
 import { J, makeSkeleton, type Skeleton } from '../rider';
 import { STEP, type PhysicsWorld } from './engine';
-import { blendPose, ease, KNEELING, mixStance, poseStance, running, STANDING, strideLength } from './figure';
+import {
+  blendPose, ease, frameOf, KNEELING, mixStance, poseStance, running, STANDING, strideLength,
+} from './figure';
 import { measure, Person, type Build } from './person';
 import { locate, type Lie, type Spot } from './place';
 import { lean } from './steer';
@@ -29,7 +31,7 @@ export interface Figure {
 }
 
 /** Where a rig made of boxes hangs its limbs. Matches createPedestrianMesh. */
-const BOX = { hips: 0.82, chest: 1.2, neck: 1.36, head: 1.46, wide: 0.11, elbow: -0.28, wrist: -0.24, knee: -0.42, ankle: -0.36 };
+const BOX = { hips: 0.82, chest: 1.2, neck: 1.36, head: 1.46, elbow: -0.28, wrist: -0.24, knee: -0.42, ankle: -0.36 };
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const a = new THREE.Vector3();
@@ -41,7 +43,7 @@ const m = new THREE.Matrix4();
 const q = new THREE.Quaternion();
 const inner = new THREE.Quaternion();
 
-/** The present crowd: a body with each limb hung off it, and each shin off that. */
+/** The plain crowd: a body with each limb hung off it, and each shin off that. */
 function boxFigure(rig: PedestrianRig): Figure {
   const limbs = [
     [rig.legL, rig.shinL, J.hipL, J.kneeL, J.footL, BOX.knee, BOX.ankle],
@@ -113,7 +115,8 @@ function jointedFigure(rig: Jointed): Figure {
 
 /** A way of throwing this one about, or null if there is not one. */
 export function figureOf(rig: object): Figure | null {
-  const r = rig as Partial<Jointed & PedestrianRig>;
+  const r = rig as Partial<Jointed & PedestrianRig & Figure>;
+  if (r.read && r.write && r.release) return r as Figure;
   if (r.root && Array.isArray(r.skeleton) && typeof r.apply === 'function') return jointedFigure(r as Jointed);
   if (r.root && r.body && r.legL && r.shinL && r.armL && r.forearmL && r.legR && r.armR) {
     return boxFigure(r as PedestrianRig);
@@ -121,26 +124,32 @@ export function figureOf(rig: object): Figure | null {
   return null;
 }
 
-/** Somebody of ordinary build, standing, for measuring a body from. */
-export function ordinaryBuild(): Build {
+/**
+ * Somebody of ordinary build, standing with their arms by their sides. Off the
+ * people in the street, who are a hand shorter than anybody in racing boots.
+ */
+function ordinary(): Skeleton {
   const s = makeSkeleton();
-  s[J.pelvis].set(0, BOX.hips, 0);
-  s[J.chest].set(0, BOX.chest, 0);
-  s[J.neck].set(0, BOX.neck, 0);
-  s[J.head].set(0, BOX.head, 0);
+  s[J.pelvis].set(0, 0.895, 0);
+  s[J.chest].set(0, 1.32, 0.02);
+  s[J.neck].set(0, 1.51, 0.012);
+  s[J.head].set(0, 1.67, -0.01);
   for (const [side, shoulder, elbow, hand, hip, knee, foot] of [
     [-1, J.shoulderL, J.elbowL, J.handL, J.hipL, J.kneeL, J.footL],
     [1, J.shoulderR, J.elbowR, J.handR, J.hipR, J.kneeR, J.footR],
   ] as const) {
-    s[shoulder].set(side * 0.27, 1.3, 0);
-    s[elbow].set(side * 0.27, 1.3 + BOX.elbow, 0);
-    s[hand].set(side * 0.27, 1.3 + BOX.elbow + BOX.wrist, 0);
-    s[hip].set(side * BOX.wide, 0.78, 0);
-    s[knee].set(side * BOX.wide, 0.78 + BOX.knee, 0);
-    s[foot].set(side * BOX.wide, 0.78 + BOX.knee + BOX.ankle, 0);
+    s[shoulder].set(side * 0.2, 1.425, 0.025);
+    s[elbow].set(side * 0.2, 1.14, 0.025);
+    s[hand].set(side * 0.2, 0.87, 0.025);
+    s[hip].set(side * 0.09, 0.895, 0);
+    s[knee].set(side * 0.1, 0.497, 0);
+    s[foot].set(side * 0.11, 0.102, 0);
   }
-  return measure(s);
+  return s;
 }
+
+export const ordinaryBuild = (): Build => measure(ordinary());
+const WALKER = frameOf(ordinary(), 0.92);
 
 // --------------------------------------------------------------- the fallen
 
@@ -197,8 +206,7 @@ class Fallen {
     if (!this.person.active) return;
     this.person.settle();
     this.person.centre(v);
-    locate(lie.track, v.x, v.z, this.ped.s, spot);
-    const floor = lie.floorAt(spot.s, spot.lateral);
+    const floor = lie.floor(v, this.ped.s);
     if (v.y < floor - 0.25) this.person.raise(floor + 0.35 - v.y);
   }
 
@@ -218,11 +226,10 @@ class Fallen {
       this.yaw = Math.atan2(-(w.x - this.feet.x), -(w.z - this.feet.z));
       this.person.stop();
     }
-    locate(lie.track, this.feet.x, this.feet.z, ped.s, spot);
-    this.feet.y = lie.floorAt(spot.s, spot.lateral);
+    this.feet.y = lie.floor(this.feet, ped.s);
     if (this.stage === 'rising') {
       this.t = Math.min(1, this.t + dt / RISE_TIME);
-      poseStance(target, mixStance(KNEELING, STANDING, ease((this.t - 0.4) / 0.6)));
+      poseStance(target, mixStance(KNEELING, STANDING, ease((this.t - 0.4) / 0.6)), WALKER);
       this.toWorld(target);
       v.subVectors(this.feet, this.fromFeet);
       for (let i = 0; i < shifted.length; i++) shifted[i].copy(this.from[i]).add(v);
@@ -240,7 +247,7 @@ class Fallen {
       this.yaw = Math.atan2(-w.x, -w.z);
     }
     this.stride += go / strideLength(pace);
-    poseStance(this.pose, running(this.stride, pace));
+    poseStance(this.pose, running(this.stride, pace), WALKER);
     this.toWorld(this.pose);
     return !flat && far < 0.12;
   }
@@ -250,6 +257,9 @@ class Fallen {
     for (const p of out) p.applyQuaternion(q).add(this.feet);
   }
 }
+
+/** Whoever draws the people on foot, asked for one of them. */
+export interface People { get(id: number): object | null | undefined }
 
 export class Crowd {
   private readonly people: Person[] = [];
@@ -280,7 +290,7 @@ export class Crowd {
 
   /** Once a frame: who has just been sent flying? */
   watch(
-    crowd: readonly Pedestrian[], rigs: ReadonlyMap<number, object>, lie: Lie, focus: number,
+    crowd: readonly Pedestrian[], rigs: People, lie: Lie, focus: number,
     ground: (s: number) => void,
   ): void {
     for (const ped of crowd) {
@@ -338,7 +348,12 @@ export class Crowd {
     }
   }
 
-  /** Draw them if they are ours to draw. */
+  /** Draw everybody who is ours to draw. */
+  showAll(): void {
+    for (const f of this.fallen.values()) f.figure.write(f.pose);
+  }
+
+  /** Draw this one, if they are ours. */
   show(id: number): boolean {
     const f = this.fallen.get(id);
     if (!f) return false;

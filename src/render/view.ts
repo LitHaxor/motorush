@@ -35,6 +35,7 @@ import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
 import { Exhausts } from './exhaust';
 import { Crashes } from './physics/crashes';
+import { pitchAt } from './physics/place';
 import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
@@ -485,8 +486,9 @@ export class GameView {
       if (this.crowd) lit.push(this.crowd.group);
       lampsOnto(lit, this.scenery.towns.glow);
     }
-    this.crashes?.enter(world, ground, this.scenery.solids, {
-      bikes: this.bikeRigs, riders: this.riderRigs, cars: this.carRigs, people: this.pedRigs,
+    this.crashes?.enter(world, ground, { scenery: this.scenery.solids, features: this.features.solids }, {
+      bikes: this.bikeRigs, riders: this.riderRigs, cars: this.carRigs,
+      people: this.crowd ? { get: (id) => this.crowd?.figure(id) } : this.pedRigs,
     });
 
     this.camLateral = world.localRacer.lateral;
@@ -941,7 +943,7 @@ export class GameView {
       for (const blob of bike.contactShadows) blob.visible = true;
       bike.chassis.position.set(0, 0, 0);
       bike.chassis.quaternion.identity();
-      bike.chassis.rotation.x = this.pitchAt(r.s);
+      bike.chassis.rotation.x = pitchAt(this.world.track, r.s);
       bike.chassis.rotation.y = 0;
       // Lean: positive lean tips to the rider's right, which is -Z rotation.
       const wobble = barWobble(
@@ -1178,25 +1180,19 @@ export class GameView {
     else rig.dispose();
   }
 
-  /** How far a vehicle here has to tip its nose up to have both ends on the road. */
-  private pitchAt(s: number): number {
-    const { track } = this.world;
-    const ahead = track.sampleAt(s + 1.5, this.tmpSlope).y;
-    return Math.atan2(ahead - track.sampleAt(s - 1.5, this.tmpSlope).y, 3);
-  }
-
   private poseCar(rig: CarRig, car: Car): void {
     // Its half of the road may be the far side of a roundabout from ours.
     const far = car.dir === -1 ? this.world.track.oncoming(car.s, car.lateral, this.tmpSample) : null;
     if (far) {
       rig.root.position.set(far.x, far.y, far.z);
-      rig.root.rotation.y = far.heading;
+      rig.root.rotation.set(0, far.heading, 0);
+      this.crashes?.poseCar(rig, car.id);
       return;
     }
     const p = this.world.track.toWorld(car.s, car.lateral, this.tmpSample);
     rig.root.position.set(p.x, p.y, p.z);
     // Oncoming cars face the other way down the track, and a hill the other way up.
-    rig.root.rotation.set(this.pitchAt(car.s) * car.dir, p.heading + (car.dir === 1 ? 0 : Math.PI), 0, 'YXZ');
+    rig.root.rotation.set(pitchAt(this.world.track, car.s) * car.dir, p.heading + (car.dir === 1 ? 0 : Math.PI), 0, 'YXZ');
     rig.drive(car.s * car.dir, car.brake);
     this.crashes?.poseCar(rig, car.id);
   }
@@ -1224,6 +1220,7 @@ export class GameView {
   private syncPedestrians(dt: number): void {
     const playerS = this.world.localRacer.s;
     if (this.crowd) {
+      this.crashes?.showPeople();
       this.crowd.update(
         this.world.pedestrians, this.world.track, this.camera, playerS,
         { behind: 60, ahead: PED.activeRange }, dt,

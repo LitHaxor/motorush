@@ -5,6 +5,7 @@ import { buildGround } from '../../../src/render/ground';
 import { LAYER, type PhysicsWorld } from '../../../src/render/physics/engine';
 import { Lie, locate } from '../../../src/render/physics/place';
 import { chunkOf, chunkStart, Surroundings, wanted } from '../../../src/render/physics/surroundings';
+import { builtAlong } from './built';
 import { makeWorld } from './jolt';
 
 describe('which stretch of the world is solid', () => {
@@ -30,10 +31,12 @@ describe('which stretch of the world is solid', () => {
 describe('finding the road from a point in the world', () => {
   it('undoes toWorld, bends and all', () => {
     const { track } = new World({ seed: 31 });
-    for (let s = 20; s < track.length - 40; s += 211) {
+    for (let s = 20; s < track.length - 40; s += 47) {
       for (const lateral of [-60, -13.5, 0, 4.5, 30]) {
+        // Past the middle of a bend there is no saying which bit it is beside.
+        if (1 + track.curvatureAt(s) * lateral < 0.35) continue;
         const p = track.toWorld(s, lateral);
-        const got = locate(track, p.x, p.z, s + 25);
+        const got = locate(track, p.x, p.z, s + 9);
         expect(Math.abs(got.s - s), `s ${s} lateral ${lateral}`).toBeLessThan(0.25);
         expect(Math.abs(got.lateral - lateral), `s ${s} lateral ${lateral}`).toBeLessThan(0.1);
       }
@@ -43,71 +46,150 @@ describe('finding the road from a point in the world', () => {
 
 describe('the solid world', () => {
   let physics: PhysicsWorld;
-  const race = new World({ seed: 31 });
-  const lie = new Lie(race.track, race.biomes, buildGround(race.track, race.biomes, null));
-  beforeAll(async () => { physics = await makeWorld(); });
+  // One with a corner, a roundabout, a street and an expressway on it.
+  const race = new World({ seed: 4 });
+  const { track } = race;
+  const ground = buildGround(track, race.biomes, null);
+  const built = builtAlong(track, ground);
+  let lie: Lie;
+  beforeAll(async () => {
+    physics = await makeWorld();
+    lie = new Lie(track, race.biomes, ground, physics);
+  });
   afterAll(() => physics.dispose());
 
-  const build = (): Surroundings => new Surroundings(physics, lie, race.obstacles, []);
-
-  /** Drop a small heavy ball and see what height it stops at. */
-  function rest(s: number, lateral: number): number {
-    const ball = physics.solid({
-      shape: physics.capsule(0, 0.1), layer: LAYER.prop, motion: 'loose', mass: 20,
-      friction: 5, angularDamping: 20, linearDamping: 2,
-      tag: { surface: 'metal', listen: false, owner: null },
-    });
-    const p = race.track.toWorld(s, lateral);
-    const at = new THREE.Vector3(p.x, lie.floorAt(s, lateral) + 0.3, p.z);
-    const turn = new THREE.Quaternion();
-    ball.place(at, turn);
-    for (let i = 0; i < 40; i++) physics.step();
-    ball.read(at, turn);
-    ball.destroy();
-    const where = locate(race.track, at.x, at.z, s);
-    return at.y - 0.1 - lie.floorAt(where.s, where.lateral);
-  }
+  const build = (): Surroundings => new Surroundings(physics, lie, race.obstacles, [], built);
+  const at = new THREE.Vector3();
+  const over = (s: number, lateral: number, up = 3): THREE.Vector3 => {
+    const p = track.toWorld(s, lateral);
+    return at.set(p.x, p.y + up, p.z);
+  };
+  /** How high the solid world is here, over the middle of the road. */
+  const surface = (s: number, lateral: number, from = 5): number | null => {
+    const p = over(s, lateral, from);
+    const met = physics.ray(p.x, p.y, p.z, 0, -from - 30, 0);
+    return met && from - met.distance;
+  };
+  const find = (kind: string) => {
+    const f = track.features.find((x) => x.kind === kind);
+    if (!f) throw new Error(`no ${kind} on this course`);
+    return f;
+  };
 
   it('is where it is drawn, on the road and off it', () => {
     const around = build();
     let checked = 0;
-    for (const s of [40, 700, 1500, 2600, 3900, 5200, 6400]) {
+    for (let s = 40; s < 6900; s += 173) {
       around.ensure(s);
-      for (const lateral of [-40, -28, -12, -4, 2.25, 8, 15.5, 32, 48]) {
-        // Boulders and trunks are allowed to be in the way; water is not dry land.
+      if (track.ringAt(s) || track.junctionAt(s, 30)) continue;
+      for (const lateral of [-32, -24, -8, -4, 2.25, 8, 11.4, 21, 32]) {
+        // Boulders and trunks are allowed to be in the way, and so are gantries.
         if (race.obstacles.some((o) => Math.abs(o.s - s) < 3 && Math.abs(o.lateral - lateral) < 3)) continue;
-        expect(Math.abs(rest(s, lateral)), `s ${s} lateral ${lateral}`).toBeLessThan(0.12);
+        if (track.expresswayAt(s) > 0) continue;
+        // Close in to a bend the land is folded up, and is whatever it is.
+        if (Math.abs(track.curvatureAt(s)) > 0.01 && Math.abs(lateral) > 12) continue;
+        const got = surface(s, lateral, 90);
+        expect(got, `nothing at s ${s} lateral ${lateral}`).not.toBeNull();
+        expect(Math.abs(got! - lie.heightAt(s, lateral)), `s ${s} lateral ${lateral}`).toBeLessThan(0.12);
         checked++;
       }
     }
-    expect(checked).toBeGreaterThan(45);
+    expect(checked).toBeGreaterThan(150);
     around.dispose();
   });
 
-  it('stops a motorcycle at the guardrail', () => {
+  // The thing nobody may ever find: a gap to fall down. Everywhere anybody can
+  // be thrown, a metre at a time, on every sort of road there is.
+  it('has a floor everywhere, joins and all', () => {
     const around = build();
-    around.ensure(150);
+    const holes: string[] = [];
+    for (const kind of ['turn', 'roundabout', 'junction']) {
+      const f = find(kind);
+      for (let s = f.from + 0.37; s < f.to; s += 1) {
+        // As it would be, for somebody down here that nobody is anywhere near.
+        do around.follow(s, [s]); while (!around.settled);
+        const inside = track.ringAt(s) ? 0.9 * track.ringAt(s)!.radius : track.limitAt(s, -1) + 14;
+        for (let lateral = -inside; lateral < track.limitAt(s, 1) + 14; lateral += 1) {
+          // The very middle of a bend, where every line across the road meets,
+          // is one spot a hand's breadth wide.
+          if (1 + track.curvatureAt(s) * lateral < 0.08) continue;
+          const got = surface(s, lateral, 30);
+          if (got === null || got < -4) holes.push(`${kind} s ${s.toFixed(0)} lateral ${lateral.toFixed(1)}: ${got}`);
+        }
+      }
+    }
+    expect(holes.slice(0, 20)).toEqual([]);
+    around.dispose();
+  });
+
+  it('is as high as the island in the middle of a roundabout', () => {
+    const f = find('roundabout');
+    const ring = track.rings.find((r) => r.feature === f)!;
+    const around = build();
+    const s = (ring.on + ring.off) / 2;
+    around.ensure(s);
+    // Up the kerb, and up the mound behind it, short of whatever stands on top.
+    expect(surface(s, 0)).toBeCloseTo(0, 1);
+    expect(surface(s, -ring.radius * 0.45)!).toBeGreaterThan(0.5);
+    expect(lie.floor(over(s, -ring.radius * 0.45, 1.5), s) - ring.y).toBeCloseTo(surface(s, -ring.radius * 0.45)!, 1);
+    around.dispose();
+  });
+
+  /** Slide a motorcycle sideways off the road and see how far it gets. */
+  function furthest(s: number, from: number, side: number): number {
     const bike = physics.solid({
       shape: physics.box(0.3, 0.4, 0.8), layer: LAYER.wreck, motion: 'loose', mass: 185, swept: true,
       tag: { surface: 'metal', listen: true, owner: null },
     });
-    for (const side of [-1, 1]) {
-      const p = race.track.toWorld(150, side * 9);
-      const right = new THREE.Vector3(Math.cos(p.heading), 0, -Math.sin(p.heading));
-      bike.place(new THREE.Vector3(p.x, p.y + 0.5, p.z), new THREE.Quaternion());
-      bike.move(right.multiplyScalar(side * 30), new THREE.Vector3());
-      const at = new THREE.Vector3();
-      let furthest = 0;
-      for (let i = 0; i < 60; i++) {
-        physics.step();
-        bike.read(at, new THREE.Quaternion());
-        furthest = Math.max(furthest, Math.abs(locate(race.track, at.x, at.z, 150).lateral));
-      }
-      expect(furthest).toBeLessThan(lie.railAt(150) + 0.1);
-      expect(furthest).toBeGreaterThan(lie.railAt(150) - 1.5);
+    const p = track.toWorld(s, from);
+    const right = new THREE.Vector3(Math.cos(p.heading), 0, -Math.sin(p.heading));
+    bike.place(new THREE.Vector3(p.x, p.y + 0.5, p.z), new THREE.Quaternion());
+    bike.move(right.multiplyScalar(side * 30), new THREE.Vector3());
+    let far = -Infinity;
+    for (let i = 0; i < 60; i++) {
+      physics.step();
+      bike.read(at, new THREE.Quaternion());
+      far = Math.max(far, side * locate(track, at.x, at.z, s).lateral);
     }
     bike.destroy();
+    return far;
+  }
+
+  it('stops a motorcycle at the guardrail, on a straight and round a bend', () => {
+    const around = build();
+    const bend = find('turn');
+    for (const s of [150, bend.at]) {
+      around.ensure(s);
+      for (const side of [-1, 1] as const) {
+        const far = furthest(s, side * 5, side);
+        expect(far, `s ${s} side ${side}`).toBeLessThan(track.limitAt(s, side) + 0.1);
+        expect(far, `s ${s} side ${side}`).toBeGreaterThan(track.limitAt(s, side) - 1.5);
+      }
+    }
     around.dispose();
+  });
+
+  it('stops one at the barrier down an expressway', () => {
+    for (let seed = 1; seed < 60; seed++) {
+      const other = new World({ seed });
+      const fast = other.track.divided.find((d) => d.expressway);
+      if (!fast) continue;
+      const land = buildGround(other.track, other.biomes, null);
+      const around = new Surroundings(
+        physics, new Lie(other.track, other.biomes, land, physics), [], [], builtAlong(other.track, land),
+      );
+      const s = (fast.from + fast.to) / 2;
+      around.ensure(s);
+      const p = other.track.toWorld(s, 0);
+      const met = physics.ray(p.x + Math.cos(p.heading) * 4, p.y + 0.5, p.z - Math.sin(p.heading) * 4,
+        -Math.cos(p.heading) * 8, 0, Math.sin(p.heading) * 8);
+      expect(met).not.toBeNull();
+      expect(met!.distance).toBeGreaterThan(3.5);
+      expect(met!.distance).toBeLessThan(4.1);
+      around.dispose();
+      return;
+    }
+    throw new Error('no expressway');
   });
 
   it('builds a little each frame, and gives it all back', () => {
@@ -129,6 +211,20 @@ describe('the solid world', () => {
     lap();
     expect(Math.abs(lap() - first)).toBeLessThan(5_000);
     expect(physics.bodyCount).toBe(bodies);
+  });
+
+  // Nothing is stepped while nobody is down, and stepping is when Jolt gets round
+  // to clearing up after what has been taken away. It has to be told to, or an
+  // evening of good riding ends with it running out of room.
+  it('can go by for hours without anybody crashing', () => {
+    const around = build();
+    let most = 0;
+    for (let lap = 0; lap < 14; lap++) {
+      for (let s = 0; s < 6900; s += 12) for (let i = 0; i < 8; i++) around.follow(s, []);
+      if (lap === 1) most = physics.memoryUsed;
+    }
+    expect(physics.memoryUsed).toBeLessThan(most * 1.1);
+    around.dispose();
   });
 
   it('has the ground ready before the rider gets there', () => {

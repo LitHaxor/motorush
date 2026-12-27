@@ -114,12 +114,17 @@ describe('the clutter beside the road', () => {
   });
 
   it('is off the racing line and inside the barrier', () => {
-    for (const seed of [1, 9, 31, 77]) {
+    for (const seed of [1, 4, 9, 18, 31, 77]) {
       const w = new World({ seed });
       const all = placeProps(w.track, w.biomes, seed, w.raceDistance);
-      expect(all.length).toBeGreaterThan(150);
+      expect(all.length).toBeGreaterThan(90);
       for (const p of all) {
-        const out = Math.abs(p.lateral) - w.track.edgeAt(p.s);
+        const out = Math.abs(p.lateral) - w.track.edgeAt(p.s, Math.sign(p.lateral));
+        // Not in the way of anybody coming out of a street or going round a ring,
+        // nor on a hard shoulder, which is there to be ridden on.
+        expect(w.track.ringAt(p.s), `${p.kind} ${p.s}`).toBeNull();
+        expect(w.track.junctionAt(p.s, 20), `${p.kind} ${p.s}`).toBeNull();
+        expect(w.track.expresswayAt(p.s), `${p.kind} ${p.s}`).toBe(0);
         expect(out, `${p.kind} ${p.s}`).toBeGreaterThan(0.9);
         expect(out + Math.min(...PROP_SPECS[p.kind].half), `${p.kind} ${p.s}`).toBeLessThan(TRACK.shoulder);
         expect(p.s).toBeGreaterThan(80);
@@ -206,7 +211,7 @@ describe('throwing whatever the crowd is made of', () => {
     const figure = figureOf(rig)!;
     const pose = makeSkeleton();
     figure.read(pose);
-    expect(pose[J.pelvis].y).toBeCloseTo(1.92, 5);
+    expect(pose[J.pelvis].y).toBeCloseTo(1 + STANDING.hips[1], 5);
     figure.write(pose);
     const again = makeSkeleton();
     figure.read(again);
@@ -219,7 +224,7 @@ describe('throwing whatever the crowd is made of', () => {
 
   it('has them the size of people', () => {
     const { lengths, head } = ordinaryBuild();
-    expect(lengths.thigh + lengths.shin).toBeCloseTo(0.78, 2);
+    expect(lengths.thigh + lengths.shin).toBeCloseTo(0.79, 2);
     expect(head.y).toBeGreaterThan(0.5);
   });
 });

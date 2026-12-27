@@ -9,14 +9,16 @@ import * as THREE from 'three';
 import { damp } from '../../sim/mathx';
 import type { Racer } from '../../sim/types';
 import type { BikeRig } from '../bikemesh';
+import { GRAVITY } from './bodies';
+import { GRIP } from '../fit';
 import { J, makeSkeleton, poseRiding, type RiderRig, type Skeleton } from '../rider';
 import { CRASH } from '../../sim/config';
 import { STEP } from './engine';
 import {
-  blendPose, ease, HEAVING, KNEELING, mixStance, poseStance, reach, running, STANDING, strideLength,
+  blendPose, ease, HEAVING, KNEELING, mixStance, poseStance, reach, RIDER, running, STANDING, strideLength,
 } from './figure';
 import type { Faller } from './puppet';
-import { locate, type Lie, type Spot } from './place';
+import { locate, pitchAt, type Lie, type Spot } from './place';
 import { lean, paceFor, slideDistance, throwDistance, timeToBike, TOP_PACE } from './steer';
 import type { Wreck } from './wreck';
 
@@ -31,8 +33,14 @@ const RISE_TIME = 0.8;
 /** Tumbling is worth at least this much, whatever the simulation's hurry. */
 const LEAST_TUMBLE = 0.75;
 const MOST_TUMBLE = 5;
-/** Beside the bike, where you would stand to pick it up. */
-const ARM_LENGTH = 0.72;
+/**
+ * Out from the bike's wheels to where you would stand holding it upright, and how
+ * much further than that when it is flat on its side with its saddle toward you.
+ */
+const ARM_LENGTH = 0.66;
+const LYING = 0.72;
+/** Room to leave round a fallen bike: past its ends, and behind its wheels. */
+const ROUND = { ends: 1.35, wheels: 0.4 };
 /** Clear of the bike before the two may touch. */
 const APART = 1.1;
 /**
@@ -43,8 +51,16 @@ const SHORT = CRASH.setback * 0.6;
 /** Further than this from the simulation and something else has moved them. */
 const LOST = 60;
 
+/** Looking for something in the way: this far, at a shin and at a chest. */
+const FEEL = { reach: 0.75, low: 0.4, high: 1.3 };
+/** How fast to slide down off something they have landed on top of. */
+const SLIDE_OFF = 4.5;
+/** How high to step over something that comes up to the waist. */
+const CLIMB = 0.85;
+
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const UP = new THREE.Vector3(0, 1, 0);
+const nose = new THREE.Euler(0, 0, 0, 'YXZ');
 const v = new THREE.Vector3();
 const w = new THREE.Vector3();
 const accel = new THREE.Vector3();
@@ -93,17 +109,21 @@ export class Spill {
     r: Racer,
     /** What they were doing the instant before. */
     speed: number,
+    /** Which way across the road they went, if it was plain: -1 or 1, or 0. */
+    out: number,
   ) {
     this.reachS = r.riderThrowTarget || throwDistance(speed);
-    this.reachLateral = r.riderLateralThrow
-      || Math.sign(r.lateral || 1) * 0.6 * CRASH.lateralThrow;
+    const across = Math.abs(r.riderLateralThrow) || 0.6 * CRASH.lateralThrow;
+    this.reachLateral = (out || Math.sign(r.riderLateralThrow || r.lateral || 1)) * across;
   }
 
-  begin(pose: Skeleton, bike: BikeRig, rolling: number, body: Throw, frame: Throw): void {
+  begin(
+    pose: Skeleton, bike: BikeRig, rolling: number, body: Throw, frame: Throw, clear: THREE.Vector3,
+  ): void {
     for (let i = 0; i < pose.length; i++) this.pose[i].copy(pose[i]);
     bike.chassis.updateWorldMatrix(true, false);
     bike.chassis.matrixWorld.decompose(v, q, w);
-    this.wreck.launch(v, q, frame.velocity, frame.spin, rolling);
+    this.wreck.launch(v, q, frame.velocity, frame.spin, rolling, clear);
     this.person.launch(pose, body.velocity, body.spin);
   }
 
@@ -148,8 +168,9 @@ export class Spill {
       const { at, velocity } = this.wreck;
       const time = Math.max(0.35, settling);
       const s = r.s + slideDistance(r.speed, time) - SHORT;
-      const rail = this.lie.railAt(s) - 0.7;
-      const p = track.toWorld(s, Math.max(-rail, Math.min(rail, r.lateral)));
+      const p = track.toWorld(s, Math.max(
+        0.7 - track.limitAt(s, -1), Math.min(track.limitAt(s, 1) - 0.7, r.lateral),
+      ));
       v.set(p.x - at.x, 0, p.z - at.z);
       const far = v.length();
       const moving = Math.hypot(velocity.x, velocity.z);
@@ -181,13 +202,13 @@ export class Spill {
   settle(r: Racer): void {
     this.wreck.settle();
     if (this.person.active) {
-      const floor = this.floorAt(this.person.centre(v), r.s);
+      const floor = this.lie.floor(this.person.centre(v), r.s);
       this.person.settle(floor);
       this.person.centre(v);
       if (v.y < floor - 0.25) this.person.raise(floor + 0.35 - v.y);
     }
     if (this.wreck.active && this.wreck.solid.added) {
-      const floor = this.floorAt(this.wreck.at, r.s);
+      const floor = this.lie.floor(this.wreck.at, r.s);
       if (this.wreck.at.y < floor - 0.8) {
         this.wreck.at.y = floor + 0.3;
         this.wreck.solid.place(this.wreck.at, this.wreck.turn);
@@ -197,10 +218,6 @@ export class Spill {
     }
   }
 
-  private floorAt(at: THREE.Vector3, near: number): number {
-    locate(this.lie.track, at.x, at.z, near, spot);
-    return this.lie.floorAt(spot.s, spot.lateral);
-  }
 
   // --------------------------------------------------------------- picture
 
@@ -230,7 +247,9 @@ export class Spill {
     this.person.velocity(v);
     const speed = Math.hypot(v.x, v.z);
     this.person.centre(w);
-    const low = w.y - this.floorAt(w, r.s) < 0.55;
+    if (speed > 1.2) this.movingAt = age;
+    // Down on the ground, or caught up on something and going nowhere.
+    const low = w.y - this.lie.floor(w, r.s) < 0.55 || age - this.movingAt > 0.35;
     // Get up when they have stopped, or when they must to be there in time.
     const need = w.distanceTo(this.wreck.at) / TOP_PACE + RISE_TIME * 0.7;
     const calm = low && speed < 1.4;
@@ -240,28 +259,73 @@ export class Spill {
     this.t = 0;
     for (let i = 0; i < this.pose.length; i++) this.from[i].copy(this.pose[i]);
     this.feet.copy(this.pose[J.pelvis]);
-    this.feet.y = this.floorAt(this.feet, r.s);
+    this.feet.y = this.lie.floor(this.feet, r.s);
     this.fromFeet.copy(this.feet);
+    this.standing = this.feet.y;
     this.carry.set(v.x, 0, v.z).clampLength(0, 9);
     this.pace = 0;
     this.yaw = this.toward(this.wreck.at);
+    // Draped over a barrier, or up on a wall: off it, on the bike's side.
+    w.subVectors(this.wreck.at, this.feet).setY(0).normalize();
+    if (this.lie.floor(v.copy(this.feet).addScaledVector(w, 0.6), r.s) < this.feet.y - 0.4) {
+      this.carry.copy(w).multiplyScalar(SLIDE_OFF);
+    }
     this.person.stop();
   }
+
+  /** How long into the fall they were last seen moving. */
+  private movingAt = 0;
 
   private toward(at: THREE.Vector3): number {
     return Math.atan2(-(at.x - this.feet.x), -(at.z - this.feet.z));
   }
 
-  /** Stand on whatever is here, and climb the barrier if it is in the way. */
-  private stand(r: Racer, dt: number): void {
-    locate(this.lie.track, this.feet.x, this.feet.z, r.s, spot);
-    const from = Math.abs(Math.abs(spot.lateral) - this.lie.railAt(spot.s));
-    const over = this.stage === 'going' && from < 0.8 ? 0.85 * ease(1 - from / 0.8) : 0;
+  /** Stand on whatever is here, `over` that much of something in the way. */
+  private stand(r: Racer, dt: number, over = 0): void {
     this.climb = damp(this.climb, over, 16, dt);
+    this.feet.y = this.standing;
+    locate(this.lie.track, this.feet.x, this.feet.z, r.s, spot);
+    const water = this.lie.waterAt(spot.s, spot.lateral);
     // Out of their depth they wade, rather than walk along the bottom.
-    this.feet.y = Math.max(
-      this.lie.floorAt(spot.s, spot.lateral), this.lie.waterAt(spot.s, spot.lateral) - 1.1,
-    ) + this.climb;
+    const floor = Math.max(this.lie.floor(this.feet, r.s), water - 1.1);
+    if (floor < this.standing - 0.4) {
+      // Off the edge of something: they drop to it.
+      this.falling += GRAVITY * dt;
+      this.standing = Math.max(floor, this.standing - this.falling * dt);
+    } else {
+      // A kerb is a step, not a jolt.
+      this.falling = 0;
+      this.standing = damp(this.standing, floor, 18, dt);
+    }
+    this.feet.y = this.standing + this.climb;
+  }
+  private falling = 0;
+  /** Height of what they are standing on, apart from any climbing. */
+  private standing = 0;
+
+  /**
+   * Turn `way` to go round anything too tall to get over, and say how high to
+   * step for anything that is not. A wall is followed; a barrier is climbed.
+   */
+  private feelAhead(way: THREE.Vector3, far: number): number {
+    const reach = Math.min(FEEL.reach, far);
+    if (reach < 0.1) return 0;
+    this.feet.y = this.standing;
+    const wall = this.lie.inFront(this.feet, FEEL.high, way, reach);
+    if (wall) {
+      const into = way.x * wall.nx + way.z * wall.nz;
+      if (into < 0) {
+        // Along it, and a little out from it.
+        way.x -= wall.nx * (into - 0.25);
+        way.z -= wall.nz * (into - 0.25);
+        if (way.lengthSq() < 0.05) way.set(-wall.nz, 0, wall.nx);
+        way.normalize();
+      }
+      return 0;
+    }
+    const low = this.lie.inFront(this.feet, FEEL.low, way, reach);
+    // Something they could not walk up, that is: a bank is just the ground.
+    return low && low.ny < 0.6 ? CLIMB : 0;
   }
 
   /** A stance, out of the person's own space and into the world. */
@@ -298,35 +362,77 @@ export class Spill {
     if (sunk > 0) for (const p of this.pose) p.y += Math.min(0.4, sunk);
   }
 
-  /** Which side to pick it up from: the side its saddle has fallen to. */
-  private beside(out: THREE.Vector3): THREE.Vector3 {
-    v.copy(UP).applyQuaternion(this.wreck.turn).setY(0);
-    if (v.lengthSq() < 0.09) v.subVectors(this.feet, this.wreck.at).setY(0);
-    if (v.lengthSq() < 1e-4) v.set(1, 0, 0);
+  /**
+   * Which side to pick it up from, the one its saddle has fallen to; which way it
+   * lies; and how far out from its wheels to stand.
+   */
+  private survey(): number {
+    saddleward.copy(UP).applyQuaternion(this.wreck.turn).setY(0);
+    const lying = Math.min(1, saddleward.length());
+    if (lying < 0.3) saddleward.subVectors(this.feet, this.wreck.at).setY(0);
+    if (saddleward.lengthSq() < 1e-4) saddleward.set(1, 0, 0);
     // Square on to the bike, not off one end of it.
-    w.copy(FORWARD).applyQuaternion(this.wreck.turn).setY(0);
-    if (w.lengthSq() > 0.05) {
-      w.normalize();
-      v.addScaledVector(w, -v.dot(w));
+    noseward.copy(FORWARD).applyQuaternion(this.wreck.turn).setY(0);
+    if (noseward.lengthSq() > 0.05) {
+      noseward.normalize();
+      saddleward.addScaledVector(noseward, -saddleward.dot(noseward));
     }
-    return out.copy(this.wreck.at).addScaledVector(v.normalize(), ARM_LENGTH);
+    saddleward.normalize();
+    noseward.set(saddleward.z, 0, -saddleward.x);
+    return ARM_LENGTH + LYING * lying;
+  }
+
+  /**
+   * Point `out` at the next place on the way to where they pick it up from, and
+   * say how far there is to go in all. Round the end of the bike, if they are on
+   * the wrong side of it: nobody gets to a motorcycle by walking over it.
+   */
+  private wayTo(out: THREE.Vector3): number {
+    const stand = this.survey();
+    v.subVectors(this.feet, this.wreck.at);
+    const across = v.dot(saddleward);
+    const along = v.dot(noseward);
+    const at = (x: number, z: number): void => {
+      out.copy(this.wreck.at).addScaledVector(saddleward, x).addScaledVector(noseward, z);
+    };
+    if (across > stand - 0.25) {
+      at(stand, 0);
+      return Math.hypot(stand - across, along);
+    }
+    const end = Math.sign(along || 1) * ROUND.ends;
+    if (Math.abs(along) < ROUND.ends - 0.12) {
+      // Behind the wheels, or in among them: out past the end first.
+      at(across > 0 ? across : Math.min(across, -ROUND.wheels), end);
+      return Math.abs(end - along) + stand - across + ROUND.ends;
+    }
+    // Past the end already, and only to come round it.
+    at(stand, end);
+    return stand - across + Math.abs(along);
   }
 
   private goBack(r: Racer, dt: number): void {
-    this.beside(w);
+    const whole = this.wayTo(w);
     v.subVectors(w, this.feet).setY(0);
     const far = v.length();
-    const pace = far < 0.7 ? Math.max(1.5, this.pace * 0.92) : paceFor(far, timeToBike(r));
+    const pace = whole < 0.7 ? Math.max(1.5, this.pace * 0.92) : paceFor(whole, timeToBike(r));
     this.pace = damp(this.pace, pace, 7, dt);
     const go = Math.min(far, this.pace * dt);
-    if (far > 1e-3) this.feet.addScaledVector(v.divideScalar(far), go);
-    this.stand(r, dt);
+    // Once they are up on something they are over it before they come down.
+    this.over = Math.max(0, this.over - dt);
+    if (far > 1e-3) {
+      if (this.feelAhead(v.divideScalar(far), far) > 0) this.over = CLIMB / Math.max(2, this.pace);
+      this.feet.addScaledVector(v, go);
+    }
+    this.stand(r, dt, this.over > 0 ? CLIMB : 0);
     if (far > 0.35) this.yaw = turnToward(this.yaw, Math.atan2(-v.x, -v.z), 11, dt);
     this.stride += go / strideLength(this.pace);
     poseStance(this.pose, running(this.stride, this.pace));
     this.toWorld(this.pose);
-    if (far - go < 0.06) this.takeHold();
+    if (whole - go < 0.06) this.takeHold();
   }
+
+  /** Seconds left of getting over whatever it is they are getting over. */
+  private over = 0;
 
   /** Nicked: on their feet, going nowhere. */
   private wait(r: Racer, dt: number): void {
@@ -353,7 +459,9 @@ export class Spill {
     const { wreck, bikeFrom } = this;
     locate(this.lie.track, bikeFrom.at.x, bikeFrom.at.z, r.s, spot);
     const u = ease(this.lift);
-    q.setFromAxisAngle(UP, this.lie.track.headingAt(spot.s));
+    // Upright on this bit of road, which may be a hill.
+    const { track } = this.lie;
+    q.setFromEuler(nose.set(pitchAt(track, spot.s), track.headingAt(spot.s), 0));
     wreck.turn.copy(bikeFrom.turn).slerp(q, u);
     wreck.at.copy(bikeFrom.at);
     wreck.at.y += (this.lie.floorAt(spot.s, spot.lateral) - bikeFrom.at.y) * u;
@@ -368,6 +476,10 @@ export class Spill {
     this.lift = Math.min(this.lift, this.t * 2.4);
     this.t += dt;
     this.right(r);
+    // In against it as it comes up.
+    const stand = this.survey();
+    this.feet.x = damp(this.feet.x, this.wreck.at.x + saddleward.x * stand, 9, dt);
+    this.feet.z = damp(this.feet.z, this.wreck.at.z + saddleward.z * stand, 9, dt);
     this.stand(r, dt);
     this.yaw = turnToward(this.yaw, this.toward(this.wreck.at), 9, dt);
 
@@ -382,15 +494,15 @@ export class Spill {
   private takeBars(pose: Skeleton): void {
     v.subVectors(this.feet, this.wreck.at).applyQuaternion(q.copy(this.wreck.turn).conjugate());
     const side = v.x >= 0 ? 1 : -1;
-    bars.set(side * 0.32, 0.97, -0.44).applyQuaternion(this.wreck.turn).add(this.wreck.at);
-    seat.set(side * 0.12, 0.9, 0.5).applyQuaternion(this.wreck.turn).add(this.wreck.at);
+    bars.copy(GRIP).setX(side * GRIP.x).applyQuaternion(this.wreck.turn).add(this.wreck.at);
+    seat.set(side * 0.14, 0.88, 0.62).applyQuaternion(this.wreck.turn).add(this.wreck.at);
     // Standing on its right and facing it, the front is to the rider's right.
     const [left, right] = side > 0 ? [seat, bars] : [bars, seat];
     pole.set(0, -0.6, 0).add(v.set(0, 0, 0.6).applyAxisAngle(UP, this.yaw));
     for (const [shoulder, elbow, hand, at] of [
       [J.shoulderL, J.elbowL, J.handL, left], [J.shoulderR, J.elbowR, J.handR, right],
     ] as const) {
-      reach(pose[shoulder], at, 0.28, 0.26, pole, elbowAt, handAt);
+      reach(pose[shoulder], at, RIDER.upperArm, RIDER.forearm, pole, elbowAt, handAt);
       pose[elbow].copy(elbowAt);
       pose[hand].copy(handAt);
     }
@@ -454,7 +566,7 @@ export class Spill {
    * Put it all on screen. While the race has the bike moving again, `riding` is
    * where; otherwise it is wherever it fell.
    */
-  show(bike: BikeRig, rider: RiderRig, scene: THREE.Object3D, riding: { at: THREE.Vector3; heading: number } | null): void {
+  show(bike: BikeRig, rider: RiderRig, scene: THREE.Object3D, riding: { at: THREE.Vector3; heading: number; pitch: number } | null): void {
     this.saddle.copy(bike.seatOffset);
     if (riding) {
       // Carry the rider along with it.
@@ -462,7 +574,7 @@ export class Spill {
       for (const p of this.pose) p.add(v);
       this.wreck.at.copy(riding.at);
       this.bikeFrom.at.copy(riding.at);
-      if (this.lift >= 1) this.wreck.turn.setFromAxisAngle(UP, riding.heading);
+      if (this.lift >= 1) this.wreck.turn.setFromEuler(nose.set(riding.pitch, riding.heading, 0));
     }
     const { at, turn } = this.wreck;
     bike.root.position.copy(at);
@@ -497,6 +609,9 @@ export class Spill {
 }
 
 const ONE = new THREE.Vector3(1, 1, 1);
+/** Which way the saddle has fallen, and square to that along the bike. */
+const saddleward = new THREE.Vector3();
+const noseward = new THREE.Vector3();
 const bars = new THREE.Vector3();
 const seat = new THREE.Vector3();
 const pole = new THREE.Vector3();

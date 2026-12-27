@@ -193,7 +193,7 @@ export class Clutter {
     let near = false;
     for (const r of field) {
       const close = r.state === 'ride' && Math.abs(r.s - focus) < SOLID.ahead
-        && Math.abs(r.lateral) > this.lie.track.edgeAt(r.s) - 0.4
+        && (r.lateral > this.lie.track.edgeAt(r.s, 1) - 0.4 || -r.lateral > this.lie.track.edgeAt(r.s, -1) - 0.4)
         && this.someBetween(r.s - 4, r.s + 14);
       this.pass(r, close);
       near ||= close;

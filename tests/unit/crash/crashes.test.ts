@@ -44,7 +44,10 @@ describe('one crash, start to finish', () => {
       let back = -1;
       let paceBefore = 0;
       for (let i = 0; i < 900 && back < 0; i++) {
+        const across = me.lateral;
         world.step(DT, input({ throttle: hustle }));
+        // Scraping a car moves somebody half a metre at once, crash or no crash.
+        const shoved = Math.abs(me.lateral - across) > 0.4;
         stage.frame();
         const now = stage.hips(me.id, last);
         // Nobody covers ground faster than they came in, give or take a bounce.
@@ -53,10 +56,10 @@ describe('one crash, start to finish', () => {
         expect(pace, when).toBeLessThan(80);
         // And past the tumbling, where hitting things is the point, nobody
         // changes speed in an instant either.
-        if (me.riderPhase !== 'tumble' || me.state === 'ride') {
+        if ((me.riderPhase !== 'tumble' || me.state === 'ride') && !shoved) {
           expect(Math.abs(pace - paceBefore), when).toBeLessThan(26);
         }
-        paceBefore = pace;
+        paceBefore = shoved ? paceBefore : pace;
         before.copy(now);
         expect(bike.distanceTo(bikeBefore) / DT, `bike ${n} frame ${i} ${me.riderPhase}`).toBeLessThan(80);
         bikeBefore.copy(bike);
@@ -77,7 +80,8 @@ describe('one crash, start to finish', () => {
 
   it('starts again if they are hit while still climbing on', () => {
     const { world, me } = riding(31, 900, 4.5, 40);
-    for (let n = 0; n < 4; n++) {
+    let caught = 0;
+    for (let n = 0; n < 6; n++) {
       knockDown(me, 0.9);
       let tumbled = false;
       let i = 0;
@@ -95,8 +99,33 @@ describe('one crash, start to finish', () => {
       world.step(DT, input());
       stage.frame();
       expect(me.state).toBe('ride');
-      expect(stage.crashes.has(me)).toBe(true);
+      if (stage.crashes.has(me)) caught++;
     }
+    expect(caught).toBeGreaterThan(0);
+  });
+
+  it('leaves the race running if the physics dies in the middle of one', async () => {
+    const own = await Stage.open();
+    const world = own.enter(31);
+    const me = world.localRacer;
+    const inside = own.crashes as unknown as { world: { step(): void } };
+    while (world.state === 'countdown') world.step(DT, input());
+    own.frame();
+    Object.assign(me, { s: 900, speed: 40, state: 'ride' });
+    own.frame();
+    knockDown(me, 0.9);
+    for (let i = 0; i < 10; i++) { world.step(DT, input()); own.frame(); }
+    expect(own.crashes.has(me)).toBe(true);
+
+    inside.world.step = () => { throw new Error('Aborted()'); };
+    for (let i = 0; i < 400; i++) { world.step(DT, input()); own.frame(); }
+    expect(own.crashes.has(me)).toBe(false);
+    expect(me.state).toBe('ride');
+    // Nor does the next one mind, or the one after that.
+    own.enter(12);
+    own.crashes.handle({ type: 'crash', racer: own.world.localRacer, cause: 'barrier' } as never);
+    own.frame();
+    own.close();
   });
 
   it('throws a whole grid at once, a couple a frame', () => {

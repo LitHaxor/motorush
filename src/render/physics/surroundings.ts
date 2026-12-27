@@ -19,7 +19,13 @@ const ROW = 3;
 const REACH = 85;
 /** Taller than anybody will ever be thrown, and no taller. */
 const TRUNK_HEIGHT = 7;
-const RAIL = { half: 0.48, thick: 0.07, span: 6 };
+const RAIL = { half: 0.48, thick: 0.07, span: 6, round: 2.5 };
+/** Whatever is drawn beside the road is taken a patch at a time, this far across. */
+const PATCH = 20;
+/** Most triangles to make solid in one frame, or thereabouts. */
+const MOST_AT_ONCE = 420;
+/** Nothing that is all higher than this over the road can be hit from it. */
+const OVERHEAD = 6;
 
 /** Anything solid that scenery stood beside the road. */
 export interface Solidity {
@@ -29,6 +35,26 @@ export interface Solidity {
   /** Half extents of a box, or a post's [radius, half height]. */
   half: readonly number[];
 }
+
+/** Something built beside the road, as solid as the triangles it is drawn with. */
+export interface Drawn {
+  geometry: THREE.BufferGeometry;
+  surface: Surface;
+  /** Has no thickness, so has to be made to stop things from both sides. */
+  sheet?: boolean;
+}
+
+/** A piece of one of those, small enough to make solid in a frame. */
+interface Patch {
+  s: number;
+  points: ArrayLike<number>;
+  surface: Surface;
+  sheet: boolean;
+  /** Corners of its triangles. */
+  corners: number[];
+}
+
+const FRICTION: Partial<Record<Surface, number>> = { tarmac: 1, earth: 1.3, stone: 0.8, metal: 0.3, soft: 0.5 };
 
 export const chunkOf = (s: number): number => Math.floor((s + START_RUNUP) / CHUNK);
 export const chunkStart = (k: number): number => k * CHUNK - START_RUNUP;
@@ -51,10 +77,13 @@ export function wanted(focus: number, crashing: readonly number[], last: number)
   return [...want];
 }
 
+/** Something to build, and roughly how many triangles it comes to. */
+interface Job { build(): void; size: number }
+
 interface Chunk {
   solids: Solid[];
-  /** What is left to build, done one a frame so none of them is felt. */
-  todo: (() => void)[];
+  /** What is left to build, a little each frame so that none of it is felt. */
+  todo: Job[];
 }
 
 export class Surroundings {
@@ -63,12 +92,14 @@ export class Surroundings {
   private readonly land: Record<-1 | 1, GroundSection[]>;
   private readonly standing = new Map<number, (Solidity & { s: number })[]>();
   private readonly trunks = new Map<number, Obstacle[]>();
+  private readonly patches = new Map<number, Patch[]>();
 
   constructor(
     private readonly world: PhysicsWorld,
     private readonly lie: Lie,
     obstacles: readonly Obstacle[],
     standing: readonly Solidity[],
+    built: readonly Drawn[] = [],
   ) {
     this.last = chunkOf(lie.track.length - 0.01);
     this.land = {
@@ -84,10 +115,44 @@ export class Surroundings {
     for (const o of obstacles) if (Math.abs(o.lateral) < REACH) file(this.trunks, o);
     // They were put up by the map, and are wanted by the road.
     for (const o of standing) file(this.standing, { ...o, s: nearest(lie.track, o.at.x, o.at.z) });
+    for (const drawn of built) for (const patch of this.cut(drawn)) file(this.patches, patch);
+  }
+
+  /** Sort a drawn thing's triangles by where on the map they are. */
+  private cut({ geometry, surface, sheet = false }: Drawn): Patch[] {
+    const { track } = this.lie;
+    const points = geometry.getAttribute('position').array;
+    const index = geometry.index!.array;
+    const cells = new Map<string, { patch: Patch; roof: number }>();
+    const full: Patch[] = [];
+    for (let i = 0; i < index.length; i += 3) {
+      const [a, b, c] = [index[i] * 3, index[i + 1] * 3, index[i + 2] * 3];
+      const x = (points[a] + points[b] + points[c]) / 3;
+      const z = (points[a + 2] + points[b + 2] + points[c + 2]) / 3;
+      const key = `${Math.floor(x / PATCH)} ${Math.floor(z / PATCH)}`;
+      let cell = cells.get(key);
+      if (!cell) {
+        const s = nearest(track, x, z);
+        cell = { patch: { s, points, surface, sheet, corners: [] }, roof: track.sampleAt(s).y + OVERHEAD };
+        cells.set(key, cell);
+      }
+      if (Math.min(points[a + 1], points[b + 1], points[c + 1]) > cell.roof) continue;
+      cell.patch.corners.push(index[i], index[i + 1], index[i + 2]);
+      if (cell.patch.corners.length < MOST_AT_ONCE * 3) continue;
+      full.push(cell.patch);
+      cell.patch = { ...cell.patch, corners: [] };
+    }
+    return [...full, ...[...cells.values()].map((c) => c.patch)].filter((patch) => patch.corners.length);
   }
 
   get size(): number {
     return this.chunks.size;
+  }
+
+  /** Whether everything it was last asked for has been built. */
+  get settled(): boolean {
+    for (const { todo } of this.chunks.values()) if (todo.length) return false;
+    return true;
   }
 
   /** Whether everything at this distance has been built. */
@@ -99,13 +164,23 @@ export class Surroundings {
   follow(focus: number, crashing: readonly number[]): void {
     const want = wanted(focus, crashing, this.last);
     const keep = new Set(want);
-    for (const [k, chunk] of this.chunks) if (!keep.has(k)) this.drop(k, chunk);
+    let dropped = false;
+    for (const [k, chunk] of this.chunks) {
+      if (keep.has(k)) continue;
+      this.drop(k, chunk);
+      dropped = true;
+    }
+    if (dropped) this.world.tidy();
     for (const k of want) if (!this.chunks.has(k)) this.chunks.set(k, this.plan(k));
+    let room = MOST_AT_ONCE;
     for (const k of want) {
-      const next = this.chunks.get(k)!.todo.shift();
-      if (!next) continue;
-      next();
-      return;
+      const { todo } = this.chunks.get(k)!;
+      while (todo.length) {
+        room -= todo[0].size;
+        // One is always built, however big, or it never would be.
+        if (room < 0 && room + todo[0].size < MOST_AT_ONCE) return;
+        todo.shift()!.build();
+      }
     }
   }
 
@@ -115,7 +190,7 @@ export class Surroundings {
       if (k < 0 || k > this.last) continue;
       let chunk = this.chunks.get(k);
       if (!chunk) this.chunks.set(k, chunk = this.plan(k));
-      for (const build of chunk.todo.splice(0)) build();
+      for (const job of chunk.todo.splice(0)) job.build();
     }
   }
 
@@ -124,12 +199,18 @@ export class Surroundings {
     return {
       solids,
       todo: [
-        () => this.layRoad(k, solids),
-        () => this.standRails(k, solids),
-        () => this.layLand(k, -1, solids),
-        () => this.layLand(k, 1, solids),
-        () => this.standTrunks(k, solids),
-        () => this.standRest(k, solids),
+        ...[
+          () => this.layRoad(k, solids),
+          () => this.standRails(k, solids),
+          () => this.layLand(k, -1, solids),
+          () => this.layLand(k, 1, solids),
+          () => this.standTrunks(k, solids),
+          () => this.standRest(k, solids),
+        ].map((build) => ({ build, size: MOST_AT_ONCE })),
+        ...(this.patches.get(k) ?? []).map((patch) => ({
+          // Something for the body itself, however few it has.
+          build: () => this.layPatch(k, patch, solids), size: patch.corners.length / 3 + 40,
+        })),
       ],
     };
   }
@@ -143,6 +224,25 @@ export class Surroundings {
   private originOf(k: number): THREE.Vector3 {
     const p = this.lie.track.toWorld(Math.min(this.lie.track.length, chunkStart(k) + CHUNK / 2), 0);
     return new THREE.Vector3(p.x, p.y, p.z);
+  }
+
+  /** Something that was built, out of the very triangles it is drawn with. */
+  private layPatch(k: number, { points, corners, surface, sheet }: Patch, solids: Solid[]): void {
+    const origin = this.originOf(k);
+    const used = new Map<number, number>();
+    const own: number[] = [];
+    const index = corners.map((corner) => {
+      let at = used.get(corner);
+      if (at === undefined) {
+        used.set(corner, at = own.length / 3);
+        own.push(
+          points[corner * 3] - origin.x, points[corner * 3 + 1] - origin.y, points[corner * 3 + 2] - origin.z,
+        );
+      }
+      return at;
+    });
+    if (sheet) for (let i = corners.length - 3; i >= 0; i -= 3) index.push(index[i], index[i + 2], index[i + 1]);
+    this.surface(solids, origin, new Float32Array(own), index, surface, FRICTION[surface] ?? 0.7);
   }
 
   private surface(
@@ -197,8 +297,14 @@ export class Surroundings {
     const drawn = geometry.getAttribute('position').array;
     const first = Math.round((from - section.fromS) / step);
     const last = Math.min(rows - 1, first + Math.round(CHUNK / step));
+    // Beside a bend the columns close up, so the nearest any row has them counts.
     let wide = 2;
-    while (wide < cols && section.laterals(from, wide - 1) < REACH) wide++;
+    const near = (c: number): number => {
+      let least = Infinity;
+      for (let r = first; r <= last; r += 2) least = Math.min(least, section.laterals(section.fromS + r * step, c));
+      return least;
+    };
+    while (wide < cols && near(wide - 1) < REACH) wide++;
 
     const origin = this.originOf(k);
     const count = last - first + 1;
@@ -228,14 +334,17 @@ export class Surroundings {
     const from = new THREE.Vector3();
     const to = new THREE.Vector3();
     const at = (s: number, side: number, out: THREE.Vector3): THREE.Vector3 => {
-      const on = Math.min(lie.track.length, s);
-      const p = lie.track.toWorld(on, side * lie.railAt(on));
+      const p = lie.track.toWorld(s, side * lie.track.limitAt(s, side));
       return out.set(p.x - origin.x, p.y - origin.y + RAIL.half, p.z - origin.z);
     };
-    for (let s = chunkStart(k); s < Math.min(lie.track.length, chunkStart(k) + CHUNK); s += RAIL.span) {
-      for (const side of [-1, 1]) {
+    const end = Math.min(lie.track.length, chunkStart(k) + CHUNK);
+    for (const side of [-1, 1] as const) {
+      for (const run of lie.railed(chunkStart(k), end, side)) for (let s = run.from, next = s; s < run.to; s = next) {
+        // Straight pieces, so short ones round a corner.
+        const span = Math.abs(lie.track.curvatureAt(s + RAIL.round)) > 0.008 ? RAIL.round : RAIL.span;
+        next = Math.min(run.to, s + span);
         at(s, side, from);
-        at(s + RAIL.span, side, to);
+        at(next, side, to);
         const long = from.distanceTo(to) / 2;
         if (long < 0.1) continue;
         dir.subVectors(from, to).normalize();

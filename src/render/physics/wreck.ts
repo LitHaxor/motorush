@@ -26,6 +26,8 @@ export class Wreck {
   rearAngle = 0;
   private frontRate = 0;
   private rearRate = 0;
+  /** How far it is drawn from its body, closing up over the first few frames. */
+  private readonly aside = new THREE.Vector3();
   /** Which of `BIKE_BITS` it has already lost. */
   readonly shed = new Set<number>();
 
@@ -52,9 +54,14 @@ export class Wreck {
     });
   }
 
+  /**
+   * Let go of it here. `clear` is how far its body has to be put to one side to
+   * be out of whatever it has hit: the race thinks of a bike as a point, and lets
+   * that get as far as the middle of a wall.
+   */
   launch(
     at: THREE.Vector3, turn: THREE.Quaternion,
-    velocity: THREE.Vector3, spin: THREE.Vector3, rolling: number,
+    velocity: THREE.Vector3, spin: THREE.Vector3, rolling: number, clear = NOWHERE,
   ): void {
     this.active = true;
     this.age = 0;
@@ -66,7 +73,8 @@ export class Wreck {
     this.rearAngle = 0;
     this.frontRate = rolling / WHEEL_RADIUS;
     this.rearRate = this.frontRate;
-    this.solid.place(at, turn);
+    this.aside.copy(clear).negate();
+    this.solid.place(part.copy(at).add(clear), turn);
     this.solid.move(velocity, spin);
     this.world.bodies.ResetSleepTimer(this.solid.id);
   }
@@ -77,6 +85,7 @@ export class Wreck {
     // Somebody is picking it up, and has it where they want it.
     if (!this.solid.added) return;
     this.solid.read(this.at, this.turn);
+    this.at.add(this.aside.multiplyScalar(0.86));
     this.solid.velocity(this.velocity);
     // The back one is still in gear, and stops first.
     this.frontRate *= 1 - 0.45 * STEP;
@@ -134,6 +143,7 @@ export class Wreck {
   }
 }
 
+const NOWHERE = new THREE.Vector3();
 const part = new THREE.Vector3();
 const up = new THREE.Vector3();
 const side = new THREE.Vector3();

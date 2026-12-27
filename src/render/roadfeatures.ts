@@ -15,6 +15,8 @@ import type { Ground } from './ground';
 import { inTown } from './groundworks';
 import { buildJunction, junctionMaterials } from './junctions';
 import { makeMasonry, type MasonryTextures } from './masonry';
+import type { Surface } from './physics/engine';
+import type { Drawn } from './physics/surroundings';
 import { Works } from './paving';
 import type { RoadMaterials } from './roadmesh';
 import { Prints, SignYard } from './roadsigns';
@@ -23,6 +25,8 @@ import { chevronFace, roundaboutBoard, speedPlate, warningFace } from './signfac
 
 export interface FeatureHandle {
   group: THREE.Group;
+  /** As much of it as there is to run into. The rest is paint, water and light. */
+  solids: Drawn[];
   cull: DistanceCull;
   /** Put everything on the graphics card now, so none of it goes up mid-race. */
   prepare(renderer: THREE.WebGLRenderer): void;
@@ -119,6 +123,22 @@ export function buildRoadFeatures(
   const prints = new Prints();
   disposables.push(prints);
 
+  const surfaces = new Map<THREE.Material, Surface>([
+    [road.asphalt, 'tarmac'], [road.gravel, 'earth'], [road.lawn, 'earth'], [road.rail, 'metal'],
+    [masonry.concrete, 'stone'], [masonry.pier, 'stone'], [masonry.setts, 'stone'], [masonry.paving, 'stone'],
+    [masonry.steel, 'metal'], [prints.steel, 'metal'], [extra.housing, 'metal'],
+    [road.land, 'earth'], [extra.cable, 'metal'], ...extra.girders.map((m) => [m, 'metal'] as const),
+    [extra.bronze, 'metal'], [extra.rust, 'metal'], [extra.plastic, 'soft'],
+  ]);
+  const solids: Drawn[] = [];
+  const put = (part: THREE.Group, ...meshes: THREE.Mesh[]): void => {
+    part.add(...meshes);
+    for (const { geometry, material } of meshes) {
+      const surface = surfaces.get(material as THREE.Material);
+      if (surface) solids.push({ geometry, surface, sheet: material === road.rail });
+    }
+  };
+
   for (const f of track.features) {
     const part = new THREE.Group();
     const yard = new SignYard(track, prints);
@@ -128,7 +148,7 @@ export function buildRoadFeatures(
       const works = new Works();
       signRoundabout(track, f, yard);
       buildRoundabout({ track, ground, road, masonry, works, yard, extra }, ring);
-      part.add(...works.build(disposables));
+      put(part, ...works.build(disposables));
     }
     const junction = track.junctions.find((j) => j.feature === f);
     if (junction) {
@@ -136,16 +156,16 @@ export function buildRoadFeatures(
       const what = inTown(junction) ? 'signals' : f.cross!.length > 1 ? 'cross' : f.cross![0]! > 0 ? 'from-right' : 'from-left';
       warn(yard, track, f.at - WARNED, what, () => warningFace(what));
       buildJunction({ track, ground, road, masonry, works, yard, extra }, junction);
-      part.add(...works.build(disposables));
+      put(part, ...works.build(disposables));
     }
     const bridge = track.bridges.find((b) => b.feature === f);
     if (bridge) {
       const works = new Works();
       const under = buildBridge({ track, ground, road, masonry, works, yard, extra }, bridge);
       disposables.push(...under.map((m) => m.geometry));
-      part.add(...under, ...works.build(disposables));
+      put(part, ...under, ...works.build(disposables));
     }
-    part.add(...yard.build(disposables));
+    put(part, ...yard.build(disposables));
     group.add(part);
     const mid = track.sampleAt(f.at);
     parts.push({ group: part, x: mid.x, z: mid.z, reach: f.to - f.from });
@@ -161,7 +181,7 @@ export function buildRoadFeatures(
       const yard = new SignYard(track, prints);
       const works = new Works();
       buildExpressway({ track, masonry, works, yard, extra }, d, from, from + long);
-      part.add(...works.build(disposables), ...yard.build(disposables));
+      put(part, ...works.build(disposables), ...yard.build(disposables));
       group.add(part);
       const mid = track.sampleAt(from + long / 2);
       parts.push({ group: part, x: mid.x, z: mid.z, reach: long });
@@ -173,6 +193,7 @@ export function buildRoadFeatures(
 
   return {
     group,
+    solids,
     cull(x, z, radius) {
       for (const p of parts) {
         const dx = p.x - x;
