@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import type { ModelLibrary } from '../models';
-import { coarser, ShadowCount, SHADOWS_WITHIN, simplifierReady } from './coarse';
+import { coarser, copies, ShadowCount, SHADOWS_WITHIN, simplifierReady } from './coarse';
 import type { GlowField } from './glow';
 import { GLOW_GLSL } from './glow';
 
@@ -158,10 +158,19 @@ export class CarPark {
   private readonly rows = new Map<CarName, [Row, Row]>();
   private readonly dressed = new Map<THREE.Material, THREE.MeshStandardMaterial>();
   private readonly matrix = new THREE.Matrix4();
-  private readonly seen: { car: TownCar; gap: number }[] = [];
+  /** Every car near enough to draw, and how far off: nearest first. */
+  private readonly seen: TownCar[] = [];
+  private readonly gaps = new Map<TownCar, number>();
+  private readonly nearest = (a: TownCar, b: TownCar): number => this.gaps.get(a)! - this.gaps.get(b)!;
 
   constructor(private readonly kit: CarKit, private readonly glow: GlowField, private readonly clock: { value: number }, private readonly night: { value: number }) {
     this.group.name = 'town-cars';
+  }
+
+  /** Make ready for these, before there is a race on. */
+  finish(moving: Iterable<TownCar>): void {
+    for (const car of this.parked) this.rowsOf(car.name);
+    for (const car of moving) this.rowsOf(car.name);
   }
 
   private rowsOf(name: CarName): [Row, Row] | null {
@@ -185,13 +194,8 @@ export class CarPark {
           wearing = dress(material, paints, this.glow, this.clock, this.night);
           this.dressed.set(material, wearing);
         }
-        const mesh = new THREE.InstancedMesh(own, wearing, COPIES);
-        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(COPIES * 3).fill(1), 3);
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        const mesh = copies(own, wearing, COPIES, true);
         mesh.castShadow = paints || kind.parts.length === 1;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
         this.group.add(mesh);
         return mesh;
       });
@@ -202,49 +206,53 @@ export class CarPark {
     return both;
   }
 
-  update(camera: THREE.Camera, moving: Iterable<TownCar>): void {
+  private look(car: TownCar, eye: THREE.Vector3, fx: number, fz: number): void {
+    const dx = car.x - eye.x;
+    const dz = car.z - eye.z;
+    const gap = Math.sqrt(dx * dx + dz * dz);
+    if (gap > REACH || dx * fx + dz * fz < -12) return;
+    this.seen.push(car);
+    this.gaps.set(car, gap);
+  }
+
+  update(camera: THREE.Camera, moving: readonly TownCar[]): void {
     for (const both of this.rows.values()) for (const row of both) row.count = row.near = 0;
     const eye = camera.position;
     const e = camera.matrixWorld.elements;
-    const fx = -e[8]!;
-    const fz = -e[10]!;
     const { seen } = this;
     seen.length = 0;
-    const look = (car: TownCar): void => {
-      const dx = car.x - eye.x;
-      const dz = car.z - eye.z;
-      const gap = Math.hypot(dx, dz);
-      if (gap < REACH && dx * fx + dz * fz > -12) seen.push({ car, gap });
-    };
-    for (const car of this.parked) look(car);
-    for (const car of moving) look(car);
+    for (const car of this.parked) this.look(car, eye, -e[8]!, -e[10]!);
+    for (const car of moving) this.look(car, eye, -e[8]!, -e[10]!);
     // Nearest first: if there is not room for all of them it is the far ones
     // that go, and the shadows only want the front of the list.
-    seen.sort((a, b) => a.gap - b.gap);
-    for (const { car, gap } of seen) {
-      const row = this.rowsOf(car.name)?.[gap < ROUGH_FROM ? 0 : 1];
+    seen.sort(this.nearest);
+    for (const car of seen) {
+      const gap = this.gaps.get(car)!;
+      const row = this.rows.get(car.name)?.[gap < ROUGH_FROM ? 0 : 1];
       if (!row || row.count >= COPIES) continue;
       const i = row.count++;
       if (gap < SHADOWS_WITHIN) row.near = row.count;
       const c = Math.cos(car.yaw);
       const s = Math.sin(car.yaw);
       this.matrix.set(c, 0, s, car.x, 0, 1, 0, car.y, -s, 0, c, car.z, 0, 0, 0, 1);
-      row.meshes.forEach((mesh, part) => {
+      for (let part = 0; part < row.meshes.length; part++) {
+        const mesh = row.meshes[part]!;
         this.matrix.toArray(mesh.instanceMatrix.array, i * 16);
         if (row.paints[part]) mesh.instanceColor!.setXYZ(i, car.colour[0], car.colour[1], car.colour[2]);
-      });
+      }
       row.running.setXY(i, car.lamps, car.rolled);
     }
     for (const both of this.rows.values()) {
       for (const { meshes, shadows, running, count, near } of both) {
-        meshes.forEach((mesh, i) => {
+        for (let i = 0; i < meshes.length; i++) {
+          const mesh = meshes[i]!;
           mesh.count = count;
           mesh.visible = count > 0;
           shadows[i]!.near = near;
-          if (!count) return;
+          if (!count) continue;
           mesh.instanceMatrix.needsUpdate = true;
           mesh.instanceColor!.needsUpdate = true;
-        });
+        }
         if (count) running.needsUpdate = true;
       }
     }

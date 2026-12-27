@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import people from './people.json';
 import type { GlowField } from './glow';
 import { GLOW_GLSL } from './glow';
+import { copies } from './coarse';
 import { loadLayers } from './layers';
 
 export type Pose =
@@ -21,7 +22,9 @@ export const FIGURES: readonly { name: string; rig: string }[] = people.figures;
 export const PACE = { walk: 1.42, stroll: 0.85 };
 
 interface Clip { row: number; frames: number; fps: number }
-const CLIPS = new Map<string, Clip>(people.clips.map((c) => [`${c.rig}/${c.name}`, c]));
+const CLIPS: Record<string, Map<string, Clip>> = { female: new Map(), male: new Map() };
+for (const c of people.clips) CLIPS[c.rig]!.set(c.name, c);
+const clipOf = (who: number, pose: Pose): Clip => CLIPS[people.figures[who]!.rig]!.get(pose)!;
 
 export interface Person {
   /** Index into FIGURES. */
@@ -163,7 +166,8 @@ const FAR = 230;
 /** Of any one person, how many copies can be about at once. */
 const COPIES = 26;
 
-interface Copies { near: THREE.InstancedMesh; far: THREE.InstancedMesh }
+interface Draw { mesh: THREE.InstancedMesh; pose: THREE.InstancedBufferAttribute }
+interface Copies { near: Draw; far: Draw }
 
 export class Crowd {
   readonly group = new THREE.Group();
@@ -182,7 +186,7 @@ export class Crowd {
   private copiesOf(who: number): Copies {
     let found = this.drawn.get(who);
     if (!found) {
-      const cut = (lod: 0 | 1): THREE.InstancedMesh => {
+      const cut = (lod: 0 | 1): Draw => {
         const [start, count] = people.figures[who]!.lods[lod]! as [number, number];
         const geo = new THREE.BufferGeometry();
         for (const [name, a] of Object.entries(this.kit.attributes)) geo.setAttribute(name, a);
@@ -190,16 +194,11 @@ export class Crowd {
         const pose = new THREE.InstancedBufferAttribute(new Float32Array(COPIES * 4), 4);
         pose.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('pose', pose);
-        const mesh = new THREE.InstancedMesh(geo, this.material, COPIES);
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        const mesh = copies(geo, this.material, COPIES, false);
         mesh.customDepthMaterial = this.shadow;
         mesh.castShadow = lod === 0;
-        mesh.receiveShadow = true;
-        // They are picked by where the eye is, just below.
-        mesh.frustumCulled = false;
-        mesh.count = 0;
         this.group.add(mesh);
-        return mesh;
+        return { mesh, pose };
       };
       found = { near: cut(0), far: cut(1) };
       this.drawn.set(who, found);
@@ -207,53 +206,54 @@ export class Crowd {
     return found;
   }
 
+  /** Make ready for these people, before there is a race on. */
+  finish(walking: Iterable<Person>): void {
+    for (const p of this.standing) this.copiesOf(p.who);
+    for (const p of walking) this.copiesOf(p.who);
+  }
+
   /** Put everybody near the camera into the draw, each at their moment. */
-  update(camera: THREE.Camera, time: number, walking: Iterable<Person>): void {
+  update(camera: THREE.Camera, time: number, walking: readonly Person[]): void {
+    for (const { near, far } of this.drawn.values()) near.mesh.count = far.mesh.count = 0;
+    for (const p of this.standing) this.place(p, camera, time);
+    for (const p of walking) this.place(p, camera, time);
     for (const { near, far } of this.drawn.values()) {
-      near.count = 0;
-      far.count = 0;
-    }
-    const eye = camera.position;
-    const e = camera.matrixWorld.elements;
-    const fx = -e[8]!;
-    const fz = -e[10]!;
-    const place = (p: Person): void => {
-      const dx = p.x - eye.x;
-      const dz = p.z - eye.z;
-      const far = dx * dx + dz * dz;
-      if (far > FAR * FAR) return;
-      // Well behind, and too far to throw a shadow into view.
-      if (dx * fx + dz * fz < -9) return;
-      const copies = this.copiesOf(p.who);
-      const mesh = far < NEAR * NEAR ? copies.near : copies.far;
-      if (mesh.count >= COPIES) return;
-      const clip = CLIPS.get(`${FIGURES[p.who]!.rig}/${p.pose}`)!;
-      const at = ((time + p.phase) * clip.fps) % clip.frames;
-      const now = Math.floor(at);
-      const i = mesh.count++;
-      const c = Math.cos(p.yaw) * p.tall;
-      const s = Math.sin(p.yaw) * p.tall;
-      this.matrix.set(c, 0, s, p.x, 0, p.tall, 0, p.y, -s, 0, c, p.z, 0, 0, 0, 1).toArray(mesh.instanceMatrix.array, i * 16);
-      const pose = mesh.geometry.getAttribute('pose') as THREE.InstancedBufferAttribute;
-      pose.setXYZW(i, clip.row + now, clip.row + ((now + 1) % clip.frames), at - now, p.who + Math.min(0.99, p.shade));
-    };
-    for (const p of this.standing) place(p);
-    for (const p of walking) place(p);
-    for (const { near, far } of this.drawn.values()) {
-      for (const mesh of [near, far]) {
+      for (const { mesh, pose } of [near, far]) {
         mesh.visible = mesh.count > 0;
         if (!mesh.count) continue;
         mesh.instanceMatrix.needsUpdate = true;
-        (mesh.geometry.getAttribute('pose') as THREE.InstancedBufferAttribute).needsUpdate = true;
+        pose.needsUpdate = true;
       }
     }
+  }
+
+  private place(p: Person, camera: THREE.Camera, time: number): void {
+    const eye = camera.position;
+    const e = camera.matrixWorld.elements;
+    const dx = p.x - eye.x;
+    const dz = p.z - eye.z;
+    const far = dx * dx + dz * dz;
+    // Out of sight, or well behind and too far to throw a shadow into view.
+    if (far > FAR * FAR || -dx * e[8]! - dz * e[10]! < -9) return;
+    const both = this.drawn.get(p.who);
+    if (!both) return;
+    const { mesh, pose } = far < NEAR * NEAR ? both.near : both.far;
+    if (mesh.count >= COPIES) return;
+    const clip = clipOf(p.who, p.pose);
+    const at = ((time + p.phase) * clip.fps) % clip.frames;
+    const now = Math.floor(at);
+    const i = mesh.count++;
+    const c = Math.cos(p.yaw) * p.tall;
+    const s = Math.sin(p.yaw) * p.tall;
+    this.matrix.set(c, 0, s, p.x, 0, p.tall, 0, p.y, -s, 0, c, p.z, 0, 0, 0, 1).toArray(mesh.instanceMatrix.array, i * 16);
+    pose.setXYZW(i, clip.row + now, clip.row + ((now + 1) % clip.frames), at - now, p.who + Math.min(0.99, p.shade));
   }
 
   dispose(): void {
     // The corners are shared with every other town, and are not ours to throw away;
     // disposing a geometry only lets go of what this one added.
     for (const { near, far } of this.drawn.values()) {
-      for (const mesh of [near, far]) {
+      for (const { mesh } of [near, far]) {
         for (const name of Object.keys(this.kit.attributes)) mesh.geometry.deleteAttribute(name);
         mesh.geometry.dispose();
         mesh.dispose();

@@ -27,6 +27,9 @@ export interface Yard {
   smoke: { at: THREE.Vector3; kind: 'steam' | 'smoke' }[];
   /** Trees and shrubs, for whoever plants the rest of the country to plant too. */
   plants: PlantSpot[];
+  /** Toward the sun, and how high the houses round here generally are. */
+  toSun: THREE.Vector3;
+  tall: number;
 }
 
 export interface Dress {
@@ -36,10 +39,20 @@ export interface Dress {
   back?: WallStyle;
 }
 
-export class Builder {
+/**
+ * Everything solid on about one block, in three meshes: its walls, its signs and
+ * all the rest. Many builders put into the same one.
+ */
+export class Bucket {
   readonly walls = new Walls();
   readonly solid = new Shape();
   readonly signs = new Signs();
+}
+
+export class Builder {
+  readonly walls: Walls;
+  readonly solid: Shape;
+  readonly signs: Signs;
 
   x = 0;
   y = 0;
@@ -48,7 +61,11 @@ export class Builder {
   private cos = 1;
   private sin = 0;
 
-  constructor(readonly yard: Yard, readonly rng: Rng, readonly company: Company) {}
+  constructor(readonly yard: Yard, readonly rng: Rng, readonly company: Company, bucket: Bucket) {
+    this.walls = bucket.walls;
+    this.solid = bucket.solid;
+    this.signs = bucket.signs;
+  }
 
   /**
    * Everything after this is measured from here: x to the right as you stand
@@ -70,7 +87,8 @@ export class Builder {
   }
 
   paint(p: Paint): Shape {
-    return this.solid.paint(p);
+    // Others build into the same mesh, and leave it measuring from where they were.
+    return this.solid.at(this.x, this.y, this.z, this.yaw).paint(p);
   }
 
   /** A flat wall, its corners given across and up from the point at its foot. */
@@ -136,8 +154,22 @@ export class Builder {
   plant(species: PlantSpot['species'], x: number, y: number, z: number, height: number): void {
     const { rng } = this;
     this.yard.plants.push({
-      at: this.point(x, y, z), height, rot: rng() * Math.PI * 2, species, pick: rng(), tint: rng.range(0.85, 1.1),
+      at: this.point(x, y, z), height, rot: rng() * Math.PI * 2, species, pick: rng(), tint: rng.range(0.85, 1.1) * this.shaded(z),
     });
+  }
+
+  /**
+   * How much light gets to something growing here. Trees are lit without being
+   * shadowed (a card would shade itself), so one behind a building would shine
+   * as if it stood in a field.
+   */
+  private shaded(z: number): number {
+    const { toSun, tall } = this.yard;
+    const behind = -(toSun.x * this.sin + toSun.z * this.cos);
+    if (behind < 0.12 || !tall) return 1;
+    // How high the shade of the house behind comes, where this is planted.
+    const climbs = (toSun.y / behind) * Math.max(2, z + 6);
+    return climbs < tall ? 0.42 : 0.42 + Math.min(0.58, (climbs - tall) / tall);
   }
 
   smoke(x: number, y: number, z: number, kind: 'steam' | 'smoke' = 'smoke'): void {

@@ -57,7 +57,9 @@ export class GlowField {
   };
 
   private glows: readonly Glow[] = [];
-  private readonly near: { glow: Glow; gap: number }[] = [];
+  /** The nearest so far, nearest first, and how far each is. */
+  private readonly near: Glow[] = [];
+  private readonly gaps = new Float32Array(GLOWS + 1);
   private readonly ahead = new THREE.Vector3();
 
   setGlows(glows: readonly Glow[]): void {
@@ -70,31 +72,38 @@ export class GlowField {
    * lamp that has one of those is not lit a second time by this.
    */
   update(camera: THREE.Camera, night: number, lit: readonly { position: THREE.Vector3; intensity: number }[], full: number): void {
-    const { near, uniforms, ahead } = this;
-    near.length = 0;
-    if (night <= 0.01) {
-      uniforms.glowCount.value = 0;
-      return;
-    }
+    const { near, gaps, uniforms, ahead } = this;
+    uniforms.glowCount.value = 0;
+    if (night <= 0.01) return;
     const eye = camera.position;
     camera.getWorldDirection(ahead);
+    let found = 0;
     for (const glow of this.glows) {
       const dx = glow.at.x - eye.x;
       const dz = glow.at.z - eye.z;
-      const gap = Math.hypot(dx, dz);
+      const gap = Math.sqrt(dx * dx + dz * dz);
       // What is behind is out of sight, except for what it throws forward.
       if (gap > REACH || (gap > SPREAD && dx * ahead.x + dz * ahead.z < 0)) continue;
-      near.push({ glow, gap });
+      if (found > GLOWS && gap >= gaps[GLOWS]!) continue;
+      // Slid into its place among the few that are kept.
+      let i = Math.min(found, GLOWS);
+      while (i > 0 && gaps[i - 1]! > gap) {
+        gaps[i] = gaps[i - 1]!;
+        near[i] = near[i - 1]!;
+        i--;
+      }
+      gaps[i] = gap;
+      near[i] = glow;
+      if (found <= GLOWS) found++;
     }
-    near.sort((a, b) => a.gap - b.gap);
-    const count = Math.min(GLOWS, near.length);
+    const count = Math.min(GLOWS, found);
     // The last few fade out, so none is switched off while you look at it.
-    const edge = near.length > GLOWS ? near[GLOWS]!.gap : REACH;
+    const edge = found > GLOWS ? gaps[GLOWS]! : REACH;
     for (let i = 0; i < count; i++) {
-      const { glow, gap } = near[i]!;
-      const own = lit.find((l) => l.position.equals(glow.at));
-      const left = own ? 1 - Math.min(1, own.intensity / Math.max(1, full * night)) : 1;
-      const fade = Math.min(1, (edge - gap) / (edge * 0.25));
+      const glow = near[i]!;
+      let left = 1;
+      for (const light of lit) if (light.position.equals(glow.at)) left = 1 - Math.min(1, light.intensity / Math.max(1, full * night));
+      const fade = Math.min(1, (edge - gaps[i]!) / (edge * 0.25));
       uniforms.glowAt.value[i]!.set(glow.at.x, glow.at.y, glow.at.z, glow.down ? 1 : 0);
       uniforms.glowTint.value[i]!.copy(glow.tint).multiplyScalar(night * left * fade);
     }

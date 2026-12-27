@@ -146,9 +146,9 @@ export const citySegments = (segments: readonly BiomeSegment[]): CitySegment[] =
 export const inCity = (segments: readonly BiomeSegment[], s: number): boolean =>
   biomeAt(segments, s) === 'city';
 
-/** Between a city's first building and its last, where the road is a street. */
+/** Through a city or a village, where there are kerbs and walls and no crash barrier. */
 export const onStreet = (segments: readonly BiomeSegment[], s: number): boolean =>
-  segments.some((b) => b.kind === 'city' && s >= b.from && s <= b.to);
+  segments.some((b) => (b.kind === 'city' || b.kind === 'village') && s >= b.from && s <= b.to);
 
 export const cityBlend = (segments: readonly BiomeSegment[], s: number, ramp = 70): number =>
   blendAt(segments, s, 'city', ramp);

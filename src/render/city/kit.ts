@@ -204,12 +204,6 @@ const THINGS: Record<string, Making> = {
     }
     return { reach: 160, shadow: false };
   },
-  wire(s) {
-    s.paint(BLACK);
-    const at = (t: number): number => -0.06 * (1 - (t * 2 - 1) ** 2);
-    for (let i = 0; i < 8; i++) s.bar(i / 8 - 0.5, at(i / 8), 0, (i + 1) / 8 - 0.5, at((i + 1) / 8), 0, 0.03);
-    return { reach: 200, shadow: false };
-  },
 
   // -------------------------------------------------------- the kerbside
   bollard(s) {
@@ -695,6 +689,27 @@ const THINGS: Record<string, Making> = {
     s.box(0, 0.75, -0.03, 2, 0.07, 0.03);
     for (let i = 0; i < 13; i++) s.box(-0.93 + i * 0.155, 0, 0, 0.085, 0.95 + (i % 2) * 0.04, 0.022);
     return { reach: 130 };
+  },
+  drywall(s) {
+    // Three metres of dry stone, with the odd one standing on edge along the top.
+    s.paint(paint('rubble', 0x98907f)).box(0, -0.4, 0, 3.02, 1.18, 0.5);
+    s.box(0, 0.78, 0, 3.02, 0.1, 0.56, true);
+    for (let i = 0; i < 9; i++) s.box(-1.35 + i * 0.335, 0.86, 0.02 * (i % 3), 0.2, 0.15 + (i % 4) * 0.03, 0.42);
+    return { reach: 330 };
+  },
+  whitewall(s) {
+    s.paint(paint('plaster', 0xeae4d6)).box(0, -0.4, 0, 3.02, 1.2, 0.34);
+    s.paint(paint('clay', 0xb8653a)).box(0, 0.8, 0, 3.02, 0.08, 0.46, true);
+    return { reach: 330 };
+  },
+  cane(s) {
+    // Bamboo, tied.
+    s.paint(paint('planks', 0x9a8450));
+    for (let i = 0; i < 17; i++) s.tube(-0.94 + i * 0.1175, 0, 0, 0.036, 0.034, 0.98 + (i % 3) * 0.04, 5);
+    s.paint(paint('planks', 0x6e5a34));
+    for (const y of [0.3, 0.78]) s.box(0, y, 0.045, 2, 0.05, 0.03, true);
+    s.box(-1, -0.2, 0, 0.1, 1.35, 0.1);
+    return { reach: 190 };
   },
   postrail(s) {
     s.paint(DARKWOOD);

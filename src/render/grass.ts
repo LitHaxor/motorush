@@ -169,6 +169,8 @@ export class GrassField {
   private readonly grid = new Float32Array(ROWS * COLS * 3);
   private readonly bare = new Uint8Array(ROWS * COLS);
   private share = 1;
+  /** Where not to grow it, in the world: paths, and the floors of houses. */
+  keepOff: ((x: number, z: number) => boolean) | null = null;
 
   constructor(
     private readonly track: Track,
@@ -302,6 +304,8 @@ export class GrassField {
       // beside it.
       : Math.floor(GRASS.perCell * clamp((b - a) / GRASS.out + 0.25, 0, 1)
         * clamp(track.stretch(s + CELL / 2, side * (a + b) / 2), 0.15, 1));
+    // Somebody keeps a village's gardens.
+    const mown = 1 - blendAt(this.biomes, s, 'village', 20) * 0.62;
     let n = 0;
     for (let k = 0; k < wanted; k++) {
       const u = rng() * (ROWS - 1);
@@ -321,10 +325,11 @@ export class GrassField {
           + (grid[(i + COLS + 1) * 3 + axis] - grid[(i + COLS) * 3 + axis]) * fv;
         roots.array[n * 3 + axis] = near + (far - near) * fu;
       }
+      if (this.keepOff?.(roots.array[n * 3]!, roots.array[n * 3 + 2]!)) continue;
       looks.array[n * 4] = Math.cos(turn);
       looks.array[n * 4 + 1] = Math.sin(turn);
       // Shorter on the island and by the kerb, where somebody mows it.
-      looks.array[n * 4 + 2] = size * (side === 0 ? 0.6 : 0.8 + Math.min(1, t * 6) * 0.45);
+      looks.array[n * 4 + 2] = size * mown * (side === 0 ? 0.6 : 0.8 + Math.min(1, t * 6) * 0.45);
       n++;
     }
     for (let i = 0; i < n; i++) looks.array[i * 4 + 3] = i / n;

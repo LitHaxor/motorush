@@ -5,7 +5,7 @@
 // every chair in the city, and the ones behind you are not in it.
 
 import * as THREE from 'three';
-import { ShadowCount, SHADOWS_WITHIN } from './coarse';
+import { copies, ShadowCount, SHADOWS_WITHIN } from './coarse';
 
 export interface Thing {
   geometry: THREE.BufferGeometry;
@@ -81,15 +81,9 @@ export class Field {
     for (const [name, kept] of this.things) {
       const count = kept.tints.length / 3;
       const draw = (geometry: THREE.BufferGeometry, from: number, to: number): Draw => {
-        const mesh = new THREE.InstancedMesh(geometry, kept.material, count);
+        const mesh = copies(geometry, kept.material, count, true);
         mesh.name = name;
-        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
         mesh.castShadow = kept.shadow && from < SHADOWS_WITHIN;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-        mesh.count = 0;
         mesh.visible = false;
         this.group.add(mesh);
         return { mesh, shadows: new ShadowCount(mesh), from, to };
@@ -106,30 +100,15 @@ export class Field {
     if (eye.distanceTo(this.last) < STRIDE && this.facing.dot(this.lastFacing) > 0.97) return;
     this.last.copy(eye);
     this.lastFacing.copy(this.facing);
-    const { x: fx, z: fz } = this.facing;
-    for (const { matrices, tints, draws } of this.things.values()) {
-      for (const { mesh, shadows, from, to } of draws) {
-        const out = mesh.instanceMatrix.array;
-        const colours = mesh.instanceColor!.array;
-        let n = 0;
-        const take = (near: number, far: number): void => {
-          for (let i = 0, k = 0; k < tints.length; i += 16, k += 3) {
-            const dx = matrices[i + 12]! - eye.x;
-            const dz = matrices[i + 14]! - eye.z;
-            const d = dx * dx + dz * dz;
-            if (d < near * near || d >= far * far || dx * fx + dz * fz < -BEHIND) continue;
-            for (let j = 0; j < 16; j++) out[n * 16 + j] = matrices[i + j]!;
-            colours[n * 3] = tints[k]!;
-            colours[n * 3 + 1] = tints[k + 1]!;
-            colours[n * 3 + 2] = tints[k + 2]!;
-            n++;
-          }
-        };
+    for (const kept of this.things.values()) {
+      for (const draw of kept.draws) {
+        const { mesh, shadows, from, to } = draw;
         // The ones near enough to throw a shadow first.
         const split = Math.min(to, Math.max(from, SHADOWS_WITHIN));
-        if (mesh.castShadow) take(from, split);
+        let n = 0;
+        if (mesh.castShadow) n = this.take(kept, mesh, 0, from, split);
         shadows.near = n;
-        take(mesh.castShadow ? split : from, to);
+        n = this.take(kept, mesh, n, mesh.castShadow ? split : from, to);
         mesh.count = n;
         mesh.visible = n > 0;
         if (!n) continue;
@@ -141,6 +120,26 @@ export class Field {
         mesh.instanceColor!.needsUpdate = true;
       }
     }
+  }
+
+  /** Copy in those between two distances, after the `n` already there. */
+  private take({ matrices, tints }: Kept, mesh: THREE.InstancedMesh, n: number, near: number, far: number): number {
+    const { x, z } = this.last;
+    const { x: fx, z: fz } = this.facing;
+    const out = mesh.instanceMatrix.array;
+    const colours = mesh.instanceColor!.array;
+    for (let i = 0, k = 0; k < tints.length; i += 16, k += 3) {
+      const dx = matrices[i + 12]! - x;
+      const dz = matrices[i + 14]! - z;
+      const d = dx * dx + dz * dz;
+      if (d < near * near || d >= far * far || dx * fx + dz * fz < -BEHIND) continue;
+      for (let j = 0; j < 16; j++) out[n * 16 + j] = matrices[i + j]!;
+      colours[n * 3] = tints[k]!;
+      colours[n * 3 + 1] = tints[k + 1]!;
+      colours[n * 3 + 2] = tints[k + 2]!;
+      n++;
+    }
+    return n;
   }
 
   /** Only what is ours: the shapes and the material belong to the kit. */

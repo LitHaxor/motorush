@@ -197,6 +197,13 @@ export function buildScenery(
     group.add(towns.group);
     disposables.push(towns);
   }
+  /** Whether a village has put a house or a path here, or nearly. */
+  const builtOn = (s: number, lateral: number, near = 0): boolean => {
+    if (!towns) return false;
+    const p = track.toWorld(s, lateral);
+    if (!near) return towns.covers(p.x, p.z);
+    return [[0, 0], [near, 0], [-near, 0], [0, near], [0, -near]].some(([x, z]) => towns.covers(p.x + x!, p.z + z!));
+  };
   const submerged = (s: number, lateral: number): boolean =>
     track.sampleAt(s).y + elevate(s, lateral) < ground.waterAt(s, lateral < 0 ? -1 : 1) + 0.2;
 
@@ -269,7 +276,7 @@ export function buildScenery(
       // None standing in a lake. They are far behind the barrier, so there is
       // nobody to ride into the one that is not drawn.
       // A street plants its own, where the kerb and the shops leave room for one.
-      if (submerged(o.s, o.lateral) || (towns && inCity(biomes, o.s))) treePlacements.pop();
+      if (submerged(o.s, o.lateral) || (towns && (inCity(biomes, o.s) || builtOn(o.s, o.lateral, 1.6)))) treePlacements.pop();
     }
   }
 
@@ -284,7 +291,7 @@ export function buildScenery(
       keep: (s, lateral) => {
         const sea = coastAt(biomes, s);
         if (sea.blend > 0.2 && Math.sign(lateral) === sea.side) return false;
-        if (!ours(s, lateral, 1)) return false;
+        if (!ours(s, lateral, 1) || builtOn(s, lateral, 2.4)) return false;
         return !submerged(s, lateral) && ground.normalAt(s, lateral).y > 0.72;
       },
     });
@@ -371,7 +378,7 @@ export function buildScenery(
         if (inCity(biomes, s)) return false;
         const sea = coastAt(biomes, s);
         if (sea.blend > 0.4 && Math.sign(lateral) === sea.side) return false;
-        if (!ours(s, lateral, 0) || submerged(s, lateral)) return false;
+        if (!ours(s, lateral, 0) || submerged(s, lateral) || builtOn(s, lateral)) return false;
         // Thinned on the inside of a corner, where there is less ground to fill.
         if (((s * 7.13) % 1 + 1) % 1 > track.stretch(s, lateral)) return false;
         return Math.abs(lateral) < 22 || !isRocky(ground.normalAt(s, lateral).y);
@@ -402,7 +409,7 @@ export function buildScenery(
   const rockPlacements: { s: number; lateral: number; scale: number; rot: number }[] = [];
   for (let i = 0; i < rockCount; i++) {
     const s = rng.range(10, track.length);
-    if (inCity(biomes, s)) continue;
+    if (onStreet(biomes, s)) continue;
     const rock = {
       s,
       lateral: (rng.chance(0.5) ? -1 : 1) * rng.range(edge + 1.2, 60),
@@ -538,7 +545,7 @@ export function buildScenery(
   const legMat = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.8 });
   disposables.push(boardGeo, legGeo, legMat);
   for (let s = 420; s < track.length; s += rng.range(500, 900)) {
-    if (inCity(biomes, s)) continue;
+    if (onStreet(biomes, s)) continue;
     const sign = rng.chance(0.5) ? -1 : 1;
     const lateral = sign * rng.range(20, 30);
     // Nor down in a valley, where the only people to read it are in boats.

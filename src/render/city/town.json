@@ -162,12 +162,12 @@
   },
   {
    "name": "gravel",
-   "source": "stony_dirt_path",
+   "source": "pebble_ground_01",
    "tile": 2.4,
    "mean": [
-    0.0659,
-    0.0371,
-    0.0184
+    0.2826,
+    0.2273,
+    0.1746
    ]
   },
   {

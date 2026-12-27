@@ -127,3 +127,26 @@ export function overlap(a: Plot, b: Plot, slack = 0): boolean {
   }
   return true;
 }
+
+/** Ground that has been built on or laid, a square at a time. */
+export class Cover {
+  private readonly squares = new Set<number>();
+
+  /** A rectangle this wide and deep, turned, with its middle at `x`, `z`. */
+  mark(x: number, z: number, wide: number, deep: number, yaw: number): void {
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    for (let i = -wide / 2; i <= wide / 2; i += SQUARE * 0.7) {
+      for (let j = -deep / 2; j <= deep / 2; j += SQUARE * 0.7) {
+        this.squares.add(square(x + i * cos + j * sin, z - i * sin + j * cos));
+      }
+    }
+  }
+
+  has(x: number, z: number): boolean {
+    return this.squares.has(square(x, z));
+  }
+}
+
+const SQUARE = 0.8;
+const square = (x: number, z: number): number => (Math.floor(x / SQUARE) + 32768) * 65536 + Math.floor(z / SQUARE) + 32768;

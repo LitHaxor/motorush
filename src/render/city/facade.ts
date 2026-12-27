@@ -208,7 +208,8 @@ vec3 wallBump = textureGrad(skinBumps, vec3(skinUv, float(layer)), dux, duy).xyz
 float lift = p.y;
 // Rain runs down, and the street splashes up.
 float weather = textureGrad(skinColour, vec3(p * vec2(0.031, 0.009) + seed * 0.13, ${SKIN.plaster.toFixed(1)}), dux * 0.06, duy * 0.02).r / skinMean[${SKIN.plaster}].r;
-wallColour *= mix(1.0, clamp(weather, 0.55, 1.2), 0.38) * mix(0.74, 1.0, smoothstep(0.0, 1.6, lift));
+if (layer == ${SKIN.plaster}) wallColour = mix(base, wallColour, 0.45);
+wallColour *= mix(1.0, clamp(weather, 0.6, 1.08), 0.26) * mix(0.76, 1.0, smoothstep(0.0, 1.6, lift));
 
 Pane pane;
 pane.colour = wallColour;
@@ -390,7 +391,7 @@ if (kind > 0 && up > 0.0 && p.y < vGrid.w) {
         clothColour = vec3(0.74, 0.68, 0.55);
       }
       cloth = mix(cloth, 0.4, small);
-      shine = mix(shine, clothColour * (warm * power * 0.42), cloth);
+      shine = mix(shine, clothColour * (warm * warm * power * 0.3), cloth);
       colour = clothColour * cloth * 0.55;
 
       // What the glass throws back. Overhead it is sky; lower down it is the
@@ -493,7 +494,7 @@ if (pane.mirror > 0.0) {
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 if (glowCount > 0) reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(vAt, worldFacing);
 // The street gives back what falls on it: most to the lowest floors.
-reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * mix(0.55, 1.0, exp(-max(0.0, lift) * 0.06)) * 1.15;
+reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * mix(0.5, 1.0, exp(-max(0.0, lift) * 0.06)) * 0.72;
 reflectedLight.indirectDiffuse *= pane.open;`);
   };
   material.customProgramCacheKey = () => 'town-facade';

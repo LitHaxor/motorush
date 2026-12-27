@@ -110,7 +110,7 @@ vTint = tint.rgb * tint.rgb;
 vec3 worldFacing = inverseTransformDirection(normal, viewMatrix);
 if (glowCount > 0) reflectedLight.directDiffuse += BRDF_Lambert(material.diffuseColor) * lampGlow(vAt, worldFacing);
 // What the street gives back, to anything that is not looking at the sky.
-reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * (0.95 - 0.7 * max(0.0, worldFacing.y));`);
+reflectedLight.indirectDiffuse += BRDF_Lambert(material.diffuseColor) * streetLight * (0.6 - 0.45 * max(0.0, worldFacing.y));`);
   };
   material.customProgramCacheKey = () => 'town-solid';
   return material;

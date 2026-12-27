@@ -65,6 +65,9 @@ interface Bird { x: number; y: number; z: number; home: THREE.Vector3; vx: numbe
 
 const FLOCK_WAKES = 17;
 
+const within = (eye: THREE.Vector3, x: number, z: number, reach: number): boolean =>
+  (x - eye.x) * (x - eye.x) + (z - eye.z) * (z - eye.z) < reach * reach;
+
 export class Bustle {
   readonly walkers: Walker[] = [];
   readonly strollers: Stroller[] = [];
@@ -85,6 +88,14 @@ export class Bustle {
 
   constructor(private readonly track: Track) {
     this.group.name = 'bustle';
+  }
+
+  everybody(): Person[] {
+    return [...this.walkers, ...this.strollers].map((w) => w.person);
+  }
+
+  everyCar(): TownCar[] {
+    return [...this.passers, ...this.turners].map((c) => c.car);
   }
 
   flock(at: THREE.Vector3, count: number, rng: Rng): void {
@@ -120,12 +131,10 @@ export class Bustle {
     const { track, at } = this;
     this.people.length = 0;
     this.cars.length = 0;
-    const near = (x: number, z: number, reach: number): boolean =>
-      (x - eye.x) * (x - eye.x) + (z - eye.z) * (z - eye.z) < reach * reach;
 
     for (const w of this.walkers) {
       const p = w.person;
-      if (p.x !== 0 && !near(p.x, p.z, 270)) continue;
+      if (p.x !== 0 && !within(eye, p.x, p.z, 270)) continue;
       w.s += w.dir * (p.pose === 'walk' ? PACE.walk : PACE.stroll) * p.tall * dt;
       if (w.s > w.to) w.dir = -1;
       else if (w.s < w.from) w.dir = 1;
@@ -139,7 +148,7 @@ export class Bustle {
     }
     for (const w of this.strollers) {
       const p = w.person;
-      if (!near(w.from.x, w.from.z, 230)) continue;
+      if (!within(eye, w.from.x, w.from.z, 230)) continue;
       const far = w.from.distanceTo(w.to);
       w.at += (w.dir * (p.pose === 'walk' ? PACE.walk : PACE.stroll) * dt) / far;
       if (w.at > 1) w.dir = -1;
@@ -156,7 +165,7 @@ export class Bustle {
       if (c.s > c.to) c.s = c.from;
       else if (c.s < c.from) c.s = c.to;
       track.toWorld(c.s, c.side * (track.edgeAt(c.s) + c.out), at);
-      if (!near(at.x, at.z, 330)) continue;
+      if (!within(eye, at.x, at.z, 330)) continue;
       const { car } = c;
       car.x = at.x;
       car.y = at.y + 0.06;
@@ -194,8 +203,13 @@ export class Bustle {
     let n = 0;
     for (const flock of this.flocks) {
       const home = flock[0]!.home;
-      if (!near(home.x, home.z, 150)) {
-        for (const b of flock) Object.assign(b, { x: b.home.x, y: b.home.y, z: b.home.z, up: 0 });
+      if (!within(eye, home.x, home.z, 150)) {
+        for (const b of flock) {
+          b.x = b.home.x;
+          b.y = b.home.y;
+          b.z = b.home.z;
+          b.up = 0;
+        }
         continue;
       }
       const scared = Math.hypot(home.x - rider.x, home.z - rider.z) < FLOCK_WAKES;

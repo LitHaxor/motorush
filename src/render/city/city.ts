@@ -12,7 +12,7 @@ import { CITY, TRACK } from '../../sim/config';
 import type { Track } from '../../sim/track';
 import type { Rng } from '../../sim/types';
 import { chordBow, islandDepth, maxChordLength } from '../siting';
-import { Builder, type Yard } from './builder';
+import { Bucket, Builder, type Yard } from './builder';
 import { backdrop, PLOTS, RECIPES, type Lot, type Trade } from './buildings';
 import type { Bustle } from './bustle';
 import { LAMPS, type CarName, type TownCar } from './cars';
@@ -53,8 +53,8 @@ export interface CityPlan {
   crossings: readonly { s: number }[];
   /** 0 by day to 1. Who is out, and whose lights are on. */
   night: number;
-  /** Every builder that has something to show for itself. */
-  builders: Builder[];
+  /** What it is all built into, a block to each. */
+  buckets: Bucket[];
   cars: { has(name: CarName): boolean };
 }
 
@@ -95,10 +95,15 @@ class CityBuilder {
     this.kind = quarter.kind;
   }
 
+  private bucket = new Bucket();
+
+  private nextBucket(): void {
+    this.bucket = new Bucket();
+    this.plan.buckets.push(this.bucket);
+  }
+
   private builder(): Builder {
-    const b = new Builder(this.yard, this.rng, COMPANY[this.kind]);
-    this.plan.builders.push(b);
-    return b;
+    return new Builder(this.yard, this.rng, COMPANY[this.kind], this.bucket);
   }
 
   /**
@@ -121,6 +126,7 @@ class CityBuilder {
     const { rng } = this;
     let s = from;
     while (s < to - 16) {
+      this.nextBucket();
       let end = Math.min(to, s + rng.range(64, 108));
       if (to - end < 34) end = to;
       this.block(side, s, end);
@@ -220,7 +226,8 @@ class CityBuilder {
       const trade = rule.trade(rng);
       // Room for tables out in front.
       const seats = trade === 'cafe' || trade === 'dinner';
-      const forecourt = seats ? rng.pick([3.1, 3.4, 2.9, 0]) : rng.chance(0.12) ? rng.range(1, 2.5) : rng.range(0, 0.25);
+      // ...or for whatever is being loaded, at the docks, or a few flower beds.
+      const forecourt = kind === 'port' || (kind === 'modern' && trade === 'none') ? rng.range(1.5, 2.6) : seats ? rng.pick([3.1, 3.4, 2.9, 0]) : rng.chance(0.12) ? rng.range(1, 2.5) : rng.range(0, 0.25);
       const d = rng.range(rule.deep[0], rule.deep[1]);
       const mid = s + w / 2;
       const bow = chordBow(w, bend);
@@ -389,10 +396,11 @@ class CityBuilder {
           continue;
         }
         this.park(b, side, s + 5, plan.cars.has('truck') && rng.chance(0.55) ? 'truck' : 'van', LAMPS.hazards);
-        this.stand(b, side, s + 10, KERB + 0.6, LIFT);
+        // What has come off it, stacked at the tail and out of people's way.
+        this.stand(b, side, s + 10, BAY, 0.028);
         b.thing('pallets', 0, 0, 0.1, rng() * 0.4);
-        for (let i = 0; i < 4; i++) b.thing('box_', rng.range(-0.9, 0.9), i > 1 ? 0 : 0.92, rng.range(-0.3, 0.3), rng() * 6, 1.2);
-        b.person('idle_look_around', -1.3, 0, 0.3, rng.range(1, 2), b.company.workers.at(-1));
+        for (let i = 0; i < 4; i++) b.thing('box_', rng.range(-0.8, 0.8), i > 1 ? 0 : 0.92, rng.range(-0.3, 0.3), rng() * 6, 1.2);
+        b.person('idle_look_around', -1, 0, -0.75, rng.range(1, 2), b.company.workers.at(-1));
         s += long;
       } else if (what === 'scooters') {
         const long = Math.min(room(7), rng.range(4.5, 7));
@@ -603,7 +611,7 @@ class CityBuilder {
       }
     }
     if (rng.chance(0.5)) {
-      this.stand(b, side, rng.range(from + 4, to - 4), LINE - 0.7, LIFT);
+      this.stand(b, side, rng.range(from + 4, to - 4), LINE - 0.22, LIFT);
       b.person('work_table', 0, 0, 0, 0.6, b.company.workers.at(-1));
       b.thing('broom', 0, 0, 0, 0.6);
     }
@@ -802,6 +810,7 @@ class CityBuilder {
     let run: number | null = null;
     let b: Builder | null = null;
     let next = 0;
+    let opened = 0;
     for (let s = from; s < to; s += 4) {
       const wide = track.medianAt(s);
       if (wide < CITY.islandMinHalfWidth) {
@@ -809,8 +818,10 @@ class CityBuilder {
         b = null;
         continue;
       }
-      if (run === null || !b || s - run > 120) {
+      if (run === null || !b || s - opened > 110) {
+        opened = s;
         run = run === null ? s : run;
+        this.nextBucket();
         b = this.builder();
       }
       for (const side of [-1, 1] as const) {
@@ -869,6 +880,7 @@ class CityBuilder {
   private lamps(from: number, to: number): void {
     const { yard, rng } = this;
     const look = PAVING[this.kind];
+    this.nextBucket();
     const b = this.builder();
     const EVERY = 27;
     let n = 0;

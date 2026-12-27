@@ -60,3 +60,25 @@ export class ShadowCount {
     mesh.onAfterShadow = () => { mesh.count = all; };
   }
 }
+
+/**
+ * Room for so many copies. Three fills every one of them in as it makes them,
+ * which for a town is a hundredth of a second spent writing numbers that are
+ * about to be written over.
+ */
+export function copies(
+  geometry: THREE.BufferGeometry, material: THREE.Material, count: number, colours: boolean,
+): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, 1);
+  mesh.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(count * 16), 16);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  if (colours) {
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3).fill(1), 3);
+    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  }
+  mesh.count = 0;
+  mesh.receiveShadow = true;
+  // Which ones to draw is worked out from where the eye is.
+  mesh.frustumCulled = false;
+  return mesh;
+}

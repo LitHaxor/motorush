@@ -406,7 +406,6 @@ export class GameView {
     this.scene.add(this.road.group);
     this.grass = new GrassField(world.track, ground, world.biomes, this.road.patches);
     this.grass.setShare(this.quality === 'high' ? fullGrass() : LOW_GRASS);
-    this.grass.fill(world.localRacer.s);
     hideFromMirror(this.grass.group);
     this.scene.add(this.grass.group);
 
@@ -420,6 +419,8 @@ export class GameView {
       this.textures.rock, this.plants, { kit: this.town, crossings: world.crossings },
     );
     this.scene.add(this.scenery.group);
+    this.grass.keepOff = this.scenery.towns?.covers ?? null;
+    this.grass.fill(world.localRacer.s);
     if (this.scenery.towns) lampsOnto(this.road.group, this.scenery.towns.glow);
     this.lights = new Lights(this.scenery.lamps, this.preset);
 

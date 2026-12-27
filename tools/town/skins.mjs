@@ -57,7 +57,7 @@ const SKINS = [
   ['slabs', 'concrete_pavement_02', 2.4],
   ['setts', 'cobblestone_square', 1.8],
   ['tarmac', 'asphalt_02', 3.0],
-  ['gravel', 'stony_dirt_path', 2.4],
+  ['gravel', 'pebble_ground_01', 2.4],
   ['metal', 'concrete_floor_worn_001', 2.0],
   ['shutter', 'painted_metal_shutter', 1.6],
   ['granite', 'granite_tile', 2.0],
