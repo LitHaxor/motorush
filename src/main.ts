@@ -12,7 +12,7 @@ import { Screens, type LinkTrouble, type StartOptions } from './ui/screens';
 import { isRiding } from './sim/racer';
 import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
-import { GRID_SLOTS } from './net/lobby';
+import { GRID_SLOTS, VersionMismatch } from './net/lobby';
 import { RIVALS } from './sim/config';
 import {
   applyCars, applyPeds, applyPickups, applyRacers, reconcileLocalRacer,
@@ -373,7 +373,23 @@ class Game {
       : { kind: 'quick' };
 
     const askedAt = performance.now();
-    const online = await withTimeout(goOnline(session, opts.riderName, { mode }));
+    const online = await withTimeout(
+      goOnline(session, opts.riderName, { mode }).catch((err: unknown) => {
+        if (err instanceof VersionMismatch) return err;
+        throw err;
+      }),
+    );
+    if (online instanceof VersionMismatch) {
+      // Only one end can put this right, and only one of them has a button.
+      this.screens.show('splash');
+      this.screens.setOnlineNote(
+        online.weAreBehind
+          ? 'That room is on a newer version of the game. Reload to join it.'
+          : 'That room is on an older version. Ask its owner to reload and open a new one.',
+        { reload: online.weAreBehind },
+      );
+      return;
+    }
     if (!online) {
       // "Nobody is there" and "we never heard back" are different problems
       // and want different things from the player, so they are not told the
@@ -474,6 +490,7 @@ class Game {
     this.screens.showLobby({
       code: online.code,
       youAreHost: online.isHost,
+      missedNewer: online.missedNewer,
       gridSize: GRID_SLOTS,
       riders: online.seats().map((s) => ({
         slot: s.slot,

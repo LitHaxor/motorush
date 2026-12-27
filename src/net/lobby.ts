@@ -28,6 +28,7 @@ import {
   serverTimestamp,
   set,
 } from 'firebase/database';
+import { GAME_VERSION, versionOf } from './version';
 
 /** Seats on the grid. Index doubles as the Racer.id it drives. */
 export const GRID_SLOTS = 8;
@@ -40,8 +41,14 @@ export const GRID_SLOTS = 8;
  * front row for turning up early.
  */
 export const FIRST_SEAT = GRID_SLOTS - 1;
-/** How many open rooms to consider before giving up and hosting. */
-const SEARCH_LIMIT = 5;
+/**
+ * How many open rooms to consider before giving up and hosting.
+ *
+ * Generous, because some of them may be on another version of the game: the day
+ * an update goes out the oldest rooms are all from before it, and a short list
+ * would be nothing but rooms we cannot join.
+ */
+const SEARCH_LIMIT = 25;
 
 /**
  * Room code alphabet.
@@ -81,6 +88,28 @@ export interface LobbyHandle {
   isHost: boolean;
   /** What you read out to a friend so they can join. */
   code: string;
+  /**
+   * Quick Match passed over a room on a newer version than ours. We are the one
+   * who is out of date, and will go on not finding anybody until we reload.
+   */
+  missedNewer?: boolean;
+}
+
+/**
+ * There is a room with that code, but it is on another version of the game.
+ *
+ * Thrown rather than returned as "no such room", because only one end can put
+ * it right and the player has to be told which.
+ */
+export class VersionMismatch extends Error {
+  /** True if reloading here fixes it; false if it is the room's owner who must. */
+  readonly weAreBehind: boolean;
+
+  constructor(theirs: number) {
+    super(`room is on version ${theirs}, this is ${GAME_VERSION}`);
+    this.name = 'VersionMismatch';
+    this.weAreBehind = theirs > GAME_VERSION;
+  }
 }
 
 export interface LobbyRecord {
@@ -89,6 +118,8 @@ export interface LobbyRecord {
   /** Listed in Quick Match. A custom room is never open. */
   open: boolean;
   code: string;
+  /** The game version it was opened with. Absent on rooms from before there was one. */
+  version?: number;
   /** Host's clock when the race began; absent while still waiting. */
   startedAt?: number | null;
   slots?: Record<string, { uid: string; name: string }>;
@@ -146,6 +177,10 @@ export function freeSeats(record: LobbyRecord | null): number[] {
  * A transaction rather than a plain set: two riders can reach for the same
  * seat in the same instant, and this way the loser finds out by being told
  * the seat was taken rather than by a permission error.
+ *
+ * It says which version we are, and the rules turn it down if the room is on
+ * another. Callers check first so they can say why; this is for the copies of
+ * the game too old to check.
  */
 async function claimSeat(
   db: Database,
@@ -157,7 +192,7 @@ async function claimSeat(
   const seat = ref(db, seatPath(lobbyId, slot));
   try {
     const res = await runTransaction(seat, (current) =>
-      current === null ? { uid, name } : undefined,
+      current === null ? { uid, name, version: GAME_VERSION } : undefined,
     );
     return res.committed && res.snapshot.child('uid').val() === uid;
   } catch {
@@ -194,6 +229,7 @@ export async function hostLobby(
     createdAt: serverTimestamp(),
     open: listed,
     code,
+    version: GAME_VERSION,
   });
 
   // Close the tab and the lobby goes with it, rather than lingering as a
@@ -211,7 +247,7 @@ export async function hostLobby(
  * Returns null when there is no such room, when it is full, or when the race
  * has already started - all of which the player needs told apart from "it
  * worked", so this never silently opens a room of its own the way Quick Match
- * does.
+ * does. Throws VersionMismatch if the only room with it is on another version.
  */
 export async function joinByCode(
   db: Database,
@@ -235,7 +271,12 @@ export async function joinByCode(
     if (record && child.key) rooms.push({ id: child.key, record });
   });
 
+  let mismatch: VersionMismatch | null = null;
   for (const { id, record } of rooms) {
+    if (versionOf(record) !== GAME_VERSION) {
+      mismatch = new VersionMismatch(versionOf(record));
+      continue;
+    }
     if (record.startedAt) continue; // already racing
     for (const slot of freeSeats(record)) {
       if (await claimSeat(db, id, slot, uid, name)) {
@@ -244,6 +285,7 @@ export async function joinByCode(
       }
     }
   }
+  if (mismatch) throw mismatch;
   return null;
 }
 
@@ -283,8 +325,13 @@ export async function joinOrHost(
   }
 
   const candidates: Array<{ id: string; record: LobbyRecord }> = [];
+  let missedNewer = false;
   open.forEach((child) => {
     const record = child.val() as LobbyRecord | null;
+    if (record && versionOf(record) !== GAME_VERSION) {
+      missedNewer ||= versionOf(record) > GAME_VERSION;
+      return;
+    }
     // Never our own room, and never one that is already under way - a rider
     // dropped into a running race has no lobby to wait in.
     if (record && child.key && record.host !== uid && !record.startedAt) {
@@ -305,7 +352,7 @@ export async function joinOrHost(
     }
   }
 
-  return hostLobby(db, uid, name, opts.seed ?? randomSeed(rand));
+  return { ...await hostLobby(db, uid, name, opts.seed ?? randomSeed(rand)), missedNewer };
 }
 
 /**

@@ -2,16 +2,17 @@
 // messages actually flow between two riders who really took seats.
 
 import { readFileSync } from 'node:fs';
-import type { Database } from 'firebase/database';
+import { type Database, ref, set } from 'firebase/database';
 import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { FIRST_SEAT } from '../../src/net/lobby';
+import { FIRST_SEAT, VersionMismatch } from '../../src/net/lobby';
 import { type OnlineRace, goOnline } from '../../src/net/online';
 import type { PeerLink, PeerLinkOptions } from '../../src/net/peer';
 import type { NetSession } from '../../src/net/session';
+import { GAME_VERSION } from '../../src/net/version';
 import type { RacerInput } from '../../src/sim/types';
 
 let env: RulesTestEnvironment;
@@ -208,6 +209,23 @@ describe('input flowing uphill', () => {
   });
 });
 
+describe('a room on another version of the game', () => {
+  it('is reported as that, not as a server we could not reach', async () => {
+    const host = await online('host', 'HOST');
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await set(ref(asModular(ctx.database()), `lobbies/${host.lobbyId}/version`), GAME_VERSION + 1);
+    });
+    const joining = goOnline(sessionFor('guest'), 'GUEST', {
+      openLink: board.open, mode: { kind: 'code', code: host.code },
+    });
+    await expect(joining).rejects.toBeInstanceOf(VersionMismatch);
+
+    const alone = await online('other', 'OTHER');
+    expect(alone.isHost).toBe(true);
+    expect(alone.missedNewer).toBe(true);
+  });
+});
+
 describe('state flowing downhill', () => {
   const source = {
     racers: [{
@@ -224,7 +242,8 @@ describe('state flowing downhill', () => {
       attackDir: 0 as const, place: 8,
     }],
     peds: [],
-    aroundS: 0,
+    pickups: [],
+    aroundS: [0],
     time: 5.0,
     phase: 'racing' as const,
     countdown: 0,

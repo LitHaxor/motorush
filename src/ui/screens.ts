@@ -44,6 +44,8 @@ export interface LobbyView {
   riders: LobbyRider[];
   /** Only the owner gets a start button. */
   youAreHost: boolean;
+  /** There are riders about, but on a newer version of the game than this one. */
+  missedNewer: boolean;
   /** Total seats on the grid; the rest are bots. */
   gridSize: number;
 }
@@ -228,6 +230,7 @@ export class Screens {
       this.callbacks.onOnline('join', { ...settle(), code });
     };
     $('btn-join').addEventListener('click', join);
+    $('btn-reload').addEventListener('click', () => window.location.reload());
     codeField.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') join();
     });
@@ -267,9 +270,15 @@ export class Screens {
     this.setOnlineNote(available ? '' : reason);
   }
 
-  /** A message under the online buttons - a bad code, a room that was full. */
-  setOnlineNote(text: string): void {
+  /**
+   * A message under the online buttons - a bad code, a room that was full.
+   *
+   * `reload` puts a button under it, for when a fresh copy of the game is the
+   * answer: a phone's full-screen browser may have no reload of its own.
+   */
+  setOnlineNote(text: string, { reload = false } = {}): void {
     $('online-note').textContent = text;
+    $('btn-reload').hidden = !reload;
   }
 
   private wireLobby(): void {
@@ -280,8 +289,10 @@ export class Screens {
   /** Draw the room: its code, who is on the grid, and whose move it is. */
   showLobby(view: LobbyView): void {
     $('lobby-code').textContent = view.code || '----';
-    $('lobby-hint').textContent = view.youAreHost
-      ? 'Read the code out to a friend, then start when you are ready.'
+    const alone = view.riders.length === 1;
+    $('lobby-hint').textContent =
+      view.missedNewer && alone ? 'Other riders are on a newer version. Reload the page to race them.'
+      : view.youAreHost ? 'Read the code out to a friend, then start when you are ready.'
       : 'Waiting for the room owner to start.';
 
     const rows = [];

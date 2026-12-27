@@ -9,7 +9,7 @@
 import type { Database } from 'firebase/database';
 import type { RacerInput } from '../sim/types';
 import {
-  type LobbyHandle, type RoomState, type Seat,
+  type LobbyHandle, type RoomState, type Seat, VersionMismatch,
   createRoom, joinByCode, joinOrHost, leave, randomSeed, resetRace, setOpen, startRace, watchRoom,
 } from './lobby';
 import { type PeerLink, openPeerLink } from './peer';
@@ -139,6 +139,8 @@ export interface OnlineRace {
   readonly code: string;
   /** Whoever opened the room, and the only one who can start it. */
   readonly hostUid: string;
+  /** We are out of date, and other riders are in rooms we cannot see into. */
+  readonly missedNewer: boolean;
   /** Riders on the grid right now, including us. */
   seats(): readonly Seat[];
   /** True once the flag has dropped. Guests wait for this. */
@@ -250,7 +252,10 @@ export async function goOnline(
     if (mode.kind === 'create') handle = await createRoom(db, uid, riderName);
     else if (mode.kind === 'code') handle = await joinByCode(db, uid, riderName, mode.code);
     else handle = await joinOrHost(db, uid, riderName);
-  } catch {
+  } catch (err) {
+    // The one failure the player can do something about, so it is not folded in
+    // with "could not reach the server".
+    if (err instanceof VersionMismatch) throw err;
     return null;
   }
   // A bad code is a real answer the player needs told apart from "it worked",
@@ -378,6 +383,7 @@ export async function goOnline(
 
     code: handle.code,
     hostUid: handle.host,
+    missedNewer: handle.missedNewer ?? false,
 
     seats: () => seats,
 

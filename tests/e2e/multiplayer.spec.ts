@@ -7,6 +7,7 @@
 
 import { type APIRequestContext, type Browser, type Page, expect, test } from '@playwright/test';
 import type {} from '../../src/main';
+import { GAME_VERSION } from '../../src/net/version';
 
 // Online is the default; the flag here only points it at the local emulator.
 const ONLINE = '/?emulator=1';
@@ -35,6 +36,16 @@ async function wipeRooms(request: APIRequestContext): Promise<void> {
   // for this project, which is also the only namespace its rules apply to.
   await request.delete('http://127.0.0.1:9000/.json?ns=demo-motorush-default-rtdb', {
     headers: { Authorization: 'Bearer owner' },
+  });
+}
+
+/** A private room opened by some other version of the game. Null predates versions. */
+async function openRoomAs(
+  request: APIRequestContext, code: string, version: number | null,
+): Promise<void> {
+  await request.put(`http://127.0.0.1:9000/lobbies/${code}.json?ns=demo-motorush-default-rtdb`, {
+    headers: { Authorization: 'Bearer owner' },
+    data: { host: 'elsewhere', seed: 7, createdAt: 1, open: false, code, version },
   });
 }
 
@@ -467,5 +478,35 @@ test.describe('an online match', () => {
     await rider.click('#btn-join');
     await expect(rider.locator('#online-note')).toHaveText(/No room with that code/i);
     expect(await rider.evaluate(() => window.motorush!.mode())).toBe('menu');
+  });
+
+  test('a room on another version says who has to reload', async ({ browser, request }) => {
+    const ace = await openRider(browser, 'ACE');
+    const join = async (code: string) => {
+      await ace.fill('#room-code', code);
+      await ace.click('#btn-join');
+    };
+    const note = ace.locator('#online-note');
+    const reload = ace.locator('#btn-reload');
+
+    // Theirs is older. Nothing pressed here can help, so there is no button.
+    await openRoomAs(request, 'ABCD', null);
+    await join('ABCD');
+    await expect(note).toContainText('Ask its owner to reload', { timeout: 30_000 });
+    await expect(reload).toBeHidden();
+
+    // Ours is older. Now there is, and everything else still works too.
+    await openRoomAs(request, 'WXYZ', GAME_VERSION + 1);
+    await join('WXYZ');
+    await expect(note).toContainText('newer version', { timeout: 30_000 });
+    await expect(reload).toBeVisible();
+    await expect(ace.locator('#btn-start')).toBeEnabled();
+    await expect(ace.locator('#btn-quick')).toBeEnabled();
+
+    await reload.click();
+    await ace.waitForFunction(() => window.motorush?.mode() === 'menu', null, {
+      timeout: BOOT_TIMEOUT,
+    });
+    await expect(reload).toBeHidden();
   });
 });

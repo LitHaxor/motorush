@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { type Database, get, ref } from 'firebase/database';
+import { type Database, get, ref, remove, set } from 'firebase/database';
 import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
@@ -9,6 +9,7 @@ import {
   CODE_LENGTH,
   GRID_SLOTS,
   FIRST_SEAT,
+  VersionMismatch,
   createRoom,
   freeSeats,
   joinByCode,
@@ -20,6 +21,7 @@ import {
   startRace,
   watchRoom,
 } from '../../src/net/lobby';
+import { GAME_VERSION } from '../../src/net/version';
 
 let env: RulesTestEnvironment;
 
@@ -115,7 +117,9 @@ describe('joining or hosting', () => {
 
     const snap = await raw((db) => get(ref(db, `lobbies/${h.id}`)));
     expect(snap.val().open).toBe(true);
-    expect(snap.val().slots[String(FIRST_SEAT)]).toEqual({ uid: 'alice', name: 'ALICE' });
+    expect(snap.val().version).toBe(GAME_VERSION);
+    expect(snap.val().slots[String(FIRST_SEAT)])
+      .toEqual({ uid: 'alice', name: 'ALICE', version: GAME_VERSION });
   });
 
   it('puts the second rider in the first host’s lobby', async () => {
@@ -172,6 +176,77 @@ describe('joining or hosting', () => {
   it('honours a supplied seed so a host can be handed one', async () => {
     const h = await joinOrHost(rider('alice'), 'alice', 'ALICE', { seed: 4242 });
     expect(h.seed).toBe(4242);
+  });
+});
+
+describe('riders on different versions of the game', () => {
+  // Every browser builds the road from the seed for itself. Two versions build
+  // two roads, and the race looks fine to both riders until one of them turns
+  // a corner the other does not have.
+
+  /** Pretend this room was opened by another version; null is one from before versions. */
+  const reopenAs = (id: string, version: number | null) =>
+    raw((db) => {
+      const at = ref(db, `lobbies/${id}/version`);
+      return version === null ? remove(at) : set(at, version);
+    });
+  const seatsIn = async (id: string) =>
+    Object.keys((await raw((db) => get(ref(db, `lobbies/${id}/slots`)))).val());
+  const refusal = (join: Promise<unknown>) => join.then(
+    () => { throw new Error('was let in'); },
+    (err: unknown) => err,
+  );
+
+  it('turns you away from a newer room, and says it is you who is behind', async () => {
+    const room = await createRoom(rider('alice'), 'alice', 'ALICE');
+    await reopenAs(room.id, GAME_VERSION + 1);
+    const err = await refusal(joinByCode(rider('bob'), 'bob', 'BOB', room.code));
+    expect(err).toBeInstanceOf(VersionMismatch);
+    expect((err as VersionMismatch).weAreBehind).toBe(true);
+    expect(await seatsIn(room.id)).toEqual([String(FIRST_SEAT)]);
+  });
+
+  it('turns you away from an older room, and says it is them', async () => {
+    const room = await createRoom(rider('alice'), 'alice', 'ALICE');
+    for (const older of [GAME_VERSION - 1, null]) {
+      await reopenAs(room.id, older);
+      const err = await refusal(joinByCode(rider('bob'), 'bob', 'BOB', room.code));
+      expect(err).toBeInstanceOf(VersionMismatch);
+      expect((err as VersionMismatch).weAreBehind).toBe(false);
+    }
+    expect(await seatsIn(room.id)).toEqual([String(FIRST_SEAT)]);
+  });
+
+  it('takes the room it can race in when two share a code', async () => {
+    const theirs = await createRoom(rider('alice'), 'alice', 'ALICE', { rand: () => 0.5 });
+    const ours = await createRoom(rider('cass'), 'cass', 'CASS', { rand: () => 0.5 });
+    expect(ours.code).toBe(theirs.code);
+    await reopenAs(theirs.id, GAME_VERSION + 1);
+    expect((await joinByCode(rider('bob'), 'bob', 'BOB', ours.code))!.id).toBe(ours.id);
+  });
+
+  it('never matches you into another version, and opens a room instead', async () => {
+    for (const version of [GAME_VERSION + 1, null]) {
+      await env.clearDatabase();
+      const theirs = await joinOrHost(rider('alice'), 'alice', 'ALICE');
+      await reopenAs(theirs.id, version);
+      const mine = await joinOrHost(rider('bob'), 'bob', 'BOB');
+      expect(mine.isHost).toBe(true);
+      expect(await seatsIn(theirs.id)).toEqual([String(FIRST_SEAT)]);
+      // Sitting alone in a room nobody can reach is only worth mentioning if
+      // reloading would fix it.
+      expect(mine.missedNewer).toBe(version !== null);
+    }
+  });
+
+  it('looks past a crowd of rooms it cannot join', async () => {
+    for (let i = 0; i < 8; i++) {
+      const old = await joinOrHost(rider(`old${i}`), `old${i}`, `OLD${i}`);
+      await reopenAs(old.id, null);
+    }
+    const ours = await joinOrHost(rider('alice'), 'alice', 'ALICE');
+    expect(ours.isHost).toBe(true);
+    expect((await joinOrHost(rider('bob'), 'bob', 'BOB')).id).toBe(ours.id);
   });
 });
 

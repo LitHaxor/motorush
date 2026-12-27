@@ -69,6 +69,11 @@ describe('creating a lobby', () => {
     await assertSucceeds(set(ref(as(ALICE), 'lobbies/l1'), lobby(ALICE)));
   });
 
+  it('lets them stamp it with their game version', async () => {
+    await assertSucceeds(set(ref(as(ALICE), 'lobbies/l1'), { ...lobby(ALICE), version: 7 }));
+    await assertFails(set(ref(as(ALICE), 'lobbies/l2'), { ...lobby(ALICE), version: 'new' }));
+  });
+
   it('refuses a lobby that names someone else as host', async () => {
     await assertFails(set(ref(as(MALLORY), 'lobbies/l1'), lobby(ALICE)));
   });
@@ -238,6 +243,41 @@ describe('taking a seat on the grid', () => {
 
   it('accepts a name of exactly 16 characters', async () => {
     await assertSucceeds(set(ref(as(BOB), seat(3)), { uid: BOB, name: 'x'.repeat(16) }));
+  });
+
+  describe('in a room stamped with a game version', () => {
+    // A copy of the game that is already open in somebody's browser cannot be
+    // taught to check anything, so the refusal has to come from here.
+    beforeEach(async () => {
+      await seed('lobbies/l1', { ...lobby(ALICE), version: 7 });
+    });
+
+    it('seats a rider on the same version', async () => {
+      await assertSucceeds(set(ref(as(BOB), seat(3)), { uid: BOB, name: 'Bob', version: 7 }));
+    });
+
+    it('refuses a rider on any other', async () => {
+      for (const version of [6, 8, '7']) {
+        await assertFails(set(ref(as(BOB), seat(3)), { uid: BOB, name: 'Bob', version }));
+      }
+    });
+
+    it('refuses a copy too old to say which it is', async () => {
+      await assertFails(set(ref(as(BOB), seat(3)), { uid: BOB, name: 'Bob' }));
+    });
+
+    it('keeps the stamp it was opened with', async () => {
+      await assertFails(set(ref(as(ALICE), 'lobbies/l1/version'), 8));
+    });
+  });
+
+  it('still seats old copies with each other, but nobody newer', async () => {
+    // Rooms opened before there was a stamp. Refusing those would cut off
+    // everybody who has not reloaded yet, in the middle of an evening's racing.
+    await assertSucceeds(set(ref(as(BOB), seat(3)), { uid: BOB, name: 'Bob' }));
+    await assertFails(
+      set(ref(as(MALLORY), seat(4)), { uid: MALLORY, name: 'Mal', version: 7 }),
+    );
   });
 
   it('refuses unknown fields on a seat', async () => {
