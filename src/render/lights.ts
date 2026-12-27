@@ -1,16 +1,16 @@
 // Lamps: the ones on bikes and the ones on poles, and the light standing in the
 // air in front of them.
 //
-// A real light costs something on every surface in view, and adding one means
-// recompiling every material, so there is a fixed handful, moved from lamp post to
-// lamp post as they come up. What bikes and cars throw on the road is in
-// headlamps.ts. The glow in the air is handed to the haze in post.ts: it walks out
-// through the air already, and light in the mist is what a beam is.
+// What they throw on the road is in headlamps.ts, since a real light costs every
+// pixel in view. This decides which street lamps are worth it: the nearest few, a
+// fixed number of them, moved from post to post as they come up. The glow in the
+// air is handed to the haze in post.ts: it walks out through the air already, and
+// light in the mist is what a beam is.
 
 import * as THREE from 'three';
 import type { BikeRig } from './bikemesh';
 import type { CarRig } from './carmesh';
-import { Headlamps, LAMPS, lampSpots, SHINE, type Shining, type Spots } from './headlamps';
+import { Headlamps, LAMPS, lampSpots, POSTS, SHINE, type Shining, type Spots } from './headlamps';
 import type { SkyPreset } from './palette';
 
 /** How far off a street lamp is worth a real light, in metres. */
@@ -18,16 +18,11 @@ export const LAMP_REACH = 170;
 const LAMP_POWER = 520;
 
 export class LampPool {
-  readonly group = new THREE.Group();
-  readonly lights: THREE.SpotLight[];
+  readonly lights: { position: THREE.Vector3; intensity: number }[];
   private readonly nearest: { lamp: THREE.Vector3; gap: number }[] = [];
 
   constructor(private readonly lamps: readonly THREE.Vector3[], count: number) {
-    this.lights = Array.from({ length: count }, () => {
-      const light = new THREE.SpotLight(0xffc88a, 0, 34, 1.12, 0.85, 1.6);
-      this.group.add(light, light.target);
-      return light;
-    });
+    this.lights = Array.from({ length: count }, () => ({ position: new THREE.Vector3(), intensity: 0 }));
   }
 
   /** `night` is how much they are needed, 0 by day. */
@@ -47,10 +42,10 @@ export class LampPool {
     for (const { lamp, gap } of kept) {
       const light = lights.find((l) => l.position.equals(lamp)) ?? free.pop()!;
       light.position.copy(lamp);
-      light.target.position.set(lamp.x, lamp.y - 8, lamp.z);
       light.intensity = night * LAMP_POWER * Math.min(1, Math.max(0, (limit - gap) / (LAMP_REACH * 0.3)));
     }
     for (const light of free) light.intensity = 0;
+    lights.forEach(({ position: p, intensity }, i) => SHINE.posts[i]?.set(p.x, p.y, p.z, intensity));
   }
 }
 
@@ -76,7 +71,6 @@ const BIKE_SIZE = new THREE.Vector3(0.3, 1.45, 0.95);
 const DOWN = new THREE.Vector3(0, -1, 0);
 
 export class Lights {
-  readonly group = new THREE.Group();
   readonly beams: BeamList = { count: 0, at: vectors(), toward: vectors(), tint: vectors(), shape: vectors() };
   private readonly pool: LampPool;
   private readonly lamps = new Headlamps();
@@ -88,8 +82,7 @@ export class Lights {
   private night = 0;
 
   constructor(posts: readonly THREE.Vector3[], preset: SkyPreset) {
-    this.pool = new LampPool(posts, 5);
-    this.group.add(this.pool.group);
+    this.pool = new LampPool(posts, POSTS);
     this.setSky(preset);
   }
 
@@ -172,9 +165,5 @@ export class Lights {
     for (const light of this.pool.lights) {
       if (light.intensity > 1) this.beam(light.position, DOWN, 1.0, 0.16, 1, 0.68, 0.36, 0.42 * (light.intensity / (LAMP_POWER * this.night)));
     }
-  }
-
-  dispose(): void {
-    for (const l of this.pool.lights) l.dispose();
   }
 }

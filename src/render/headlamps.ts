@@ -1,9 +1,9 @@
 // Headlights that land on things.
 //
-// A real spot light for each vehicle would cost every surface in view, and adding
-// one recompiles every material. This is one short list, read by the lighting code
-// all standard materials share, holding the few vehicles near enough to matter:
-// a pair of dipped beams in front of each and a red glow behind.
+// A real spot light for each would cost every pixel in view whether or not it is
+// lit, and adding one recompiles every material. This is one short list, read by the lighting code
+// all standard materials share, holding the few near enough to matter: a pair of
+// dipped beams in front of each vehicle, a red glow behind, and the street lamps.
 //
 // The beam has the shape of the real thing, because that shape is how you know it
 // for one: a flat top just below level, so nobody coming is dazzled, that climbs
@@ -13,6 +13,8 @@ import * as THREE from 'three';
 
 /** Vehicles whose lights reach the ground at once. */
 export const LAMPS = 8;
+/** Street lamps lit at once. */
+export const POSTS = 5;
 /** Metres from the eye at which a vehicle's light is no longer worth one. */
 export const LAMPS_REACH = 150;
 /** Metres of road a dipped beam covers. */
@@ -24,7 +26,7 @@ const POOL = 14;
 const HEAD_POWER = 40;
 const TAIL_POWER = 1.8;
 
-const blank = (): THREE.Vector4[] => Array.from({ length: LAMPS }, () => new THREE.Vector4(0, 0, 0, 0));
+const blank = (length = LAMPS): THREE.Vector4[] => Array.from({ length }, () => new THREE.Vector4(0, 0, 0, 0));
 
 /**
  * `at` and `tail` hold a place and a strength, `toward` a direction and half the
@@ -32,7 +34,7 @@ const blank = (): THREE.Vector4[] => Array.from({ length: LAMPS }, () => new THR
  * is, 0 for nothing; `size` is which way that points, half its width and half its
  * length.
  */
-export const SHINE = { at: blank(), toward: blank(), tail: blank(), block: blank(), size: blank() };
+export const SHINE = { at: blank(), toward: blank(), tail: blank(), block: blank(), size: blank(), posts: blank(POSTS) };
 
 const DECLARE = /* glsl */ `
 uniform vec4 lampAt[ ${LAMPS} ];
@@ -40,6 +42,8 @@ uniform vec4 lampToward[ ${LAMPS} ];
 uniform vec4 lampTail[ ${LAMPS} ];
 uniform vec4 lampBlock[ ${LAMPS} ];
 uniform vec4 lampSize[ ${LAMPS} ];
+/** Street lamps: where, and how bright. They all point straight down. */
+uniform vec4 lampPost[ ${POSTS} ];
 /** How much of a dipped beam goes this way. v is from the lamp, in the world. */
 float dipped( const in vec3 v, const in vec3 ahead, const in vec3 side ) {
 	float x = dot( v, ahead );
@@ -84,6 +88,20 @@ const APPLY = /* glsl */ `
 		// twenty times. An eye used to the dark makes most of that up; this does too.
 		float level = dot( geometryNormal, normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
 		float ground = mix( 0.13, 1.0, smoothstep( 0.25, 0.85, level ) );
+		for ( int i = 0; i < ${POSTS}; i ++ ) {
+			vec3 v = lampHere - lampPost[ i ].xyz;
+			float d2 = dot( v, v );
+			// Three's own lights are worked out in full for every pixel, near or
+			// far, lit or not. Most of the picture is not under a street lamp.
+			if ( lampPost[ i ].w <= 0.0 || d2 > ${(34 * 34).toFixed(1)} || v.y >= 0.0 ) continue;
+			float d = sqrt( d2 );
+			float cone = smoothstep( ${Math.cos(1.12).toFixed(5)}, ${Math.cos(1.12 * 0.15).toFixed(5)}, - v.y / d );
+			if ( cone <= 0.0 ) continue;
+			float edge = clamp( 1.0 - d2 * d2 / ${(34 ** 4).toFixed(1)}, 0.0, 1.0 );
+			lampLight.direction = ( viewMatrix * vec4( - v / d, 0.0 ) ).xyz;
+			lampLight.color = vec3( 1.0, 0.5776, 0.2542 ) * lampPost[ i ].w * cone * edge * edge / pow( d, 1.6 );
+			RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+		}
 		for ( int i = 0; i < ${LAMPS}; i ++ ) {
 			// Nearest first, so the first empty one is the end of them.
 			if ( lampAt[ i ].w + lampTail[ i ].w <= 0.0 ) break;
@@ -145,6 +163,7 @@ export function installHeadlamps(): void {
     Object.assign(THREE.ShaderLib[kind]!.uniforms, {
       lampAt: { value: SHINE.at }, lampToward: { value: SHINE.toward }, lampTail: { value: SHINE.tail },
       lampBlock: { value: SHINE.block }, lampSize: { value: SHINE.size },
+      lampPost: { value: SHINE.posts },
     });
   }
 }

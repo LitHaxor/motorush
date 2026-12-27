@@ -42,6 +42,7 @@ import { buildRoadFeatures, type FeatureHandle } from './roadfeatures';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { Post } from './post';
+import { Struggling } from './struggling';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
@@ -233,8 +234,7 @@ export class GameView {
   private time = 0;
   private quality: QualityLevel = 'high';
   private autoQuality: boolean;
-  private frameEma = 16;
-  private slowFrames = 0;
+  private readonly struggling = new Struggling();
 
   private textures!: GroundTextures;
   /** Photographed building fronts, or an empty set if they did not load. */
@@ -390,8 +390,6 @@ export class GameView {
     );
     this.scene.add(this.scenery.group);
     this.lights = new Lights(this.scenery.lamps, this.preset);
-    hideFromMirror(this.lights.group);
-    this.scene.add(this.lights.group);
 
     this.water = buildWater(world.track, world.biomes, ground, this.preset);
     this.water.setMirror(this.quality === 'high');
@@ -543,8 +541,6 @@ export class GameView {
       if (this.grass) this.scene.remove(this.grass.group);
       this.grass?.dispose();
       this.grass = null;
-      if (this.lights) this.scene.remove(this.lights.group);
-      this.lights?.dispose();
       this.lights = null;
     }
     if (this.scenery) {
@@ -608,19 +604,10 @@ export class GameView {
   }
 
   private monitorPerformance(dtMs: number): void {
-    if (!this.autoQuality || this.quality === 'low') return;
-    this.frameEma = this.frameEma * 0.92 + dtMs * 0.08;
-    // Sustained sub-40fps means the GPU is not keeping up; drop once and stay.
-    if (this.frameEma > 25) {
-      this.slowFrames++;
-      if (this.slowFrames > 120) {
-        console.info('[motorush] dropping to low quality to hold framerate');
-        this.quality = 'low';
-        this.applyQuality();
-      }
-    } else {
-      this.slowFrames = Math.max(0, this.slowFrames - 2);
-    }
+    if (!this.autoQuality || this.quality === 'low' || !this.struggling.frame(dtMs)) return;
+    console.info('[motorush] dropping to low quality: this machine cannot draw the full picture');
+    this.quality = 'low';
+    this.applyQuality();
   }
 
   // ---------------------------------------------------------------- events
@@ -704,7 +691,6 @@ export class GameView {
     this.grass?.update(this.world.localRacer.s, this.time);
     this.line.update(this.world.track, this.world.localRacer, dt);
 
-    const start = performance.now();
     this.water?.reflect(this.renderer, this.scene, this.camera);
     const rider = this.world.localRacer;
     this.listMovers();
@@ -721,7 +707,7 @@ export class GameView {
       wet: WEATHERS[this.weather].wet,
       rain: WEATHERS[this.weather].rain,
     });
-    this.monitorPerformance(performance.now() - start + dt * 1000);
+    this.monitorPerformance(dt * 1000);
   }
 
   private syncRacers(dt: number): void {
