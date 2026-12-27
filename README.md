@@ -83,6 +83,7 @@ src/
 │   ├── ai.ts         Rival and police brains
 │   └── world.ts      Orchestrator; step(dt, input) → SimEvent[]
 ├── render/     Three.js layer. Reads sim state, never writes it.
+│   └── physics/      What a crash looks like, in Jolt: bodies, bikes, cars, clutter
 ├── audio/      Web Audio synthesis (no sound files)
 ├── input/      Keyboard, gamepad and touch merged into one input
 └── ui/         HUD and screen overlays (plain DOM)
@@ -138,6 +139,15 @@ that can be missing has something to stand in for it.
 **One pace.** `track.pace` is worked out once from the same sums the handling
 uses. Rivals and patrols ride to it, traffic drives to a share of it, and the
 racing line is coloured by it.
+
+**Crashes.** Who goes down, when they are back up and where is the simulation's
+business, because every browser in a race has to agree about it. What happens in
+between is `render/physics`: a rider comes off as eleven jointed pieces, tumbles
+over the very triangles the road and land are drawn with, gets up from wherever
+that was and runs to wherever the bike really is. While they tumble they are leaned
+on, no harder than friction could, toward where the race will want them; what is
+left over is made up on foot, and then on the road. Nothing is ever moved to where
+it ought to have been. Without WebAssembly the older, simpler tumble does the job.
 
 **Determinism.** The simulation is seeded (mulberry32) and runs on a fixed
 timestep, so a given seed always produces exactly the same race — which is what

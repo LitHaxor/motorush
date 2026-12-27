@@ -89,6 +89,15 @@ has been split so it can steer and has gained footpegs; the rider has been given
 leathers, boots and closed fists; the bus has been shortened; the people have fewer
 bones and some moves of our own.
 
+## Physics
+
+| Library | Author | Source | Licence |
+| ------- | ------ | ------ | ------- |
+| Jolt Physics, in WebAssembly (`jolt-physics` 1.1.2) | Jorrit Rouwe | [github.com/jrouwe/JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) | [MIT](https://github.com/jrouwe/JoltPhysics.js/blob/main/LICENSE), Copyright (c) 2022-2024 Jorrit Rouwe |
+
+It works out what a crash looks like (`src/render/physics`): riders, bikes, cars,
+people and whatever is standing about. The race itself never hears of it.
+
 ## Made in-engine
 
 Everything else is generated at runtime with no asset files at all:
