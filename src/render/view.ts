@@ -438,7 +438,7 @@ export class GameView {
     this.grass.fill(world.localRacer.s);
     this.lights = new Lights(this.scenery.lamps, this.preset);
 
-    this.water = buildWater(world.track, world.biomes, ground, this.preset);
+    this.water = buildWater(world.track, ground, this.preset);
     this.water.setMirror(this.quality === 'high');
     this.scene.add(this.water.group);
 
@@ -448,7 +448,7 @@ export class GameView {
     );
     this.scene.add(this.features.group);
 
-    this.paddies = buildPaddies(world.track, world.biomes);
+    this.paddies = buildPaddies(world.track, ground, this.road.materials.lawn);
     this.scene.add(this.paddies.group);
 
     this.trackProps = new THREE.Group();

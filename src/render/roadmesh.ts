@@ -2,6 +2,7 @@
 // as ribbons that follow the centreline so they hug every crest and corner.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ROUNDABOUT } from '../sim/roundabout';
 import type { Track } from '../sim/track';
 import type { SkyPreset } from './palette';
@@ -12,7 +13,9 @@ import { applyPbr, type GroundTextures } from './assets';
 import { soak, type Soaking } from './weather';
 import { paveCities } from './city/land';
 import { cullByDistance, type DistanceCull } from './cull';
-import { START_RUNUP, type ElevateFn, type Ground } from './ground';
+import {
+  PADDY, paddyLevel, ROW, START_RUNUP, type ElevateFn, type Ground, type Paddy,
+} from './ground';
 import { expressways, reach } from './expressway';
 import { mouthHalf, onRing } from './groundworks';
 import { makePatchTexture, patchGround, PATCH_TINTS } from './groundpatches';
@@ -473,65 +476,98 @@ export function buildRoad(
 }
 
 /**
- * Flooded rice terraces. The terrain already steps down away from the road in
- * paddy sections and water.ts floods each step; this raises the bund between
- * them, which is what makes them read as paddies rather than fields.
+ * The bunds round the flooded fields. The land steps down away from the road in a
+ * paddy and along it, and water.ts floods each step; the earth banked up between
+ * one and the next is what makes them read as paddies rather than fields.
  */
 export function buildPaddies(
   track: Track,
-  biomes: readonly BiomeSegment[],
+  ground: Ground,
+  turf: THREE.Material,
 ): { group: THREE.Group; dispose(): void } {
   const group = new THREE.Group();
   group.name = 'paddies';
-  const fields = biomes.filter((b) => b.kind === 'paddy');
-  if (!fields.length) return { group, dispose() {} };
-
-  const bundMat = new THREE.MeshStandardMaterial({ color: 0x6a5a42, roughness: 1 });
-  const disposables: { dispose(): void }[] = [bundMat];
-
-  const TERRACE = 26;
-  const STEP = 0.7;
-  const inner = 16;
-
-  for (const seg of fields) {
-    const from = Math.max(0, seg.from - 40);
-    const to = Math.min(track.length, seg.to + 40);
-
-    for (const sign of [-1, 1]) {
-      // Out with the road's edge where it splits, as the land under them is.
-      const out = (lateral: number) => (s: number) => sign * (lateral + track.medianAt(s));
-      // Four terraces stepping away from the road on each side.
-      for (let tier = 0; tier < 4; tier++) {
-        const near = inner + tier * TERRACE;
-        const far = near + TERRACE;
-        const height = -tier * STEP - 0.25;
-
-        // Raised earth bund along the outer edge of the terrace.
-        const bundGeo = ribbonGeometry(
-          track,
-          sign < 0
-            ? [{ lateral: out(far + 0.9), u: 0 }, { lateral: out(far - 0.9), u: 1 }]
-            : [{ lateral: out(far - 0.9), u: 0 }, { lateral: out(far + 0.9), u: 1 }],
-          10,
-          () => height + 0.3,
-          8,
-          from,
-          to,
-        );
-        const bund = new THREE.Mesh(bundGeo, bundMat);
-        bund.receiveShadow = true;
-        group.add(bund);
-        disposables.push(bundGeo);
-      }
-    }
+  const geometries = ground.paddies.map((paddy) => bunds(track, paddy));
+  for (const geometry of geometries) {
+    const mesh = new THREE.Mesh(geometry, turf);
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
-
   return {
     group,
     dispose() {
-      for (const d of disposables) d.dispose();
+      for (const g of geometries) g.dispose();
     },
   };
+}
+
+/** How far a bund stands over the water it holds back. */
+const BUND = { over: 0.18, top: 0.4, foot: 1.7, deep: 0.5 };
+/** Metres to one repeat of the turf on them, as on the island down the road. */
+const TURF = 6;
+
+/** Every bund of one paddy, as one piece. */
+export function bunds(track: Track, paddy: Paddy): THREE.BufferGeometry {
+  const { fields } = paddy;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    // Out with the road's edge where it splits, as the land under them is.
+    const out = (lateral: number) => (s: number) => side * (lateral + track.medianAt(s));
+    for (let tier = 0; tier < PADDY.tiers; tier++) {
+      const near = PADDY.near + tier * PADDY.wide;
+      const far = near + PADDY.wide;
+      const top = BUND.over - PADDY.water - tier * PADDY.drop;
+
+      // Along the outer edge of the terrace, and down to the bed of the next.
+      const bands: Band[] = [far - PADDY.bund, far + PADDY.bund].map((d) => ({ lateral: out(d), u: d / TURF }));
+      parts.push(ribbonGeometry(
+        track, withKerbFaces(side < 0 ? bands.reverse() : bands, -(BUND.over + PADDY.drop + BUND.deep)), TURF,
+        (s) => paddyLevel(paddy, s) - track.sampleAt(s).y + top, ROW, paddy.from, paddy.to,
+      ));
+
+      // And across it, wherever one field gives way to the next.
+      for (let i = 0; i <= fields.length; i++) {
+        const [before, after] = [fields[i - 1] ?? fields[i], fields[i] ?? fields[i - 1]];
+        const s = i === 0 ? paddy.from : fields[i - 1].to + (i < fields.length ? ROW / 2 : 0);
+        const y = track.sampleAt(s).y;
+        const high = Math.max(before.level, after.level) - y + top;
+        const low = Math.min(before.level, after.level) - y + top - BUND.over - BUND.deep;
+        parts.push(bank(track, s, side * (near + track.medianAt(s)), side * (far + track.medianAt(s)), low, high));
+      }
+    }
+  }
+  const merged = mergeGeometries(parts)!;
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+/** Earth banked up across from one side to the other, with both its slopes. */
+function bank(track: Track, s: number, a: number, b: number, low: number, high: number): THREE.BufferGeometry {
+  const { heading } = track.sampleAt(s);
+  // Forward is (-sin, 0, -cos).
+  const along = (ds: number, lateral: number, up: number): THREE.Vector3 => {
+    const p = track.toWorld(s, lateral);
+    return new THREE.Vector3(p.x - Math.sin(heading) * ds, p.y + up, p.z - Math.cos(heading) * ds);
+  };
+  const [left, right] = a < b ? [a, b] : [b, a];
+  const profile = [[-BUND.foot, low], [-BUND.top, high], [BUND.top, high], [BUND.foot, low]] as const;
+  const at: number[] = [];
+  const uv: number[] = [];
+  for (let k = 0; k < 3; k++) {
+    const [[d0, h0], [d1, h1]] = [profile[k]!, profile[k + 1]!];
+    for (const [d, h, lateral] of [
+      [d0, h0, left], [d0, h0, right], [d1, h1, left], [d1, h1, right],
+    ] as const) {
+      along(d, lateral, h).toArray(at, at.length);
+      uv.push(lateral / TURF, (s + d) / TURF);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex([0, 4, 8].flatMap((i) => [i, i + 1, i + 2, i + 1, i + 3, i + 2]));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /**

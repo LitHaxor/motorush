@@ -7,9 +7,8 @@
 
 import * as THREE from 'three';
 import { makeNoise } from '../sim/noise';
-import type { BiomeSegment } from '../sim/biomes';
 import type { Track } from '../sim/track';
-import type { Ground } from './ground';
+import { PADDY, paddyLevel, ROW, type Ground } from './ground';
 import type { SkyPreset } from './palette';
 import { ribbonGeometry } from './roadmesh';
 
@@ -181,9 +180,7 @@ export interface Water {
   dispose(): void;
 }
 
-export function buildWater(
-  track: Track, biomes: readonly BiomeSegment[], ground: Ground, preset: SkyPreset,
-): Water {
+export function buildWater(track: Track, ground: Ground, preset: SkyPreset): Water {
   const group = new THREE.Group();
   group.name = 'water';
 
@@ -240,19 +237,19 @@ export function buildWater(
     add(ribbonGeometry(track, strip(side, 14, 420), 40, flat(level), 8, from, to),
       level, tinted(0x0b4a63, 0.12), 0.7);
   }
-  for (const seg of biomes) {
-    if (seg.kind === 'paddy') {
-      const start = Math.max(0, seg.from - 40);
-      const end = Math.min(track.length, seg.to + 40);
-      for (const side of [-1, 1]) {
-        for (let tier = 0; tier < 4; tier++) {
-          const near = 16 + tier * 26;
-          const bands = strip(side, near + 1.2, near + 24.8).map(({ lateral, u }) => ({
-            u, lateral: (s: number) => lateral(s) + side * track.medianAt(s),
-          }));
-          add(ribbonGeometry(track, bands, 30, () => -tier * 0.7 - 0.17, 8, start, end),
-            null, tinted(0x4b5a2e, 0.1), 0.12);
-        }
+  for (const paddy of ground.paddies) {
+    for (const side of [-1, 1]) {
+      for (let tier = 0; tier < PADDY.tiers; tier++) {
+        const near = PADDY.near + tier * PADDY.wide;
+        const bands = strip(side, near + 1.2, near + PADDY.wide - 1.2).map(({ lateral, u }) => ({
+          u, lateral: (s: number) => lateral(s) + side * track.medianAt(s),
+        }));
+        // Row for row with the land under it, so it steps down where that does,
+        // under the bund between one field and the next.
+        add(ribbonGeometry(
+          track, bands, 30, (s) => paddyLevel(paddy, s) - track.sampleAt(s).y - tier * PADDY.drop - PADDY.water,
+          ROW, paddy.from, paddy.to,
+        ), null, tinted(0x4b5a2e, 0.1), 0.12);
       }
     }
   }

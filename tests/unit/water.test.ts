@@ -89,7 +89,7 @@ describe('lakes', () => {
 describe('the sea', () => {
   /** The rows of every sheet of sea as it is drawn: how far along, how far out and how high. */
   function* drawn({ track, biomes, ground }: Built) {
-    const water = buildWater(track, biomes, ground, SKY_PRESETS[0]);
+    const water = buildWater(track, ground, SKY_PRESETS[0]);
     const levels = [...track.seaLevels.values()];
     for (const child of water.group.children) {
       const { geometry } = child as THREE.Mesh;
@@ -143,9 +143,9 @@ describe('the mirror', () => {
   it('has haze, not black, where there is nothing to see', () => {
     // Half of the picture is under the water and never drawn. Ripples reach into
     // it all the same.
-    const { track, biomes, ground } = lands()[0];
+    const { track, ground } = lands()[0];
     const preset = SKY_PRESETS[0];
-    const water = buildWater(track, biomes, ground, preset);
+    const water = buildWater(track, ground, preset);
     expect(water.group.children.length).toBeGreaterThan(0);
     const clear = { colour: new THREE.Color(0x102030), alpha: 0.5 };
     const cleared: number[] = [];

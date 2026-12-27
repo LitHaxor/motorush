@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { TRACK } from '../sim/config';
 import { clamp, makeRng } from '../sim/mathx';
 import { makeNoise } from '../sim/noise';
-import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
+import { BIOME, blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
 import { groundworks, type SideRoad } from './groundworks';
 import { valleys } from './valley';
 import type { Track } from '../sim/track';
@@ -38,11 +38,16 @@ const rise = (lateral: number, from: number, over: number): number => {
   return t * t;
 };
 
+/**
+ * How a paddy is laid out: terraces stepping down away from the road, flooded to
+ * just over their beds, with a bund round each.
+ */
+export const PADDY = { near: 16, wide: 26, drop: 0.7, tiers: 4, bed: 0.25, water: 0.17, bund: 0.9 };
+
 /** Stepped paddy terraces: flat platforms falling away from the road. */
 function paddyProfile(lateral: number): number {
-  const d = Math.max(0, Math.abs(lateral) - 16);
-  // Each terrace is 26 m wide and drops 0.7 m from the one before it.
-  return -Math.floor(d / 26) * 0.7 - 0.25;
+  const d = Math.max(0, Math.abs(lateral) - PADDY.near);
+  return -Math.floor(d / PADDY.wide) * PADDY.drop - PADDY.bed;
 }
 
 /** Ground falling away into the sea on one side of the road. */
@@ -190,6 +195,53 @@ export function siteLakes(track: Track, biomes: readonly BiomeSegment[]): Lake[]
   return kept.sort((a, b) => a.s - b.s);
 }
 
+// ---------------------------------------------------------------- paddies
+
+export interface Paddy {
+  from: number;
+  to: number;
+  /** Fields one after another along the road, each of them level. */
+  fields: { from: number; to: number; level: number }[];
+}
+
+/** How much of a hill one field takes up, and how long it is where there is none. */
+const FIELD = { climb: 1.1, longest: 54 };
+
+/**
+ * Cut the paddies into level fields, since the road beside them runs up and down
+ * and water does not. Each is as high as the lowest of the road it lies along,
+ * and starts and stops on a row of the land, so the two step in the same place.
+ */
+export function sitePaddies(track: Track, biomes: readonly BiomeSegment[]): Paddy[] {
+  const road = (row: number): number => track.sampleAt(row * ROW - START_RUNUP).y;
+  return biomes.filter((b) => b.kind === 'paddy').flatMap((b) => {
+    const first = Math.ceil((Math.max(0, b.from) + START_RUNUP) / ROW);
+    const last = Math.floor((Math.min(track.length, b.to) + START_RUNUP) / ROW);
+    const fields: Paddy['fields'] = [];
+    for (let row = first; row <= last;) {
+      const start = row;
+      let low = road(row);
+      let high = low;
+      while (++row <= last && (row - start) * ROW <= FIELD.longest) {
+        const y = road(row);
+        if (Math.max(high, y) - Math.min(low, y) > FIELD.climb) break;
+        low = Math.min(low, y);
+        high = Math.max(high, y);
+      }
+      fields.push({ from: start * ROW - START_RUNUP, to: (row - 1) * ROW - START_RUNUP, level: low });
+    }
+    // None at all, if it starts past the end of the road.
+    return fields.length ? [{ from: fields[0].from, to: fields[fields.length - 1].to, fields }] : [];
+  });
+}
+
+/** What the fields at `s` are level with. */
+export function paddyLevel({ fields }: Paddy, s: number): number {
+  let i = fields.length - 1;
+  while (i > 0 && s < fields[i].from) i--;
+  return fields[i].level;
+}
+
 // ---------------------------------------------------------------- the sea
 
 /** A stretch of sea: where its water starts and stops along the road. */
@@ -328,7 +380,7 @@ const BUTTRESS = 1.5;
 
 // -------------------------------------------------------------------- mesh
 
-const ROW = 3;
+export const ROW = 3;
 const SECTION_ROWS = 40;
 /** Rows over which a cliff's extra detail fades in from a plain section. */
 const FADE_ROWS = 8;
@@ -357,10 +409,11 @@ export interface Ground {
   chunks: GroundSection[];
   lakes: Lake[];
   seas: Sea[];
+  paddies: Paddy[];
   /** The roads leading away from the race, and how high they run. */
   sides: SideRoad[];
-  /** Level of the water beside the road here, or -Infinity if there is none. */
-  waterAt(s: number, side: number): number;
+  /** Level of the water at this place beside the road, or -Infinity if there is none. */
+  waterAt(s: number, lateral: number): number;
   heightAt: ElevateFn;
   /** Straight up out of the ground, for things that lie on a slope. */
   normalAt(s: number, lateral: number): THREE.Vector3;
@@ -397,14 +450,24 @@ export function buildGround(
    * the hillside with a gap left behind it.
    */
   const rivers = valleys(track);
+  const paddies = sitePaddies(track, biomes);
+  // Asked for a whole row at one `s` before moving on, as the shape of the land is.
+  let row = { s: NaN, over: 0 };
+  /** Height of the fields here over the road, which most of them are under. */
+  const levelled = (s: number): number => {
+    if (row.s === s) return row.over;
+    const paddy = paddies.find((p) => s > p.from - BIOME.ramp && s < p.to + BIOME.ramp);
+    row = { s, over: paddy ? (paddyLevel(paddy, s) - track.sampleAt(s).y) * blendAt(biomes, s, 'paddy') : 0 };
+    return row.over;
+  };
   const seas = siteSeas(track, biomes);
   const shore = makeNoise(track.seed ^ 0x5b0e);
-  /** The same land with a shore for the sea to end at. */
-  const ashore: ElevateFn = (s, lateral) => {
+  /** The same land with its paddies levelled, and a shore for the sea to end at. */
+  const settled: ElevateFn = (s, lateral) => {
     const h = shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.spreadAt(s)));
     const side = lateral < 0 ? -1 : 1;
     const out = Math.abs(lateral);
-    let land = h;
+    let land = h + levelled(s);
     for (const sea of seas) {
       if (sea.side !== side) continue;
       const past = Math.max(sea.from - s, s - sea.to) + HEADLAND.back
@@ -417,7 +480,7 @@ export function buildGround(
     // The road goes on down past it, and the verge with the road.
     return h + (land - h) * offRoad(s, lateral);
   };
-  const beside: ElevateFn = (s, lateral) => rivers.cut(s, lateral, ashore(s, lateral));
+  const beside: ElevateFn = (s, lateral) => rivers.cut(s, lateral, settled(s, lateral));
   const joins = roadsNear(track);
   /**
    * And where two parts of the road both have a claim on the ground, somewhere
@@ -709,13 +772,23 @@ export function buildGround(
     chunks,
     lakes,
     seas,
+    paddies,
     sides: works.sides,
-    waterAt(s, side) {
+    waterAt(s, lateral) {
+      const side = lateral < 0 ? -1 : 1;
       const bridge = rivers.at(s);
       if (bridge) return bridge.water;
       const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 1.12);
       if (lake) return lake.level;
-      return seas.find((b) => b.side === side && s > b.from && s < b.to)?.level ?? -Infinity;
+      const sea = seas.find((b) => b.side === side && s > b.from && s < b.to);
+      if (sea) return sea.level;
+      const paddy = paddies.find((p) => s >= p.from && s <= p.to);
+      const out = (Math.abs(lateral) - track.medianAt(s) - PADDY.near) / PADDY.wide;
+      const tier = Math.floor(out);
+      // On a bund between two fields is as dry as beside the road.
+      const inset = PADDY.bund / PADDY.wide;
+      if (!paddy || tier < 0 || tier >= PADDY.tiers || out - tier < inset || out - tier > 1 - inset) return -Infinity;
+      return paddyLevel(paddy, s) - tier * PADDY.drop - PADDY.water;
     },
     heightAt,
     normalAt(s, lateral) {

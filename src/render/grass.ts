@@ -289,7 +289,7 @@ export class GrassField {
         grid[i * 3 + 1] = p.y + (side === 0 ? 0.06 : this.ground.heightAt(at, lateral));
         grid[i * 3 + 2] = p.z;
         bare[i] = side !== 0 && (this.ground.normalAt(at, lateral).y < 0.84
-          || grid[i * 3 + 1] < this.ground.waterAt(at, side) + 0.25
+          || grid[i * 3 + 1] < this.ground.waterAt(at, lateral) + 0.25
           || track.clearance(at, lateral) < VERGE) ? 1 : 0;
       }
     }

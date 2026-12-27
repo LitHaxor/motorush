@@ -208,7 +208,7 @@ export function buildScenery(
     return [[0, 0], [near, 0], [-near, 0], [0, near], [0, -near]].some(([x, z]) => towns.covers(p.x + x!, p.z + z!));
   };
   const submerged = (s: number, lateral: number): boolean =>
-    track.sampleAt(s).y + elevate(s, lateral) < ground.waterAt(s, lateral < 0 ? -1 : 1) + 0.2;
+    track.sampleAt(s).y + elevate(s, lateral) < ground.waterAt(s, lateral) + 0.2;
 
   // ---------------------------------------------------------------- trees
   // What grows where. Each biome draws from its own list of species, which is
@@ -419,7 +419,7 @@ export function buildScenery(
       scale: rng.range(0.7, 2.6),
       rot: rng() * Math.PI * 2,
     };
-    if (ours(rock.s, rock.lateral, 2)) rockPlacements.push(rock);
+    if (ours(rock.s, rock.lateral, 2) && !submerged(rock.s, rock.lateral)) rockPlacements.push(rock);
   }
 
   if (models.ok && models.rocks.length) {
