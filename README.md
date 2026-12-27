@@ -87,6 +87,7 @@ src/
 ├── audio/      Web Audio synthesis (no sound files)
 ├── input/      Keyboard, gamepad and touch merged into one input
 └── ui/         HUD and screen overlays (plain DOM)
+    └── minimap.ts    The road ahead from above: what is on the map, then the drawing of it
 ```
 
 Because `sim/` is pure TypeScript with no browser dependencies, the entire game

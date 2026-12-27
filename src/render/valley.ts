@@ -23,6 +23,14 @@ export interface Valleys {
   at(s: number): Bridge | null;
 }
 
+/** How far along the road the river has swung by the time it is this far out from it. */
+export function course(b: Bridge, lateral: number): number {
+  // Which way it swings is up to the river, but the same way on both sides of
+  // the road, or it would not be one river.
+  const way = Math.round(b.feature.at) % 2 ? 1 : -1;
+  return way * Math.sign(lateral) * SWING * smoothstep((Math.abs(lateral) - 14) / 230);
+}
+
 export function valleys(track: Track): Valleys {
   const ripple = makeNoise(track.seed ^ 0x3b1d);
   const { bridges } = track;
@@ -40,13 +48,9 @@ export function valleys(track: Track): Valleys {
       if (!b) return height;
       const out = Math.abs(lateral);
       const half = (b.to - b.from) / 2;
-      // Which way it swings is up to the river, but the same way on both sides of
-      // the road, or it would not be one river.
-      const way = Math.round(b.feature.at) % 2 ? 1 : -1;
-      const far = smoothstep((out - 14) / 230);
-      const course = way * Math.sign(lateral) * SWING * far
+      const middle = course(b, lateral)
         + ripple.at(lateral / 70, b.from / 90) * 14 * smoothstep((out - 14) / 60);
-      const off = Math.abs(s - b.feature.at - course);
+      const off = Math.abs(s - b.feature.at - middle);
       const wide = half + ripple.at(lateral / 45 + 9, 3) * 12 * smoothstep((out - 14) / 60);
       const cut = smoothstep((wide - off) / (half * BANK))
         * (1 - smoothstep((out - CLOSES[0]) / (CLOSES[1] - CLOSES[0])));

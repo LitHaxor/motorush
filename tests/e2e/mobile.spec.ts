@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { gotoGame, startRace, worldState } from './helpers';
+import { crowdTheHud, gotoGame, mapInk, startRace, underMap, worldState } from './helpers';
 
 // Runs only under the `mobile` project (Pixel 5) - see playwright.config.ts.
 test.describe('mobile', () => {
@@ -64,6 +64,18 @@ test.describe('mobile', () => {
     await expect(page.locator('#screen-pause')).toBeVisible();
     await page.locator('#btn-resume').click();
     await page.waitForFunction(() => window.motorush!.mode() === 'racing');
+  });
+
+  test('the map keeps out from under everything else, whichever way up the phone is', async ({ page }) => {
+    await gotoGame(page);
+    await startRace(page, { seed: 59 });
+    await crowdTheHud(page);
+    for (const [width, height] of [[393, 727], [360, 640], [844, 390], [740, 360]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator('#hud-map')).toBeVisible();
+      await expect.poll(async () => (await mapInk(page)).road, `${width} by ${height}`).toBeGreaterThan(0.01);
+      expect(await underMap(page), `${width} by ${height}`).toEqual([]);
+    }
   });
 
   test('the splash fits a phone screen without horizontal scroll', async ({ page }) => {
