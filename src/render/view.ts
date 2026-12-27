@@ -27,7 +27,10 @@ import { STANDING, walkPose, type WalkPose } from './walk';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
 import { buildGround } from './ground';
+import { biomeAt } from '../sim/biomes';
+import { Air } from './air';
 import { GrassField } from './grass';
+import { Lights } from './lights';
 import { loadPlants, type PlantLibrary } from './plants';
 import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { Post } from './post';
@@ -108,6 +111,11 @@ const MAX_FOV_SCALE = 1.28;
 
 const LOWEST_SUN = 0.34;
 
+/** How many leaves are in the air, by country. */
+const WOODED: Record<string, number> = {
+  jungle: 0.9, hills: 0.5, country: 0.4, village: 0.45, mountain: 0.2, coast: 0.15, paddy: 0.1, city: 0.12,
+};
+
 /** How much of the grass a machine that is struggling still draws. */
 const LOW_GRASS = 0.3;
 /** A phone starts at half of it: a million triangles is a lot to hold in a hand. */
@@ -157,6 +165,8 @@ export class GameView {
 
   private road: RoadHandle | null = null;
   private grass: GrassField | null = null;
+  private lights: Lights | null = null;
+  private air!: Air;
   private scenery: SceneryHandle | null = null;
   private trackProps: THREE.Group | null = null;
   private water: Water | null = null;
@@ -315,6 +325,10 @@ export class GameView {
 
     hideFromMirror(this.particles.points);
     this.scene.add(this.particles.points);
+    this.air = new Air(p);
+    hideFromMirror(this.air.group);
+    this.scene.add(this.air.group);
+    this.lightParticles();
 
     // Reflections come from the sky itself, so they match the time of day.
     try {
@@ -355,6 +369,9 @@ export class GameView {
       this.textures.rock, this.plants,
     );
     this.scene.add(this.scenery.group);
+    this.lights = new Lights(this.scenery.lamps, this.preset);
+    hideFromMirror(this.lights.group);
+    this.scene.add(this.lights.group);
 
     this.water = buildWater(world.track, world.biomes, ground, this.preset);
     this.water.setMirror(this.quality === 'high');
@@ -416,6 +433,8 @@ export class GameView {
       this.hemi.color.set(this.preset.ambient);
       this.hemi.groundColor.set(this.preset.hemiGround);
       this.post.setSky(this.preset);
+      this.air.setSky(this.preset);
+      this.lightParticles();
       this.renderer.toneMappingExposure = this.preset.exposure;
     }
     this.shake.reset();
@@ -481,6 +500,9 @@ export class GameView {
       if (this.grass) this.scene.remove(this.grass.group);
       this.grass?.dispose();
       this.grass = null;
+      if (this.lights) this.scene.remove(this.lights.group);
+      this.lights?.dispose();
+      this.lights = null;
     }
     if (this.scenery) {
       this.scene.remove(this.scenery.group);
@@ -624,6 +646,8 @@ export class GameView {
     this.updateCamera(dt, playerInput);
     this.updateSun();
     this.water?.update(this.time);
+    this.lights?.update(this.bikeRigs, this.world.localRacer.id, this.playerBrake, this.camera.position);
+    this.air.update(this.camera.position, this.time, dt, WOODED[biomeAt(this.world.biomes, this.world.localRacer.s)] ?? 0.25);
     this.grass?.update(this.world.localRacer.s, this.time);
 
     const start = performance.now();
@@ -634,6 +658,7 @@ export class GameView {
       scene: this.scene,
       camera: this.camera,
       sun: this.sun,
+      beams: this.lights?.beams ?? null,
       toSun: this.tmpVec2.set(...this.preset.sunDir).normalize(),
       dt,
       time: this.time,
@@ -1195,6 +1220,15 @@ export class GameView {
     this.sun.target.updateMatrixWorld();
   }
 
+  /** Dust is lit by whatever is lighting everything else. */
+  private lightParticles(): void {
+    const { sun, sunIntensity, fog, fogDensity, ambient } = this.preset;
+    this.particles.setLight(
+      new THREE.Color(sun).multiplyScalar(sunIntensity * 0.4).add(new THREE.Color(ambient).multiplyScalar(0.5)),
+      new THREE.Color(fog), fogDensity,
+    );
+  }
+
   /** Tell the blur about everything that is moving on its own account. */
   private listMovers(): void {
     const { movers } = this.post;
@@ -1223,6 +1257,7 @@ export class GameView {
   dispose(): void {
     this.teardownWorld();
     this.particles.dispose();
+    this.air.dispose();
     this.sky.dispose();
     this.textures.dispose();
     this.facades.dispose();

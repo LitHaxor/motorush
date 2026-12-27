@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { BEAMS, type BeamList } from './lights';
 import type { SkyPreset } from './palette';
 
 // ------------------------------------------------------------------ movers
@@ -183,6 +184,11 @@ const HAZE = /* glsl */ `
   uniform float floorAt;
   uniform float lift;
   uniform float time;
+  uniform int beamCount;
+  uniform vec3 beamAt[${BEAMS}];
+  uniform vec3 beamToward[${BEAMS}];
+  uniform vec3 beamTint[${BEAMS}];
+  uniform vec3 beamShape[${BEAMS}];
   ${GRAIN}
   float lit(vec3 p) {
     vec4 s = sunMatrix * vec4(p, 1.0);
@@ -218,6 +224,25 @@ const HAZE = /* glsl */ `
       float lost = exp(-thick * span);
       gathered += through * (1.0 - lost) * (sunLight * forward * lit(p) * 9.0 + airLight);
       through *= lost;
+    }
+    // The beams are near and narrow, and the steps above are too long for them.
+    // Each gets its own few, spread over the stretch of the ray that is close.
+    for (int b = 0; b < beamCount; b++) {
+      vec3 to = beamAt[b] - eye;
+      float along = dot(to, ray);
+      float reach = 2.2 / beamShape[b].z + 1.0;
+      if (length(to - ray * along) > reach) continue;
+      float from = max(0.0, along - reach);
+      float till = min(away, along + reach);
+      if (till <= from) continue;
+      float glow = 0.0;
+      for (int i = 0; i < 12; i++) {
+        vec3 v = eye + ray * mix(from, till, (float(i) + jitter) / 12.0) - beamAt[b];
+        float d = length(v);
+        float inside = smoothstep(beamShape[b].x, beamShape[b].y, dot(v / max(d, 0.001), beamToward[b]));
+        glow += inside * exp(-d * beamShape[b].z) / (1.0 + d * 0.35);
+      }
+      gathered += beamTint[b] * glow * (till - from) / 12.0 * (0.03 + density * 14.0);
     }
     gl_FragColor = vec4(gathered, through);
   }
@@ -350,6 +375,8 @@ export interface PostFrame {
   sun: THREE.DirectionalLight;
   /** Where the sun is seen, which is lower than where it is lit from. */
   toSun: THREE.Vector3;
+  /** Headlights and lamps, for the haze to be lit by. */
+  beams: BeamList | null;
   dt: number;
   time: number;
   /** Height of the road by the rider, which is where the mist lies. */
@@ -357,6 +384,8 @@ export interface PostFrame {
   /** 0 at a standstill to 1 flat out. */
   rush: number;
 }
+
+const blanks = (): THREE.Vector3[] => Array.from({ length: BEAMS }, () => new THREE.Vector3());
 
 const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>): FullScreenQuad =>
   new FullScreenQuad(new THREE.ShaderMaterial({
@@ -384,6 +413,7 @@ export class Post {
     sunMap: { value: null }, sunMatrix: { value: new THREE.Matrix4() }, toSun: { value: new THREE.Vector3() },
     sunLight: { value: new THREE.Color() }, airLight: { value: new THREE.Color() },
     density: { value: 0 }, floorAt: { value: 0 }, lift: { value: 14 }, time: { value: 0 },
+    beamCount: { value: 0 }, beamAt: { value: blanks() }, beamToward: { value: blanks() }, beamTint: { value: blanks() }, beamShape: { value: blanks() },
   });
   private readonly combinePass = pass(COMBINE, {
     scene: { value: null }, shade: { value: null }, haze: { value: null }, depths: { value: null },
@@ -498,6 +528,13 @@ export class Post {
       (haze.toSun!.value as THREE.Vector3).copy(frame.toSun);
       haze.floorAt!.value = frame.floor;
       haze.time!.value = time;
+      haze.beamCount!.value = frame.beams?.count ?? 0;
+      if (frame.beams) {
+        haze.beamAt!.value = frame.beams.at;
+        haze.beamToward!.value = frame.beams.toward;
+        haze.beamTint!.value = frame.beams.tint;
+        haze.beamShape!.value = frame.beams.shape;
+      }
       this.draw(this.hazePass, this.haze);
 
       const combine = uniformsOf(this.combinePass);

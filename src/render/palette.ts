@@ -24,6 +24,10 @@ export interface SkyPreset {
   cloudAmount: number;
   /** Compass bearing of the sun in the photographed sky, and how bright to show it. */
   photo: { sun: number; gain: number };
+  /** How far the lamps are lit, 0 by day to 1. */
+  night: number;
+  /** How bright the dust in the air shows. */
+  motes: number;
   /** Mist lying over the ground, and the shafts the sun makes in it. */
   mist: { density: number; lift: number; shafts: number; glow: number };
   /** Added to the shadows and to the highlights when the picture is finished. */
@@ -53,6 +57,8 @@ export const SKY_PRESETS: SkyPreset[] = [
     cloud: 0xffcfa0,
     cloudAmount: 0.45,
     photo: { sun: 219.04, gain: 0.5 },
+    night: 0.4,
+    motes: 1.6,
     mist: { density: 0.0032, lift: 13, shafts: 0.17, glow: 0.3 },
     grade: { low: [-0.004, 0.004, 0.018], high: [0.03, 0.012, -0.022] },
   },
@@ -79,6 +85,8 @@ export const SKY_PRESETS: SkyPreset[] = [
     cloud: 0xffffff,
     cloudAmount: 0.55,
     photo: { sun: 214.21, gain: 0.95 },
+    night: 0,
+    motes: 0.35,
     mist: { density: 0.0011, lift: 18, shafts: 0.22, glow: 0.35 },
     grade: { low: [-0.006, 0.002, 0.012], high: [0.012, 0.006, -0.008] },
   },
@@ -109,6 +117,8 @@ export const SKY_PRESETS: SkyPreset[] = [
     cloud: 0xa886b4,
     cloudAmount: 0.5,
     photo: { sun: 229.19, gain: 0.36 },
+    night: 1,
+    motes: 1.1,
     mist: { density: 0.0036, lift: 10, shafts: 0.17, glow: 0.32 },
     grade: { low: [0.0, -0.004, 0.026], high: [0.034, 0.01, -0.02] },
   },

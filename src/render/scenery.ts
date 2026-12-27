@@ -33,6 +33,8 @@ export interface SceneryHandle {
   group: THREE.Group;
   /** Mountains are re-centred on the camera each frame to fake infinite distance. */
   mountains: THREE.Group;
+  /** Where each street lamp hangs, for lighting the road under it. */
+  lamps: THREE.Vector3[];
   /**
    * Hide the scenery chunks the fog has already swallowed. Frustum culling
    * alone will not do it: the view is a long thin cone, so a tree four
@@ -459,6 +461,7 @@ export function buildScenery(
 
   // ------------------------------------------------------------ lamp posts
   const lampSpacing = 78;
+  const lamps: THREE.Vector3[] = [];
   const lampCount = Math.floor(track.length / lampSpacing);
   const poleGeo = new THREE.CylinderGeometry(0.12, 0.16, 8.5, 6);
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.6, metalness: 0.5 });
@@ -468,7 +471,7 @@ export function buildScenery(
   const headMat = new THREE.MeshStandardMaterial({
     color: 0xffe9b8,
     emissive: 0xffd98a,
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 0.25 + preset.night * 9,
     toneMapped: false,
   });
   const heads = new THREE.InstancedMesh(headGeo, headMat, lampCount);
@@ -487,6 +490,7 @@ export function buildScenery(
 
     const head = track.toWorld(s, roadEdge + 0.6);
     dummy.position.set(head.x, p.y + 8.4, head.z);
+    lamps.push(new THREE.Vector3(head.x, p.y + 8.25, head.z));
     dummy.updateMatrix();
     heads.setMatrixAt(i, dummy.matrix);
   }
@@ -825,6 +829,7 @@ export function buildScenery(
   return {
     group,
     mountains,
+    lamps,
     cull(x, z, radius) {
       cullScenery(x, z, radius);
       cullTurf(x, z, radius);
