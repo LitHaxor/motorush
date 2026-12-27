@@ -150,8 +150,17 @@ gl_Position = projectionMatrix * mvPosition;
 // nearest ones through a printer's screen. So it goes over a spray of leaves at a
 // time, each in its own moment and in its own place on the tree.
 const CUT_OUT = `
-float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-vec2 cardUv = grain < smoothstep(0.3, 0.7, vBetween) ? vNext : vNear;
+vec2 cardUv = vNear;
+if (vBetween > 0.62) cardUv = vNext;
+else if (vBetween > 0.38) {
+  vec2 cell = floor(vClump), within = vClump - cell;
+  within *= within * (3.0 - 2.0 * within);
+  vec4 dice = fract(sin(vec4(0.0, 127.1, 311.7, 438.8) + dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+  float spray = mix(mix(dice.x, dice.y, within.x), mix(dice.z, dice.w, within.x), within.y);
+  // A trunk is somewhere else in the next one, so it goes in one piece.
+  spray = mix(0.5, spray, smoothstep(0.25, 0.5, vRise));
+  if (spray < (vBetween - 0.38) / 0.24) cardUv = vNext;
+}
 vec2 across = dFdx(vNear) * vec2(textureSize(outlineMap, 0));
 vec2 downward = dFdy(vNear) * vec2(textureSize(outlineMap, 0));
 float shrunk = max(0.0, 0.5 * log2(max(dot(across, across), dot(downward, downward))));
