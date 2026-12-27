@@ -661,12 +661,7 @@ export class GameView {
     }
     if (this.trackProps) {
       this.scene.remove(this.trackProps);
-      this.trackProps.traverse((o) => {
-        const { geometry, material } = o as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-        geometry?.dispose();
-        material?.map?.dispose();
-        material?.dispose();
-      });
+      scrap(this.trackProps);
       this.trackProps = null;
     }
     if (this.water) {
@@ -1528,6 +1523,18 @@ export class GameView {
     disposeCarGeometry();
     this.renderer.dispose();
   }
+}
+
+/** Let go of everything a group is made of, and where the copies of each thing stood. */
+export function scrap(group: THREE.Object3D): void {
+  group.traverse((o) => {
+    const mesh = o as THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+    if (!mesh.isMesh) return;
+    if (mesh.isInstancedMesh) mesh.dispose();
+    mesh.geometry.dispose();
+    mesh.material.map?.dispose();
+    mesh.material.dispose();
+  });
 }
 
 /**
