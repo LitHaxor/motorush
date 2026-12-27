@@ -140,9 +140,10 @@ export const elsewhere = (track: Track, sign: number): { from: number; to: numbe
   track.rings.map(({ enter, leave }) => (sign < 0
     ? { from: enter - ROUNDABOUT.going, to: leave + ROUNDABOUT.going } : { from: enter, to: leave }));
 
-/** The same for the verge alone, which also stops wherever a street comes in. */
+/** The same for the verge alone, which also stops wherever a street comes in and on a bridge. */
 export const vergeless = (track: Track, sign: number): { from: number; to: number }[] => [
   ...elsewhere(track, sign),
+  ...track.bridges.map(({ from, to }) => ({ from, to })),
   ...track.junctions.filter(({ feature }) => feature.cross!.includes(sign > 0 ? 1 : -1)).map((j) => {
     const half = mouthHalf(j);
     return { from: j.feature.at - half, to: j.feature.at + half };
@@ -154,6 +155,8 @@ export interface RoadMaterials {
   asphalt: THREE.MeshStandardMaterial;
   gravel: THREE.MeshStandardMaterial;
   lawn: THREE.MeshStandardMaterial;
+  /** What the open country is made of: turf, and rock where it is steep. */
+  land: THREE.MeshStandardMaterial;
   rail: THREE.MeshStandardMaterial;
 }
 
@@ -275,6 +278,12 @@ export function buildRoad(
   // Their own ribbon just above the asphalt: the paint stays sharp while the
   // road texture below tiles at its own real-world scale.
   const markTex = makeMarkingsTexture({ halfWidth: half });
+  // To the edge line and no further, where the tarmac goes on past it.
+  const lined = (sign: number): Band[] => {
+    const inner = { lateral: innerEdge(sign), u: 0.5 };
+    const outer = { lateral: (s: number) => sign * track.edgeAt(s, sign), u: sign < 0 ? 0 : 1 };
+    return sign < 0 ? [outer, inner] : [inner, outer];
+  };
   // Lit, not unlit: road paint is still paint at night. Unlit white lines
   // stay at full brightness after dark and bloom into glowing strips.
   const markMat = new THREE.MeshStandardMaterial({
@@ -293,7 +302,7 @@ export function buildRoad(
   const rings = track.rings.map((ring) => onRing(track, ring));
   for (const sign of [-1, 1]) {
     for (const { from, to } of between(-START_RUNUP, track.length, [...fast, ...(sign < 0 ? elsewhere(track, -1) : rings)])) {
-      const geo = ribbonGeometry(track, carriageway(sign), half * 2, () => 0.015, SPLIT_STEP, from, to);
+      const geo = ribbonGeometry(track, lined(sign), half * 2, () => 0.015, SPLIT_STEP, from, to);
       const markings = new THREE.Mesh(geo, markMat);
       markings.renderOrder = 1;
       markings.name = 'markings';
@@ -446,7 +455,7 @@ export function buildRoad(
 
   return {
     group,
-    materials: { asphalt: roadMat, gravel: dirtMat, lawn: medianMat, rail: railMat },
+    materials: { asphalt: roadMat, gravel: dirtMat, lawn: medianMat, land: grassMat, rail: railMat },
     patches,
     cull: cullByDistance(land),
     dispose() {

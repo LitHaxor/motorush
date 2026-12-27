@@ -72,7 +72,7 @@ src/
 ├── sim/        Headless simulation. No DOM, no Three.js, no rendering.
 │   ├── noise.ts      Seeded noise behind the road, hills, ground and camera
 │   ├── centreline.ts Bends turned into points on the ground, and whose ground is whose
-│   ├── features.ts   Corners, roundabouts, cross streets: where they go, and keeping the road off itself
+│   ├── features.ts   Corners, roundabouts, streets, bridges: where they go, and keeping the road off itself
 │   ├── roundabout.ts The shape of the way through a roundabout
 │   ├── track.ts      Procedural centreline baked into flat arrays
 │   ├── pace.ts       How fast each metre can be ridden, and by what line
@@ -112,6 +112,16 @@ gets it back on the way out (`lanesThrough` in `roundabout.ts`), and `edgeAt` an
 `limitAt` take a side because the two are no longer the same. Oncoming traffic
 goes round the far side: it still has an `s` and a lane, and `track.oncoming` says
 where on the ground that is.
+
+**Bridges.** The valley is cut after everything else about the land has been
+decided (`valley.ts`), runs off either side and bends out of sight, and is only
+there if the finished road leaves room for it; otherwise that stretch is simply
+straight. The verge narrows to a parapet, and nobody goes over it.
+
+**What it costs.** Everything the road features build is static: merged by material,
+one group for each feature or each 260 m of expressway, hidden past the fog, and put
+on the graphics card by `prepare()` before the race starts. Lamps are places for the
+few real lights there are to be moved between, never lights of their own.
 
 **One pace.** `track.pace` is worked out once from the same sums the handling
 uses. Rivals and patrols ride to it, traffic drives to a share of it, and the

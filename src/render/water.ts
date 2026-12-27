@@ -271,6 +271,21 @@ export function buildWater(
     );
   }
 
+  // Rivers, from one far bank to the other and on under the deck. They are a long
+  // way down and mostly behind a parapet, so they reflect the sky and nothing else:
+  // a mirror would be a second look at the whole scene for something few would see.
+  for (const b of track.bridges) {
+    const half = (b.to - b.from) / 2 + 95;
+    const wide = 262;
+    add(
+      ribbonGeometry(
+        track, [-wide, -90, 90, wide].map((lateral, u) => ({ lateral, u })), 40, flat(b.water), 24,
+        Math.max(0, b.feature.at - half), Math.min(track.length, b.feature.at + half),
+      ),
+      null, tinted(0x1d4238, 0.12), 0.24,
+    );
+  }
+
   const camera = new THREE.PerspectiveCamera();
   const frustum = new THREE.Frustum();
   const view = new THREE.Matrix4();

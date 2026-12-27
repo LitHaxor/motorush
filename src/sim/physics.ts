@@ -120,6 +120,12 @@ export function stepRacer(
     // Even sliding on your back, a hill still has an opinion.
     r.speed = Math.max(0, r.speed - GRAVITY * track.slopeAt(r.s) * BIKE.slopeFactor * dt);
     r.s += (r.speed * dt) / track.stretch(r.s, r.lateral);
+    // Over the rail is one thing. Over the parapet of a bridge is another.
+    if (track.bridgeAt(r.s) > 0.5) {
+      r.riderLateralThrow = clamp(
+        r.riderLateralThrow, 0.4 - track.limitAt(r.s, -1) - r.lateral, track.limitAt(r.s, 1) - 0.4 - r.lateral,
+      );
+    }
 
     // Holding the throttle hurries every stage of getting going again.
     const hustle = 1 + clamp(input.throttle ?? 0, 0, 1) * CRASH.hustleBonus;

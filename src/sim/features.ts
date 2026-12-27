@@ -1,5 +1,5 @@
-// Where the road does something: corners you have to brake for, roundabouts, and
-// streets that cross it.
+// Where the road does something: corners you have to brake for, roundabouts,
+// streets that cross it, and bridges.
 //
 // Sited from the seed once the country and the splits are known, in the
 // stretches of single road between splits, and spaced so each has room to be
@@ -18,7 +18,10 @@ import {
 import { exitArm, ringArcs, ringSwing, ROUNDABOUT, type Way } from './roundabout';
 import type { Rng } from './types';
 
-export type FeatureKind = 'turn' | 'roundabout' | 'junction';
+/** `straight` is somewhere a bridge would have gone, if there had been room for its valley. */
+export type FeatureKind = 'turn' | 'roundabout' | 'junction' | 'bridge' | 'straight';
+
+export type BridgeKind = 'beam' | 'arch' | 'cable';
 
 export interface RoadFeature {
   kind: FeatureKind;
@@ -35,6 +38,13 @@ export interface RoadFeature {
   biome: BiomeKind;
   /** Junctions only: which sides a street comes in from, 1 the right. */
   cross?: (-1 | 1)[];
+  /** Bridges only. */
+  span?: {
+    kind: BridgeKind;
+    length: number;
+    /** From the deck down to the bed of the river. */
+    depth: number;
+  };
   /** Roundabouts only. */
   ring?: {
     /** How far right the way in swings to meet it, in radians. */
@@ -55,6 +65,21 @@ export const JUNCTION = {
   corner: 6,
   /** Middle of the street to the near edge of the crossing beside it. */
   crossing: 9.3,
+};
+
+export const BRIDGE = {
+  /** How long each kind is, and how likely it is where there is room for any. */
+  beam: { length: [110, 160] as [number, number], depth: [13, 18] as [number, number], weight: 1 },
+  arch: { length: [150, 200] as [number, number], depth: [18, 26] as [number, number], weight: 1.1 },
+  cable: { length: [260, 330] as [number, number], depth: [20, 28] as [number, number], weight: 1.4 },
+  /** Straight road to the start of the deck, and from the end of it. */
+  approach: 65,
+  /** Edge line to parapet. There is no verge up there to run onto. */
+  kerb: 1.6,
+  /** Metres over which the verge narrows down to that. */
+  narrowing: 60,
+  /** Its valley runs this far either way without meeting the road again. */
+  clear: 330,
 };
 const QUARTER = Math.PI / 2;
 
@@ -100,16 +125,16 @@ export const FEATURES = {
 const SUITS: Record<BiomeKind, Partial<Record<FeatureKind, number>>> = {
   city: { roundabout: 4, turn: 2, junction: 4 },
   village: { roundabout: 4, turn: 2, junction: 2 },
-  country: { roundabout: 3, turn: 1.2, junction: 0.6 },
-  hills: { turn: 1 },
-  jungle: { turn: 1 },
-  mountain: { turn: 0.8 },
+  country: { roundabout: 4, turn: 2.6, junction: 0.5, bridge: 1 },
+  hills: { bridge: 1, turn: 2.4 },
+  jungle: { bridge: 1, turn: 2.4 },
+  mountain: { bridge: 0.8, turn: 1.8 },
   coast: {},
   paddy: {},
 };
 /** Out in the open there is often nothing at all. */
 const NOTHING: Record<BiomeKind, number> = {
-  city: 0, village: 0, country: 1, hills: 1, jungle: 1, mountain: 1, coast: 1, paddy: 1,
+  city: 0, village: 0, country: 0.6, hills: 0.6, jungle: 0.6, mountain: 0.8, coast: 1, paddy: 1,
 };
 /** A sea and a flooded field reach past their own ends. */
 const SPREAD: Partial<Record<BiomeKind, number>> = { coast: 170, paddy: 60 };
@@ -169,6 +194,18 @@ function makeJunction(rng: Rng, from: number, biome: BiomeKind): RoadFeature {
   };
 }
 
+function makeBridge(rng: Rng, from: number, biome: BiomeKind): RoadFeature {
+  const kinds = ['beam', 'arch', 'cable'] as const;
+  let roll = rng() * kinds.reduce((sum, k) => sum + BRIDGE[k].weight, 0);
+  const kind = kinds.find((k) => (roll -= BRIDGE[k].weight) <= 0) ?? 'beam';
+  const length = rng.range(BRIDGE[kind].length[0], BRIDGE[kind].length[1]);
+  const depth = rng.range(BRIDGE[kind].depth[0], BRIDGE[kind].depth[1]);
+  return {
+    kind: 'bridge', from, to: from + length + BRIDGE.approach * 2, at: from + BRIDGE.approach + length / 2,
+    turn: 0, radius: 0, biome, arcs: [], span: { kind, length, depth },
+  };
+}
+
 /** Send the road a different way out of a feature. A roundabout has no way right. */
 function steer(f: RoadFeature, turn: -1 | 0 | 1): void {
   if (!f.ring) {
@@ -188,6 +225,8 @@ const MAKERS: Record<FeatureKind, (rng: Rng, from: number, biome: BiomeKind) => 
   turn: makeTurn,
   roundabout: makeRoundabout,
   junction: makeJunction,
+  bridge: makeBridge,
+  straight: makeBridge,
 };
 
 /** Deal one that suits, leaning away from what this race already has. */
@@ -227,7 +266,9 @@ export function wander(features: readonly RoadFeature[], s: number): number {
 }
 
 /** How much of the slope each takes out of the road it stands on. */
-const LEVEL: Record<FeatureKind, number> = { turn: 0.6, roundabout: 1, junction: 1 };
+const LEVEL: Record<FeatureKind, number> = {
+  turn: 0.6, roundabout: 1, junction: 1, bridge: 1, straight: 1,
+};
 
 /** 1 where the road is held level, 0 where it climbs and falls as it likes. */
 export function levelled(features: readonly RoadFeature[], s: number): number {
@@ -323,6 +364,23 @@ export function closestPass(
   return null;
 }
 
+/** Whether a valley running off either side of a bridge would meet the road again. */
+function crowded(f: RoadFeature, line: Centreline): boolean {
+  const { xs, zs, dx, dz, step } = line;
+  const i = Math.round(f.at / step);
+  const reach = f.span!.length / 2 + 110;
+  for (let k = 0; k < xs.length; k += 4) {
+    const s = k * step;
+    if (s > f.from - 60 && s < f.to + 60) continue;
+    const ax = xs[k]! - xs[i]!;
+    const az = zs[k]! - zs[i]!;
+    const along = ax * dx[i]! + az * dz[i]!;
+    const across = az * dx[i]! - ax * dz[i]!;
+    if (Math.abs(along) < reach && Math.abs(across) < BRIDGE.clear) return true;
+  }
+  return false;
+}
+
 /**
  * Choose what the road does and where.
  *
@@ -377,8 +435,13 @@ export function siteFeatures(
   const natural = naturalBends(seed, length, step);
   const tried = new Set<RoadFeature>();
   for (;;) {
-    const clash = closestPass(trace(withFeatures(natural, step, features), step), biomes);
-    if (!clash) return features;
+    const line = trace(withFeatures(natural, step, features), step);
+    const clash = closestPass(line, biomes);
+    if (!clash) {
+      // The road is where it is going to be. A bridge with no room for a valley
+      // is just the straight piece of road it would have carried.
+      return features.map((f) => (f.span && crowded(f, line) ? { ...f, kind: 'straight', span: undefined } : f));
+    }
     const between = features.filter((f) => f.at > clash.early && f.at < clash.late);
     const corners = between.filter((f) => f.turn !== 0);
     const untried = corners.filter((f) => !tried.has(f)).pop();

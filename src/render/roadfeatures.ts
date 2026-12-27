@@ -1,11 +1,12 @@
 // Everything built because of what the road is doing: roundabouts, cross streets,
-// expressways, the boards round a corner, and the warning before any of them.
+// expressways, bridges, the boards round a corner, and the warning before them.
 //
 // One group for each feature, hidden as a whole once the fog has it.
 
 import * as THREE from 'three';
 import type { RoadFeature } from '../sim/features';
 import type { Track } from '../sim/track';
+import { bridgeMaterials, buildBridge } from './bridges';
 import { hideFromMirror, UNREFLECTED } from './water';
 import type { DistanceCull } from './cull';
 import { buildExpressway, expressways, reach, SECTION } from './expressway';
@@ -99,7 +100,7 @@ export function buildRoadFeatures(
   const masonry = makeMasonry(textures);
   disposables.push(masonry);
   const extra = {
-    ...roundaboutMaterials(disposables), ...junctionMaterials(disposables),
+    ...roundaboutMaterials(disposables), ...junctionMaterials(disposables), ...bridgeMaterials(disposables),
     lamp: new THREE.MeshStandardMaterial({
       color: 0xffe9b8, emissive: 0xffd98a, emissiveIntensity: 0.25 + night * 9, toneMapped: false,
     }),
@@ -126,6 +127,13 @@ export function buildRoadFeatures(
       warn(yard, track, f.at - WARNED, what, () => warningFace(what));
       buildJunction({ track, ground, road, masonry, works, yard, extra }, junction);
       part.add(...works.build(disposables));
+    }
+    const bridge = track.bridges.find((b) => b.feature === f);
+    if (bridge) {
+      const works = new Works();
+      const under = buildBridge({ track, ground, road, masonry, works, yard, extra }, bridge);
+      disposables.push(...under.map((m) => m.geometry));
+      part.add(...under, ...works.build(disposables));
     }
     part.add(...yard.build(disposables));
     group.add(part);

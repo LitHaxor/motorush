@@ -13,6 +13,7 @@ import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type Ground } from './ground';
 import { forest, plantTrees, type PlantLibrary } from './plants';
 import { ribbonGeometry, vergeless, type Band } from './roadmesh';
+import { bridgeLamps } from './bridges';
 import { expresswayLamps } from './expressway';
 import { cornerBlocks, sideStreets, type Block } from './ringblocks';
 import { islandPlants } from './roundabouts';
@@ -479,7 +480,7 @@ export function buildScenery(
 
   // ------------------------------------------------------------ lamp posts
   const lampSpacing = 78;
-  const lamps: THREE.Vector3[] = expresswayLamps(track);
+  const lamps: THREE.Vector3[] = [...expresswayLamps(track), ...bridgeLamps(track)];
   const lampCount = Math.floor(track.length / lampSpacing);
   const poleGeo = new THREE.CylinderGeometry(0.12, 0.16, 8.5, 6);
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.6, metalness: 0.5 });
@@ -496,8 +497,9 @@ export function buildScenery(
   let standing = 0;
   for (let i = 0; i < lampCount; i++) {
     const s = 40 + i * lampSpacing;
-    // An expressway has a row of its own down the middle.
-    if (track.expresswayAt(s) > 0) continue;
+    // An expressway has a row of its own down the middle, and a bridge has them
+    // on its parapets.
+    if (track.expresswayAt(s) > 0 || track.bridgeAt(s) > 0) continue;
     // Per-post, not the global `edge`. That constant folds in the widest
     // median anywhere on the track, so on the undivided majority of the road
     // every lamp stood nine metres out in a field.
@@ -830,7 +832,8 @@ export function buildScenery(
     if (inCity(biomes, s)) continue;
     const sign = rng.chance(0.5) ? -1 : 1;
     const lateral = sign * rng.range(20, 30);
-    if (!ours(s, lateral, 6)) continue;
+    // Nor down in a valley, where the only people to read it are in boats.
+    if (!ours(s, lateral, 6) || elevate(s, lateral) < -3) continue;
     const pos = groundAt(track, s, lateral, elevate);
     const tex = makeSignTexture(slogans[Math.floor(rng() * slogans.length)]);
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75, side: THREE.DoubleSide });

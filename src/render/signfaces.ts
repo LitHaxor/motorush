@@ -316,3 +316,15 @@ export const roadBegins = (begins: boolean): THREE.CanvasTexture => face(320, 32
   ctx.lineTo(w * 0.88, h * 0.12);
   ctx.stroke();
 });
+
+/** The name of a bridge, on a small plate at the end of it. */
+export const bridgeName = (pick: number): THREE.CanvasTexture => face(512, 188, (ctx, w, h) => {
+  plate(ctx, w, h, '#5a3a22', WHITE, 0.08);
+  ctx.fillStyle = WHITE;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 ${h * 0.34}px "Arial Narrow", Arial, sans-serif`;
+  ctx.fillText(PLACES[pick % PLACES.length]!, w / 2, h * 0.34, w * 0.86);
+  ctx.font = `600 ${h * 0.26}px "Arial Narrow", Arial, sans-serif`;
+  ctx.fillText('BRIDGE', w / 2, h * 0.7);
+});

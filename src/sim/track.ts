@@ -16,7 +16,7 @@ import { makeNoise, type Noise } from './noise';
 import type { TrackSample } from './types';
 import { blendAt, type BiomeSegment, type DividedSection } from './biomes';
 import { layer, OwnGround, smoothstep } from './centreline';
-import { JUNCTION, layOut, levelled, type RoadFeature } from './features';
+import { BRIDGE, JUNCTION, layOut, levelled, type BridgeKind, type RoadFeature } from './features';
 import { carried, exitArm, farSweep, lanesThrough, laneThrough, ROUNDABOUT, type Lanes } from './roundabout';
 import { Pace } from './pace';
 
@@ -81,6 +81,19 @@ export interface Ring extends Site {
   leave: number;
 }
 
+/** A bridge as it stands: the deck from one bank to the other. */
+export interface Bridge {
+  feature: RoadFeature;
+  kind: BridgeKind;
+  from: number;
+  to: number;
+  /** Height of the deck, all of which is level, and of the bed under the middle. */
+  y: number;
+  bed: number;
+  /** Height of the river. */
+  water: number;
+}
+
 /** Somewhere built on: a bar with round ends, or a disc if it has no length. */
 export interface Plot {
   x: number;
@@ -129,6 +142,8 @@ export class Track {
   readonly junctions: readonly Junction[];
   /** Everywhere other roads meet ours. */
   readonly sites: readonly Site[];
+  /** Bridges, in order. */
+  readonly bridges: readonly Bridge[];
   /** Ground taken up by something other than this road. Nothing may stand there. */
   readonly plots: Plot[] = [];
 
@@ -188,6 +203,14 @@ export class Track {
     this.rings = features.filter((f) => f.ring).map((f) => this.layRing(f));
     this.junctions = features.filter((f) => f.cross).map((f) => this.layJunction(f));
     this.sites = [...this.rings, ...this.junctions];
+    this.bridges = features.filter((f) => f.span).map((f) => {
+      const { kind, length, depth } = f.span!;
+      const from = f.at - length / 2;
+      const y = this.sampleAt(f.at).y;
+      const i = Math.floor(from / step);
+      this.plots.push({ x: this.xs[i], z: this.zs[i], dx: this.dx[i], dz: this.dz[i], length, half: 14 });
+      return { feature: f, kind, from, to: from + length, y, bed: y - depth, water: y - depth + 2.4 };
+    });
     for (const { x, z, arms } of this.junctions) {
       for (const arm of arms) {
         this.plots.push({ x, z, dx: arm.x, dz: arm.z, length: arm.length, half: ROUNDABOUT.arm });
@@ -406,7 +429,13 @@ export class Track {
     const is = this.lanes(to, LANES_AHEAD);
     if (was && is) return carried(lateral, was, is) - lateral;
     const spread = this.medianAt(to) - this.medianAt(from);
-    return spread === 0 ? 0 : Math.sign(lateral || 1) * spread;
+    if (spread !== 0) return Math.sign(lateral || 1) * spread;
+    // Somebody on the verge where it narrows for a bridge is taken in with it,
+    // rather than ridden into the end of the parapet.
+    if (this.bridges.length === 0) return 0;
+    const limit = this.limitAt(to, lateral);
+    const over = Math.abs(lateral) - (limit - 0.35);
+    return over > 0 && limit < this.limitAt(from, lateral) ? -Math.sign(lateral) * over : 0;
   }
 
   private naturalElevation(s: number): number {
@@ -566,9 +595,19 @@ export class Track {
     return 0;
   }
 
-  /** How far the tarmac goes, which on an expressway is past the edge line. */
+  /** 1 on a bridge, 0 away from one, and in between while the verge narrows down to it. */
+  bridgeAt(s: number): number {
+    for (const b of this.bridges) {
+      if (s < b.from - BRIDGE.narrowing || s > b.to + BRIDGE.narrowing) continue;
+      return smoothstep(1 + Math.min(s - b.from, b.to - s) / BRIDGE.narrowing);
+    }
+    return 0;
+  }
+
+  /** How far the tarmac goes, which on an expressway or a bridge is past the edge line. */
   pavedAt(s: number, side = 1): number {
-    return this.edgeAt(s, side) + TRACK.express.hardShoulder * this.expresswayAt(s);
+    return this.edgeAt(s, side) + TRACK.express.hardShoulder * this.expresswayAt(s)
+      + BRIDGE.kerb * this.bridgeAt(s);
   }
 
   /** How far out our side of the road has been moved, from where it would be. */
@@ -698,7 +737,7 @@ export class Track {
       const { kerb } = ROUNDABOUT;
       return this.edgeAt(s, -1) + kerb + (this.shoulder - kerb) * lanes.other;
     }
-    const out = this.edgeAt(s, side) + this.shoulder;
+    const out = this.edgeAt(s, side) + this.shoulder - (this.shoulder - BRIDGE.kerb) * this.bridgeAt(s);
     const inward = side < 0 ? this.curvatureAt(s) : -this.curvatureAt(s);
     return inward * out > INSIDE ? INSIDE / inward : out;
   }

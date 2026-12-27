@@ -14,6 +14,7 @@ import { clamp, makeRng } from '../sim/mathx';
 import { makeNoise } from '../sim/noise';
 import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
 import { groundworks, type SideRoad } from './groundworks';
+import { valleys } from './valley';
 import type { Track } from '../sim/track';
 
 /**
@@ -345,8 +346,10 @@ export function buildGround(
    * road's edge out. Measured from the centreline, a widened road was cut into
    * the hillside with a gap left behind it.
    */
-  const beside: ElevateFn = (s, lateral) =>
-    shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.spreadAt(s)));
+  const rivers = valleys(track);
+  const beside: ElevateFn = (s, lateral) => rivers.cut(
+    s, lateral, shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.spreadAt(s))),
+  );
   const joins = roadsNear(track);
   /**
    * And where two parts of the road both have a claim on the ground, somewhere
@@ -640,6 +643,8 @@ export function buildGround(
     lakes,
     sides: works.sides,
     waterAt(s, side) {
+      const bridge = rivers.at(s);
+      if (bridge) return bridge.water;
       const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 1.12);
       if (lake) return lake.level;
       const sea = biomes.find((b) => b.kind === 'coast' && b.side === side
