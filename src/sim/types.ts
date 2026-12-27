@@ -108,6 +108,8 @@ export interface Racer {
   bumpCooldown: number;
   /** Stops a sustained barrier graze re-damaging you every single tick. */
   scrapeCooldown: number;
+  /** Seconds until the engine pulls properly again, knocked out of its stride. */
+  bogged: number;
   /** Metres the rider is currently separated from their bike. */
   /**
    * Height of the bike above the road, in metres.
@@ -207,6 +209,8 @@ export type SimEvent =
   | { type: 'remount'; racer: Racer }
   | { type: 'crash'; racer: Racer; cause: CrashCause; car?: Car; closing?: number; fatal: boolean }
   | { type: 'scrape'; racer: Racer; car: Car; fatal: boolean }
+  /** Up the kerb of the middle of a roundabout, and into the air. */
+  | { type: 'jump'; racer: Racer }
   | { type: 'bump'; a: Racer; b: Racer }
   | { type: 'hit'; attacker: Racer; victim: Racer; damage: number; weapon: WeaponType; fatal: boolean; dir: -1 | 1 }
   | { type: 'whiff'; attacker: Racer; dir: -1 | 1 }

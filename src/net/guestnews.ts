@@ -31,6 +31,7 @@ export class GuestNews {
       switch (e.type) {
         case 'crash':
         case 'scrape':
+        case 'jump':
         case 'remount':
         case 'nearMiss':
         case 'pedestrianHit':

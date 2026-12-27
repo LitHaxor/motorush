@@ -161,6 +161,8 @@ export interface RiderClaim {
   lateral: number;
   speed: number;
   lean: number;
+  /** Off the ground: they went up the middle of a roundabout, and nobody else saw. */
+  hop: number;
   state: RacerState;
   riderPhase: RiderPhase;
 }
@@ -316,6 +318,7 @@ export function decode(raw: string): NetMessage | null {
               lateral: num(c.lateral),
               speed: num(c.speed),
               lean: num(c.lean),
+              hop: num(c.hop),
               state: oneOf(c.state, RACER_STATES, 'ride'),
               riderPhase: oneOf(c.riderPhase, RIDER_PHASES, 'tumble'),
             },

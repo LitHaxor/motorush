@@ -34,6 +34,11 @@ const RUNUP = 120;
  */
 const INSIDE = 0.82;
 
+/** How finely the tarmac beside a way in or out is measured, in metres. */
+const OPEN_STEP = 0.5;
+/** And how fast it may close in, in metres across for each one along. */
+const CLOSING = 0.9;
+
 export interface TrackOptions {
   seed?: number;
   length?: number;
@@ -79,6 +84,8 @@ export interface Ring extends Site {
   on: number;
   off: number;
   leave: number;
+  /** Tarmac to the left of our own on the way in and out, every half metre from `enter`. */
+  open: Float64Array;
 }
 
 /** A bridge as it stands: the deck from one bank to the other. */
@@ -201,6 +208,7 @@ export class Track {
     for (let i = 0; i < this.count; i++) this.ys[i] = this.elevation(i * step);
 
     this.rings = features.filter((f) => f.ring).map((f) => this.layRing(f));
+    for (const ring of this.rings) ring.open = this.layOpen(ring);
     this.junctions = features.filter((f) => f.cross).map((f) => this.layJunction(f));
     this.sites = [...this.rings, ...this.junctions];
     this.bridges = features.filter((f) => f.span).map((f) => {
@@ -257,7 +265,61 @@ export class Track {
       feature: f, x, z, y: this.sampleAt(f.at).y, radius: f.radius, arms,
       reach: Math.sqrt((this.xs[back] - x) ** 2 + (this.zs[back] - z) ** 2),
       enter: entry.from, on: round.from, off: round.to, leave: exit.to,
+      open: new Float64Array(0),
     };
+  }
+
+  /**
+   * Between the end of a divider and the middle there is nothing on our left but the
+   * rest of the ring. How much of it there is before the next thing with a kerb: the
+   * middle, mostly, which is dead ahead of anybody who has come in too fast to turn.
+   */
+  private layOpen(ring: Ring): Float64Array {
+    const { x, z, radius, enter, on, off, leave } = ring;
+    const p = { x: 0, y: 0, z: 0, heading: 0, curvature: 0 };
+    const out = (s: number, left: number): number => {
+      this.toWorld(s, -left, p);
+      return Math.hypot(p.x - x, p.z - z);
+    };
+    const middle = radius - ROUNDABOUT.inside - ROUNDABOUT.kerb;
+    const rim = radius + this.halfWidth;
+    const open = new Float64Array(Math.ceil((leave - enter) / OPEN_STEP) + 1);
+    for (let i = open.length - 1; i >= 0; i--) {
+      const s = enter + i * OPEN_STEP;
+      // Round the ring itself the middle is beside us, and further out than the ring
+      // is where the dividers are.
+      if (s >= on && s <= off) continue;
+      const from = this.limitAt(s, -1);
+      if (out(s, from) > rim + ROUNDABOUT.kerb) continue;
+      let room = 0;
+      while (room < 24) {
+        const d = out(s, from + room + 0.25);
+        if (d <= middle || d >= rim) break;
+        room += 0.25;
+      }
+      // Never closing in faster than somebody can be moved over without a jerk.
+      const next = i + 1 < open.length ? open[i + 1]! : 0;
+      open[i] = Math.min(room, next + OPEN_STEP * CLOSING);
+    }
+    return open;
+  }
+
+  /** How far to the left of `limitAt` there is still road, and nothing to hit. */
+  private openAt(s: number): number {
+    const ring = this.ringAt(s);
+    if (!ring || s <= ring.enter || s >= ring.leave) return 0;
+    const at = (s - ring.enter) / OPEN_STEP;
+    const i = Math.floor(at);
+    const a = ring.open[i] ?? 0;
+    return a + ((ring.open[i + 1] ?? 0) - a) * (at - i);
+  }
+
+  /**
+   * How far out on one side there is something to stop a bike. `limitAt` is where our
+   * own piece of road is fenced; at a roundabout there is more road beside it.
+   */
+  wallAt(s: number, side: number): number {
+    return this.limitAt(s, side) + (side < 0 ? this.openAt(s) : 0);
   }
 
   private layJunction(f: RoadFeature): Junction {
@@ -330,6 +392,18 @@ export class Track {
       if (s >= ring.enter - ROUNDABOUT.going && s <= ring.leave + ROUNDABOUT.going) return ring;
     }
     return null;
+  }
+
+  /**
+   * Whether the kerb on the left here is the middle of a roundabout, rather than one
+   * of the dividers on the way in and out of it. The one runs into the other, so it
+   * is a matter of where on the ground that kerb is.
+   */
+  roundMiddle(s: number): boolean {
+    const ring = this.ringAt(s);
+    if (!ring || s < ring.enter || s > ring.leave) return false;
+    const kerb = this.toWorld(s, -this.wallAt(s, -1));
+    return Math.hypot(kerb.x - ring.x, kerb.z - ring.z) < ring.radius - ROUNDABOUT.inside + 1;
   }
 
   /** What is left of the road at a roundabout, or null where it is all there. */
@@ -667,7 +741,11 @@ export class Track {
 
   /** True once the given lateral offset has both wheels off the asphalt. */
   isOffRoad(lateral: number, s = 0): boolean {
-    if (lateral > this.pavedAt(s, 1) || -lateral > this.pavedAt(s, -1)) return true;
+    if (lateral > this.pavedAt(s, 1)) return true;
+    if (-lateral > this.pavedAt(s, -1)) {
+      const open = this.openAt(s);
+      if (open === 0 || -lateral > this.limitAt(s, -1) + open - ROUNDABOUT.kerb) return true;
+    }
     // Nor is there any grass in the middle of an expressway.
     if (this.expresswayAt(s) > 0) return false;
 
@@ -723,7 +801,7 @@ export class Track {
   }
 
   isOutOfBounds(lateral: number, s = 0): boolean {
-    return lateral > this.limitAt(s, 1) || -lateral > this.limitAt(s, -1);
+    return lateral > this.wallAt(s, 1) || -lateral > this.wallAt(s, -1);
   }
 
   /**
@@ -745,7 +823,7 @@ export class Track {
   /** Clamp a lateral offset to the drivable + shoulder corridor. */
   clampLateral(lateral: number, s = 0): number {
     const median = this.medianAt(s);
-    const clamped = clamp(lateral, -this.limitAt(s, -1), this.limitAt(s, 1));
+    const clamped = clamp(lateral, -this.wallAt(s, -1), this.wallAt(s, 1));
     // Never leave anyone stranded inside the island; push them to the nearer
     // carriageway.
     if (median > TRACK.medianMinEffective && Math.abs(clamped) < median) {

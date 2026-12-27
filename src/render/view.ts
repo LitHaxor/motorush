@@ -77,6 +77,9 @@ interface CrashFx {
   tumble: BikeTumble;
   /** Doubles as fork-dive smoothing while upright, stand-up blend while down. */
   standT: number;
+  /** How high off the road they were last time, and how far up the front of the bike is. */
+  hop: number;
+  nose: number;
   runPhase: number;
 }
 
@@ -798,6 +801,12 @@ export class GameView {
           if (e.racer === player) this.shake.add(0.2);
           break;
         }
+        case 'jump': {
+          this.particles.sparks(this.worldPos(e.racer, 0.2), 12, 0xffe08a);
+          this.particles.burst(this.worldPos(e.racer, 0.3), 0xb9ab94, 14);
+          if (e.racer === player) this.shake.add(0.4);
+          break;
+        }
         case 'hit': {
           const at = this.worldPos(e.victim, 1.2);
           this.particles.sparks(at, e.weapon === 'fist' ? 8 : 14, 0xff7a4a);
@@ -918,7 +927,7 @@ export class GameView {
         rider.root.position.copy(bike.seatOffset);
 
         this.ragdolls.set(r.id, new Ragdoll());
-        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0 });
+        this.crashFx.set(r.id, { tumble: new BikeTumble(), standT: 0, runPhase: 0, hop: 0, nose: 0 });
 
         // Hung off the root rather than the chassis so the name stays upright
         // while the bike leans and cartwheels underneath it.
@@ -1024,10 +1033,17 @@ export class GameView {
       const grounded = fx.tumble.offset.y < 0.35;
       for (const blob of bike.contactShadows) blob.visible = grounded;
     } else {
-      for (const blob of bike.contactShadows) blob.visible = true;
+      // The dark under the wheels is where they touch, so there is none in the air.
+      for (const blob of bike.contactShadows) blob.visible = r.hop < 0.12;
+      // Up by the front and down by the front, read off the height rather than the
+      // speed upwards, which nobody is sent.
+      const rising = dt > 0 ? (r.hop - fx.hop) / dt : 0;
+      if (fx.hop > 0.35 && r.hop < 0.05 && r === this.world.localRacer) this.shake.add(0.25);
+      fx.hop = r.hop;
+      fx.nose = damp(fx.nose, r.hop > 0.02 ? clamp(rising * 0.06, -0.2, 0.34) : 0, 13, dt);
       bike.chassis.position.set(0, 0, 0);
       bike.chassis.quaternion.identity();
-      bike.chassis.rotation.x = pitchAt(this.world.track, r.s);
+      bike.chassis.rotation.x = pitchAt(this.world.track, r.s) + fx.nose;
       bike.chassis.rotation.y = 0;
       // Lean: positive lean tips to the rider's right, which is -Z rotation.
       const wobble = barWobble(

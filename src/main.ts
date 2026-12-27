@@ -1043,6 +1043,7 @@ class Game {
         lateral: me.lateral,
         speed: me.speed,
         lean: me.lean,
+        hop: me.hop,
         state: me.state,
         riderPhase: me.riderPhase,
       });

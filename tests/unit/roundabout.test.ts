@@ -10,6 +10,7 @@ import { createRacer, knockDown } from '../../src/sim/racer';
 import { TrafficSystem } from '../../src/sim/traffic';
 import { makeRng } from '../../src/sim/mathx';
 import { BIKE, TRACK } from '../../src/sim/config';
+import type { Racer, SimEvent } from '../../src/sim/types';
 import { roundabout } from './roads';
 
 const DT = 1 / 60;
@@ -101,10 +102,13 @@ describe('the way through', () => {
     const at = ring.feature.at;
     expect(track.isOutOfBounds(-ROUNDABOUT.inside, at)).toBe(false);
     expect(track.isOutOfBounds(-ROUNDABOUT.inside - ROUNDABOUT.kerb - 0.1, at)).toBe(true);
-    const r = createRacer({ id: 1, speed: 26, lateral: 0, s: ring.on + 4 });
-    const events = [];
-    for (let t = 0; t < 1; t += DT) events.push(...stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 0.4, steer: -1 }, DT));
-    expect(events.some((e) => e.type === 'crash' && e.cause === 'barrier')).toBe(true);
+    // Even at walking pace, which is not enough to get up on to it.
+    const r = createRacer({ id: 1, speed: 5, lateral: 0, s: at - 4 });
+    for (let t = 0; t < 1.5; t += DT) {
+      stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 0.05, steer: -1 }, DT);
+      expect(track.isOutOfBounds(r.lateral, r.s)).toBe(false);
+    }
+    expect(r.hop).toBe(0);
   });
 
   it('gathers in somebody riding on the wrong side, without knocking them off', () => {
@@ -177,6 +181,148 @@ describe('riding it', () => {
         expect(track.isOffRoad(r.lateral, r.s), `${lateral} at ${s}`).toBe(false);
       }
     }
+  });
+});
+
+describe('coming at it too fast', () => {
+  /** Somebody who never touches the brakes, and does or does not try to steer. */
+  const RIDERS = {
+    'hands off': () => 0,
+    'steering for the middle of the lane': (track: Track, r: Racer) =>
+      Math.max(-1, Math.min(1, ((track.innerAt(r.s + 6) + track.edgeAt(r.s + 6, 1)) / 2 - r.lateral) * 0.6)),
+    'hard left': () => -1,
+    'hard right': () => 1,
+  };
+  const ways = Object.entries(RIDERS).flatMap(([name, steer]) => TURNS.map((turn) => [name, turn, steer] as const));
+
+  function through(turn: 0 | 1, steer: (track: Track, r: Racer) => number, speed = 72) {
+    const { track, ring } = road(turn);
+    // From where the road starts to be squeezed, which is as early as this counts.
+    const r = createRacer({ id: 1, kind: 'player', speed, lateral: 4.5, s: ring.enter - ROUNDABOUT.going });
+    const events: SimEvent[] = [];
+    let t = 0;
+    for (; t < 60 && r.s < ring.leave + 60; t += DT) {
+      events.push(...stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer: steer(track, r) }, DT));
+    }
+    return { r, ring, events, t };
+  }
+
+  it.each(ways)('knocks nobody off: %s, turning %i', (_, turn, steer) => {
+    const { r, ring, events } = through(turn, steer);
+    expect(events.filter((e) => e.type === 'crash')).toEqual([]);
+    expect(r.state).toBe('ride');
+    expect(r.health).toBe(r.maxHealth);
+    expect(r.s, 'and they get to the other side').toBeGreaterThan(ring.leave + 59);
+    // They did not get away with it, all the same.
+    expect(events.length).toBeGreaterThan(0);
+  });
+
+  it('takes longer than slowing down for it does', () => {
+    for (const turn of TURNS) {
+      const { track, ring } = road(turn);
+      const r = createRacer({ id: 1, speed: 72, lateral: 4.5, s: ring.enter - ROUNDABOUT.going });
+      let sensible = 0;
+      for (; r.s < ring.leave + 60; sensible += DT) {
+        // Quicker than the paint says, as somebody who knows the road can.
+        const slow = r.speed > track.pace.speedAt(r.s + r.speed * 0.3) * 1.25;
+        const bend = track.curvatureAt(r.s) / track.stretch(r.s, r.lateral);
+        const hold = -corneringDrift(bend, r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
+        const steer = Math.max(-1, Math.min(1, hold + (track.pace.lineAt(r.s + r.speed * 0.15) - r.lateral) * 0.25));
+        stepRacer(r, track, { ...NEUTRAL_INPUT, steer, throttle: slow ? 0 : 1, brake: slow ? 1 : 0 }, DT);
+      }
+      for (const [name, steer] of Object.entries(RIDERS)) expect(through(turn, steer).t, `${name} against ${sensible}`).toBeGreaterThan(sensible + 0.5);
+    }
+  });
+
+  it('is a scrape along the divider: slower, and still on the ground', () => {
+    const { track, ring } = road(0);
+    const r = createRacer({ id: 1, speed: 50, lateral: 3, s: ring.enter - 12 });
+    const events: SimEvent[] = [];
+    while (!events.length) events.push(...stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer: -1 }, DT));
+    expect(track.roundMiddle(r.s)).toBe(false);
+    expect(events).toMatchObject([{ type: 'scrape', racer: r, fatal: false }]);
+    expect(r.speed).toBeLessThan(50 * 0.6);
+    expect(r.speed).toBeGreaterThan(12);
+    expect(r.hop + r.hopVel).toBe(0);
+    expect(r.state).toBe('ride');
+  });
+
+  it.each([14, 26, 45, 70])('is a jump off the middle, at %i metres a second', (speed) => {
+    const { track, ring } = road(0);
+    const r = createRacer({ id: 1, speed, lateral: 0, s: ring.on + 4 });
+    const step = (steer: number): SimEvent[] => stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer }, DT);
+    // Straight on to it, however hard the bend would throw them the other way.
+    r.lateral = -track.wallAt(r.s, -1) - 0.2 - corneringDrift(track.curvatureAt(r.s), speed) * DT;
+    const events = step(-1);
+    expect(track.roundMiddle(r.s)).toBe(true);
+    expect(events).toMatchObject([{ type: 'jump', racer: r }]);
+    expect(r.speed).toBeLessThan(speed * 0.8);
+    let high = 0;
+    let air = 0;
+    for (; air < 3 && (air === 0 || r.hop > 0); air += DT) {
+      expect(step(0).filter((e) => e.type === 'jump')).toEqual([]);
+      high = Math.max(high, r.hop);
+    }
+    expect(high).toBeGreaterThan(0.4);
+    expect(high).toBeLessThan(2.2);
+    expect(air).toBeLessThan(1.1);
+    // And down again on the road, on two wheels.
+    expect(track.isOffRoad(r.lateral, r.s)).toBe(false);
+    expect(r.state).toBe('ride');
+  });
+
+  it('does not go on jumping somebody who leans on it for ever', () => {
+    const { track, ring } = road(1);
+    const r = createRacer({ id: 1, speed: 24, lateral: -1.8, s: ring.on + 2 });
+    let jumps = 0;
+    for (let t = 0; t < 12 && r.s < ring.off; t += DT) {
+      jumps += stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 0.4, steer: -1 }, DT).filter((e) => e.type === 'jump').length;
+    }
+    expect(r.s).toBeGreaterThanOrEqual(ring.off);
+    expect(jumps).toBeGreaterThan(0);
+    expect(jumps).toBeLessThan(8);
+  });
+
+  it('has nothing in the open road between the divider and the middle', () => {
+    for (const turn of TURNS) {
+      const { track, ring } = road(turn);
+      const out = (s: number, lateral: number): number => {
+        const p = track.toWorld(s, lateral);
+        return Math.hypot(p.x - ring.x, p.z - ring.z);
+      };
+      let widest = 0;
+      for (let s = ring.enter; s < ring.on; s += 0.5) {
+        const wall = track.wallAt(s, -1);
+        widest = Math.max(widest, wall - track.limitAt(s, -1));
+        // On the road all the way over to it, and off it on the other side.
+        expect(track.isOffRoad(-(wall - 1), s), `at ${s}`).toBe(false);
+        expect(track.isOutOfBounds(-(wall + 0.1), s)).toBe(true);
+        expect(out(s, -wall)).toBeGreaterThan(ring.radius - ROUNDABOUT.inside - ROUNDABOUT.kerb - 0.3);
+      }
+      expect(widest).toBeGreaterThan(5);
+    }
+  });
+
+  it('never moves anybody over in one go', () => {
+    for (const [name, turn, steer] of ways) {
+      const { track, ring } = road(turn);
+      const r = createRacer({ id: 1, speed: 72, lateral: 4.5, s: ring.enter - ROUNDABOUT.going });
+      for (let t = 0; t < 60 && r.s < ring.leave + 60; t += DT) {
+        const was = r.lateral;
+        // What the bend and the bars could have done between them.
+        const could = (Math.abs(corneringDrift(track.curvatureAt(r.s), r.speed)) + BIKE.steerSpeed) * DT;
+        stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer: steer(track, r) }, DT);
+        expect(Math.abs(r.lateral - was), `${name}, turning ${turn}, at ${r.s}`).toBeLessThan(could + 0.6);
+      }
+    }
+  });
+
+  it('is not how anywhere else works', () => {
+    const { track, ring } = road(0);
+    const r = createRacer({ id: 1, speed: 60, lateral: 11, s: ring.leave + 300 });
+    const events: SimEvent[] = [];
+    for (let t = 0; t < 3 && r.state === 'ride'; t += DT) events.push(...stepRacer(r, track, { ...NEUTRAL_INPUT, throttle: 1, steer: 1 }, DT));
+    expect(events).toMatchObject([{ type: 'crash', cause: 'barrier' }]);
   });
 });
 

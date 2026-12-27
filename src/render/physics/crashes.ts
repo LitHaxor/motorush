@@ -317,6 +317,8 @@ export class Crashes {
       const way = e.car.id < 0 ? -this.against(e.racer).way
         : Math.sign(e.racer.lateral - e.car.lateral) || 1;
       this.memory.get(e.racer.id)?.flinch.jolt(way, 2.4);
+    } else if (e.type === 'jump') {
+      this.memory.get(e.racer.id)?.flinch.jolt(0, 2.4);
     } else if (e.type === 'pedestrianHit') {
       this.crowd.struck(e.pedestrian.id, {
         speed: e.racer.speed, side: Math.sign(e.pedestrian.lateral - e.racer.lateral) || 1,

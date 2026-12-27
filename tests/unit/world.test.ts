@@ -1207,7 +1207,18 @@ describe('World: a guest draws the other bikes rather than riding them', () => {
 
 describe('World: a rider owns their own bike', () => {
   const claimAt = (s: number, lateral: number, speed = 60) => ({
-    s, lateral, speed, lean: 0, state: 'ride' as const, riderPhase: 'tumble' as const,
+    s, lateral, speed, lean: 0, hop: 0, state: 'ride' as const, riderPhase: 'tumble' as const,
+  });
+
+  it('sees a rider leave the ground, though not for orbit', () => {
+    const w = new World({ seed: 61 });
+    startRace(w);
+    const them = w.rivals[0];
+    expect(w.acceptClaim(them.id, { ...claimAt(them.s + 1, 3), hop: 0.9 }, DT)).toBe(true);
+    expect(them.hop).toBe(0.9);
+    w.acceptClaim(them.id, { ...claimAt(them.s + 1, 3), hop: 400 }, DT);
+    expect(them.hop).toBeLessThan(3);
+    expect(w.acceptClaim(them.id, { ...claimAt(them.s + 1, 3), hop: Number.NaN }, DT)).toBe(false);
   });
 
   it('believes a rider about where they are', () => {

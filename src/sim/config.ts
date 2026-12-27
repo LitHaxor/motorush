@@ -335,6 +335,33 @@ export const HOP = {
   gravity: 19,
 };
 
+/**
+ * What touching something at a roundabout costs, instead of a crash.
+ *
+ * It is the one place on the road where everybody who is late on the brakes meets
+ * something solid, and being thrown off for it every time is not a corner, it is a
+ * wall. The dividers and the outside are a scrape. The middle has a kerb you can
+ * get up, and nothing holding you there.
+ */
+export const RING = {
+  /** Speed kept by touching any of it, and the most that can be left, m/s. */
+  keeps: 0.6,
+  most: 18,
+  /** The same off the middle, where some of it goes on upwards instead. */
+  landing: 24,
+  /**
+   * And then the engine has to be gathered up again: for this many seconds it pulls
+   * this much of what it should. A second is all it takes to get back what a knock
+   * cost, so without this the quick way through was to hit everything flat out.
+   */
+  bogged: 2,
+  pull: 0.08,
+  /** Slower than this, m/s, and the kerb is just a kerb. */
+  jumpFrom: 8,
+  /** Upward kick, m/s: this much, this much more for each m/s, and never over the last. */
+  launch: [4.4, 0.08, 7.5] as [number, number, number],
+};
+
 export const TRAFFIC = {
   // Road Rash traffic is sparse - an occasional car to dodge, not a jam.
   // Density is what makes the road readable at 250 km/h.

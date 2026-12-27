@@ -13,7 +13,7 @@
  *
  * Copies from before there was a version send none at all, and count as 1.
  */
-export const GAME_VERSION = 3;
+export const GAME_VERSION = 4;
 
 /** The version a room was opened with, allowing for rooms from before the stamp. */
 export const versionOf = (room: { version?: number }): number => room.version ?? 1;
