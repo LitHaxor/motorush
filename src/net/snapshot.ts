@@ -1,6 +1,7 @@
 // Turning the host's world into something that fits down a wire, and back.
 
 import { BIKE, NITROUS } from '../sim/config';
+import { gearFor } from '../sim/engine';
 import { fillNitrous } from '../sim/nitrous';
 import { isBoosting, knockDown } from '../sim/racer';
 import { CAR_TYPES } from '../sim/traffic';
@@ -204,6 +205,7 @@ export function applyRacers(
     racer.s = s.s;
     racer.lateral = s.lateral;
     racer.speed = s.speed;
+    racer.gear = gearFor(s.speed, racer.gear);
     racer.lean = s.lean;
     racer.health = s.health;
     racer.hop = s.hop;

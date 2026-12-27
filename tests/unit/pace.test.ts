@@ -4,7 +4,8 @@
 import { describe, it, expect } from 'vitest';
 import { Track } from '../../src/sim/track';
 import { PACE } from '../../src/sim/pace';
-import { corneringDrift, NEUTRAL_INPUT, steerAuthority, stepRacer } from '../../src/sim/physics';
+import { drag } from '../../src/sim/handling';
+import { NEUTRAL_INPUT, stepRacer } from '../../src/sim/physics';
 import { createRacer, knockDown } from '../../src/sim/racer';
 import { TrafficSystem } from '../../src/sim/traffic';
 import { World } from '../../src/sim/world';
@@ -29,9 +30,7 @@ function ride(track: Track, share: number): { r: Racer; events: SimEvent[]; wide
   let time = 0;
   for (; r.s < 900 && time < 60; time += DT) {
     const want = Math.min(track.pace.speedAt(r.s + r.speed * 0.1) * share, BIKE.maxSpeed);
-    const bend = track.curvatureAt(r.s) / track.stretch(r.s, r.lateral);
-    const hold = -corneringDrift(bend, r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
-    const steer = Math.max(-1, Math.min(1, hold + (track.pace.lineAt(r.s + r.speed * 0.2) - r.lateral) * 0.25));
+    const steer = Math.max(-1, Math.min(1, (track.pace.lineAt(r.s + r.speed * 0.2) - r.lateral) * 0.25));
     const slow = r.speed > want;
     events.push(...stepRacer(r, track, {
       ...NEUTRAL_INPUT, steer, throttle: slow ? 0 : 1, brake: slow ? Math.min(1, (r.speed - want) / 3) : 0,
@@ -47,7 +46,7 @@ describe('the pace', () => {
       const { pace } = road(radius, turn);
       expect(pace.speedAt(200)).toBe(PACE.flat);
       expect(pace.cornerAt(AT)).toBeLessThan(45);
-      expect(pace.cornerAt(AT)).toBeGreaterThan(15);
+      expect(pace.cornerAt(AT)).toBeGreaterThan(13);
       // It comes down in time: slowing before the corner, not in it.
       expect(pace.speedAt(AT - 60)).toBeLessThan(62);
       expect(pace.speedAt(AT - 200)).toBeGreaterThan(74);
@@ -59,9 +58,9 @@ describe('the pace', () => {
       const { pace } = road(radius, turn);
       for (let s = 400; s < 900; s += 2) {
         const drop = (pace.speedAt(s) ** 2 - pace.speedAt(s + 2) ** 2) / 4;
-        expect(drop).toBeLessThanOrEqual(BIKE.brakeDecel * 0.8);
+        expect(drop).toBeLessThanOrEqual(BIKE.brakes * 0.95 + drag(pace.speedAt(s), BIKE.maxSpeed));
         const against = (pace.speedAt(s + 2, -1) ** 2 - pace.speedAt(s, -1) ** 2) / 4;
-        expect(against).toBeLessThanOrEqual(BIKE.brakeDecel * 0.8);
+        expect(against).toBeLessThanOrEqual(BIKE.brakes * 0.95 + drag(pace.speedAt(s + 2, -1), BIKE.maxSpeed));
       }
     }
   });
@@ -131,20 +130,6 @@ describe('arriving too fast', () => {
 });
 
 describe('the grip there is', () => {
-  it('holds a bike in a street corner without most of the lock there is', () => {
-    // At the most the tyres will take, or a little under. With three quarters of the
-    // bars gone on staying where you were, a corner on keys was a fight with the rail.
-    for (const radius of [18, 20, 23]) {
-      const speed = Math.sqrt(BIKE.grip * 0.8 * radius);
-      const lock = BIKE.steerSpeed * steerAuthority(speed);
-      expect(corneringDrift(1 / radius, speed)).toBeLessThan(lock * 0.45);
-      // But it is a corner, and does push.
-      expect(corneringDrift(1 / radius, speed)).toBeGreaterThan(lock * 0.2);
-      // Past that they let go, and no amount of bars will do.
-      expect(corneringDrift(1 / radius, speed * 1.5)).toBeGreaterThan(BIKE.steerSpeed);
-    }
-  });
-
   it('never asks for more of the tyres than they have', () => {
     for (const seed of [4, 12, 43]) {
       const { track } = new World({ seed });
@@ -154,16 +139,6 @@ describe('the grip there is', () => {
         if (bend > 1 / 60) expect(bend * v * v, `${seed} at ${s}`).toBeLessThan(BIKE.grip * 0.9);
       }
     }
-  });
-
-  it('is more than any sweeper asks for, so those ride as they always have', () => {
-    const plain = (curvature: number, speed: number) => curvature * speed * speed * 0.23 * BIKE.driftFactor;
-    expect(corneringDrift(1 / TRACK.minRadius, BIKE.maxSpeed)).toBeCloseTo(
-      plain(1 / TRACK.minRadius, BIKE.maxSpeed), 9,
-    );
-    // And runs out all at once on a corner.
-    expect(corneringDrift(1 / 20, 50)).toBeGreaterThan(plain(1 / 20, 50) * 1.5);
-    expect(corneringDrift(-1 / 20, 50)).toBeCloseTo(-corneringDrift(1 / 20, 50), 9);
   });
 
   it('does not make the gravel a better brake than the brakes', () => {

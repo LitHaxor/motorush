@@ -5,7 +5,6 @@
 
 import { RIVALS, TRACK, BIKE, NITROUS, POLICE } from './config';
 import { clamp } from './mathx';
-import { corneringDrift, steerAuthority } from './physics';
 import { smoothstep } from './centreline';
 import { isRiding, speedCap } from './racer';
 import { canAttack, startAttack } from './combat';
@@ -60,9 +59,12 @@ export function copParkInput(cop: Racer, targetS: number, targetLateral: number)
   // 75 km/h. Pulsing it under a walking pace is what actually creeps.
   // There is no reverse, so an overshoot just parks a little further on.
   const creeping = ahead > POLICE.parkTolerance && cop.speed < POLICE.parkCreepSpeed;
+  // From any distance, as late as will still stop them there.
+  const late = Math.sqrt(2 * POLICE.parkBrake * Math.max(0, ahead - 1));
+  const rolling = !creeping && ahead > POLICE.parkTolerance && cop.speed < late;
   return {
-    throttle: creeping ? 0.12 : 0,
-    brake: creeping ? 0 : 1,
+    throttle: creeping ? 0.12 : rolling ? 0.3 : 0,
+    brake: creeping || rolling ? 0 : 1,
     steer,
     attackLeft: false,
     attackRight: false,
@@ -167,7 +169,8 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
   }
   ai.desiredLateral = bestLateral;
   const clear = clearAhead(r.s, r.lateral, traffic);
-  ai.braking = clear < 26 ? 1 : 0;
+  // The quicker, the sooner: it takes a second to get a bike over to the next lane.
+  ai.braking = clear < 14 + r.speed * 0.45 ? 1 : 0;
   ai.nitrous = Math.min(clear, clearAhead(r.s, bestLateral, traffic)) >= NITROUS.aiRoom
     && worthLighting(r, world);
 }
@@ -288,7 +291,7 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
     if (world.chased.state === 'down') {
       // Ease up and park next to the rider on the floor rather than
       // overshooting them at 250 km/h.
-      targetSpeed = clamp(gap * 1.4, 0, cap);
+      targetSpeed = Math.min(cap, Math.sqrt(2 * POLICE.parkBrake * Math.max(0, gap)));
     } else {
       // Otherwise pace them and close the gap, but not infinitely fast.
       targetSpeed = Math.min(cap, Math.max(world.chased.speed + 7, BIKE.maxSpeed * 0.72));
@@ -327,14 +330,12 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
     const { track } = world;
     desired = clamp(world.chased.lateral, 1 - track.edgeAt(r.s, -1), track.edgeAt(r.s, 1) - 1);
   }
-  // Hold the bike against the corner first, then steer for the lane.
-  const bend = world.track.curvatureAt(r.s) / world.track.stretch(r.s, r.lateral);
-  const hold = -corneringDrift(bend, r.speed) / (BIKE.steerSpeed * steerAuthority(r.speed));
-  input.steer = clamp(hold + (desired - r.lateral) * 0.13, -1, 1);
+  // The bike looks after the corner. All there is to ask for is the lane.
+  input.steer = clamp((desired - r.lateral) * 0.22, -1, 1);
 
   // --- violence -----------------------------------------------------------
   const aggression = r.kind === 'cop' ? 1.4 : r.aggression * world.aggressionScale;
-  ai.attackUrge = clamp(ai.attackUrge + dt * aggression * 0.9, 0, 1.2);
+  ai.attackUrge = clamp(ai.attackUrge + dt * aggression * 0.5, 0, 1.2);
   const victim = nearestVictim(r, world);
   sizeUp(ai, victim, world, dt);
   if (victim && canAttack(r) && ai.attackUrge > 0.55 && ai.besideFor >= ai.patience && isFair(r, victim, world)) {

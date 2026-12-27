@@ -20,12 +20,14 @@ function company(count: number, seed: number) {
   const them = w.rivals.slice(0, count);
   w.racers.length = 0;
   w.racers.push(me, ...them);
-  Object.assign(me, { s: 400, lateral: 4, speed: 50 });
+  // Somewhere with nothing to slow down for.
+  const s = Array.from({ length: 300 }, (_, i) => 300 + i * 10).find((at) => [0, 100, 200, 300].every((d) => w.track.pace.speedAt(at + d) > 80))!;
+  Object.assign(me, { s, lateral: 4, speed: 50 });
   them.forEach((r, i) => {
     r.ai = createAiState(w.rng);
     r.ai.attackUrge = 1.2;
     r.aggression = 0.85;
-    Object.assign(r, { s: 400, speed: 50, lateral: 4 + (i % 2 ? 1.6 : -1.6) });
+    Object.assign(r, { s, speed: 50, lateral: 4 + (i % 2 ? 1.6 : -1.6) });
   });
   /** Everybody keeps station, so that all there is to happen is a punch. */
   const run = (seconds: number, away: (r: Racer, t: number) => number = () => 0) => {
@@ -94,6 +96,7 @@ describe('somebody with a score to settle', () => {
       r!.attackTimer = 0;
       stepRacer(r!, w.track, { ...input, steer: 0 }, DT);
       stepRacer(me, w.track, { ...NEUTRAL_INPUT, throttle: 0.66 }, DT);
+      // Kept level across the road, so that it is only about who gets ahead.
       r!.lateral = 2.4;
       me.lateral = 4;
       most = Math.max(most, r!.s - me.s);
@@ -102,9 +105,10 @@ describe('somebody with a score to settle', () => {
   };
 
   it('drops back to ride beside you while they pick their moment', () => {
-    expect(drawsAway(1.2)).toBeLessThan(RIVALS.attackRange + 1.5);
     // Whoever has no quarrel with you just goes by.
-    expect(drawsAway(0)).toBeGreaterThan(8);
+    const gone = drawsAway(0);
+    expect(gone).toBeGreaterThan(11);
+    expect(drawsAway(1.2)).toBeLessThan(gone * 0.6);
   });
 });
 

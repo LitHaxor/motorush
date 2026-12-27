@@ -76,6 +76,7 @@ export class GameAudio {
   private burning = false;
 
   private windGain: GainNode | null = null;
+  private squeal: GainNode | null = null;
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
 
@@ -195,6 +196,9 @@ export class GameAudio {
     [this.hiss, this.hissFilter] = layer('bandpass', 3200, 0.6, 1);
     [this.roar] = layer('lowpass', 210, 1.4, 0.5);
 
+    // --- a tyre letting go: the same noise again through a narrow gap -----------
+    [this.squeal] = layer('bandpass', 1350, 9, 0.8);
+
     // --- police siren (idle until a cop shows up) -------------------------
     const siren = ctx.createOscillator();
     siren.type = 'sine';
@@ -262,10 +266,10 @@ export class GameAudio {
   /**
    * Per-frame engine state.
    * `throttle` 0..1, `speed` in m/s, `riding` false while crashed, `lit` while
-   * nitrous is burning.
+   * nitrous is burning, `slide` how far past its grip the tyre is.
    */
   update(
-    speed: number, throttle: number, riding: boolean, copDistance: number | null, lit = false,
+    speed: number, throttle: number, riding: boolean, copDistance: number | null, lit = false, gear?: number, slide = 0,
   ): void {
     const ctx = this.ctx;
     if (!ctx || !this.engineGain || !this.engineFilter) return;
@@ -273,7 +277,8 @@ export class GameAudio {
     const t = 0.05;
 
     const norm = clamp(speed / BIKE.maxSpeed, 0, 1);
-    const revs = revsAt(speed, riding ? throttle : 0);
+    const revs = revsAt(speed, riding ? throttle : 0, gear);
+    this.squeal?.gain.setTargetAtTime(riding ? clamp(slide * 0.5, 0, 0.16) : 0, now, 0.05);
     const base = 58 + revs * 132 + norm * 26;
     this.burn(lit && riding, now);
 

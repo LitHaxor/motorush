@@ -80,6 +80,7 @@ export class Hud {
   private readonly nitrous = $('hud-nos');
   private readonly nitrousState = $('hud-nos-state');
   private readonly speed = $('hud-speed');
+  private readonly gear = $('hud-gear');
   private readonly pursuit = $('hud-pursuit');
   private readonly bust = $('hud-bust');
   private readonly pursuitHint = $('hud-pursuit-hint');
@@ -235,6 +236,7 @@ export class Hud {
     this.updateNitrous(p);
 
     this.speed.textContent = String(Math.round(mps2kmh(p.speed)));
+    this.gear.textContent = p.speed < 1 ? 'N' : String(p.gear);
 
     this.updateBoard(world);
     this.map.update(world, dt);

@@ -114,6 +114,17 @@ export interface Racer {
   scrapeCooldown: number;
   /** Seconds until the engine pulls properly again, knocked out of its stride. */
   bogged: number;
+  /** Metres a second across the road, to the right: a bike leant over is going somewhere. */
+  across: number;
+  /** Where the bars are, -1 to 1. A key is all or nothing, and hands are not. */
+  bars: number;
+  /** 1 to 6, and seconds left of changing up. */
+  gear: number;
+  shifting: number;
+  /** In the still air behind somebody, 0..1. */
+  draft: number;
+  /** Past what the tyres will hold, as a share of it. */
+  slide: number;
   /** Metres the rider is currently separated from their bike. */
   /**
    * Height of the bike above the road, in metres.

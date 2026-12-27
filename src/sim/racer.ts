@@ -86,6 +86,12 @@ export function createRacer({
     bumpCooldown: 0,
     scrapeCooldown: 0,
     bogged: 0,
+    across: 0,
+    bars: 0,
+    gear: 1,
+    shifting: 0,
+    draft: 0,
+    slide: 0,
     hop: 0,
     hopVel: 0,
     riderThrow: 0,
@@ -135,6 +141,9 @@ export function knockDown(r: Racer, severity = 0.6, downTime: number | null = nu
 
   // Keep most of the speed: the bike tumbles on rather than stopping dead.
   r.speed *= CRASH.slideRetain;
+  r.across = 0;
+  r.bars = 0;
+  r.slide = 0;
   r.stagger = 0;
   r.attackTimer = 0;
   r.knockdowns += 1;
@@ -186,6 +195,8 @@ export function remount(r: Racer, track: Track, cars: readonly Car[] = []): void
     r.lateral = lateral;
   }
   r.lean = 0;
+  r.across = 0;
+  r.gear = 1;
   r.downSeverity = 0;
   r.riderThrow = 0;
   r.riderThrowTarget = 0;

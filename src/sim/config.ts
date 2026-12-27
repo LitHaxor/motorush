@@ -99,39 +99,56 @@ export const TRACK = {
 
 export const BIKE = {
   maxSpeed: 74, // m/s (~266 km/h)
-  accelRate: 0.62, // exponential approach rate toward target speed
-  coastDecel: 6.5, // m/s^2 when off throttle
-  brakeDecel: 26, // m/s^2 when braking
-  steerSpeed: 13.5, // m/s of lateral movement at full lock, full speed
-  steerLowSpeed: 0.34, // fraction of steering authority at a standstill
-  driftFactor: 0.75, // how hard corners push you toward the outside
+  /** What the back tyre will take before the front comes up, m/s². */
+  traction: 11.8,
+  /** Watts for each kilogram of bike and rider. Past traction, it is this over the speed. */
+  power: 560,
+  /** Off the throttle, what the engine holds it back with, on top of the air. */
+  engineBrake: 2.6,
+  /** Both brakes, hard, in the dry. */
+  brakes: 13,
+  /** Seconds the drive is let go for at a change up, and what is left of it meanwhile. */
+  shift: 0.09,
+  shiftPull: 0.2,
+  /** Share of the air taken off by somebody close in front, and what that is worth. */
+  tow: 0.38,
+  towed: 1.12,
+  /** Metres a second across the road, at full lock and full speed. */
+  steerSpeed: 12.5,
+  steerLowSpeed: 0.34, // fraction of that at a standstill
+  /** How soon it is going across the road as fast as it was asked to, in seconds. */
+  settle: 0.16,
   /**
-   * And how much of that is left in a street corner, from the first of these bends to
-   * the second, per metre. A sweeper is meant to be leaned on all the way round; in a
-   * quarter turn the same push took three quarters of the bars only to stand still.
+   * And the most it will hurry to, m/s²: the bars can only ask for so much lean, and
+   * for this share of it when they are barely turned.
    */
-  tightHold: 0.55,
-  tightFrom: 1 / 120,
-  tightTo: 1 / 40,
-  /**
-   * The cornering, in m/s^2, that the tyres will take. The road's own sweepers
-   * never ask for it, flat out or not; a street corner does at 110 km/h.
-   */
-  grip: 50,
-  /** Metres a second further wide for each m/s^2 asked for past that. */
-  washOut: 0.45,
+  flick: 19,
+  nudge: 0.12,
+  /** How quickly hands put the bars over, and let them come back, in full locks a second. */
+  hands: [3.6, 8] as [number, number],
+  /** How quickly it rolls from side to side, in radians a second, at a walk and flat out. */
+  roll: [7.5, 4.4] as [number, number],
+  /** What the tyres will hold round a bend, in the dry, m/s². */
+  grip: 27,
+  /** Share of a bend the camber looks after, fading out between these two, per metre. */
+  camber: 0.72,
+  camberUntil: [1 / 130, 1 / 60] as [number, number],
+  /** What is left of it on dirt. */
+  dirt: 0.6,
+  /** How much of that is gone with the brakes full on. */
+  brakeShare: 0.74,
   /**
    * How fast speed comes off when the surface will no longer carry it, m/s^2.
    * All at once, running onto the gravel was the best brake on the bike.
    */
-  scrub: 34,
+  scrub: 14,
   offroadGrip: 0.56, // speed multiplier once both wheels are on dirt
   offroadRumble: 2.4,
-  leanMax: 0.62, // radians, visual only
-  leanPerG: 0.014, // share of that for each m/s^2 of cornering
+  /** As far over as it goes, in radians. */
+  leanMax: 1.04,
   /** How strongly gradient pulls on you. 1 would be true gravity; this is
    *  arcade, so it is exaggerated enough to feel without being punishing. */
-  slopeFactor: 3.2,
+  slopeFactor: 2.4,
   /** Top speed multiplier allowed while descending. */
   downhillOverspeed: 1.1,
   /** Top speed while nitrous is burning, or off a clean launch. */
@@ -353,17 +370,17 @@ export const HOP = {
  */
 export const RING = {
   /** Speed kept by touching any of it, and the most that can be left, m/s. */
-  keeps: 0.6,
-  most: 18,
+  keeps: 0.45,
+  most: 8,
   /** The same off the middle, where some of it goes on upwards instead. */
-  landing: 24,
+  landing: 10,
   /**
    * And then the engine has to be gathered up again: for this many seconds it pulls
    * this much of what it should. A second is all it takes to get back what a knock
    * cost, so without this the quick way through was to hit everything flat out.
    */
-  bogged: 2,
-  pull: 0.08,
+  bogged: 3.4,
+  pull: 0.1,
   /** Slower than this, m/s, and the kerb is just a kerb. */
   jumpFrom: 8,
   /** Upward kick, m/s: this much, this much more for each m/s, and never over the last. */
@@ -455,7 +472,7 @@ export const RIVALS = {
    */
   sizeUp: [1, 2] as [number, number],
   /** And seconds after a blow from anybody before the next of them may try. */
-  mercy: 1,
+  mercy: 1.4,
 };
 
 export const PICKUPS = {
@@ -492,13 +509,14 @@ export const DIFFICULTY: Record<DifficultyKey, DifficultyPreset> = {
 export const POLICE = {
   heatMax: 100,
   /** Speed (m/s) above which you start attracting attention. */
-  speedThreshold: 55,
+  speedThreshold: 46,
   // Heat builds slowly: a patrol should be an event you dread a couple of
   // times a race, not a permanent escort. Heat accrues per second, so this is
   // tied to race duration: when distances went to 10-13km the races roughly
   // doubled in length and 1.7 pushed Outlaw down to a 38%% finish rate. 1.0
-  // restores the intended curve at the longer distance.
-  speedHeat: 1.0,
+  // restores the intended curve at the longer distance. The bikes gather speed
+  // as bikes do now, so less of a race is spent up there and it counts for more.
+  speedHeat: 1.05,
   hitHeat: 7,
   crashHeat: 5,
   copHitHeat: 20,
@@ -521,6 +539,13 @@ export const POLICE = {
   parkTolerance: 2.0,
   /** Walking pace: how fast they creep the last few metres to the rider. */
   parkCreepSpeed: 3,
+  /** Braking they allow themselves pulling up, m/s². A little under what there is. */
+  parkBrake: 18,
+  /**
+   * How much better their brakes are than yours. They cannot arrest somebody from the
+   * far end of the road, and they were doing whatever you were when you went down.
+   */
+  brakes: 1.9,
   /**
    * How long they will stand over a downed rider before cuffing them anyway.
    * Long enough that the arrest normally lands when you get back to the bike

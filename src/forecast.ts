@@ -5,7 +5,8 @@
 // few are looked at, and the first that makes a change is the one that is raced.
 
 import { pickSky } from './render/palette';
-import { pickWeather, WEATHERS, type WeatherKind } from './render/weather';
+import { WEATHERS } from './render/weather';
+import { weatherOf, type WeatherKind } from './sim/weather';
 import { browserStore, type NameStore } from './ui/ridername';
 
 const KEY = 'motorush.lately';
@@ -37,7 +38,7 @@ export class Forecast {
     let tries = 0;
     do {
       seed = Math.floor(this.random() * 0xffff);
-      race = { weather: pickWeather(seed), hour: pickSky(seed).key };
+      race = { weather: weatherOf(seed), hour: pickSky(seed).key };
     } while (!this.isChange(race) && ++tries < TRIES);
     this.lately = [race, ...this.lately].slice(0, 2);
     try {

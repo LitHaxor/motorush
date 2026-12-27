@@ -1,19 +1,18 @@
 // What the sky is doing: which weather a race has, how it changes the light, the
 // rain itself, and a wet road.
 //
-// Picked from the seed, like the hour, so everybody in a room rides through the
-// same storm. It is only weather: nothing in the simulation knows it is raining.
+// Which it is comes out of the seed, like the hour, so everybody in a room rides through
+// the same storm. See sim/weather.ts, which also says how slippery it is.
 
 import * as THREE from 'three';
 import { behindThings } from './overlay';
 import { makeRng } from '../sim/mathx';
+import type { WeatherKind } from '../sim/weather';
 import type { SkyPreset } from './palette';
 
-export type WeatherKind = 'clear' | 'overcast' | 'rain' | 'storm' | 'fog';
+export type { WeatherKind };
 
 interface Weather {
-  /** Races out of a hundred. */
-  odds: number;
   /** 0 dry to 1 streaming. */
   wet: number;
   /** How hard it is coming down, 0..1. */
@@ -39,30 +38,30 @@ interface Weather {
 }
 
 export const WEATHERS: Record<WeatherKind, Weather> = {
-  clear: { odds: 52, wet: 0, rain: 0, thunder: false, change: null },
+  clear: { wet: 0, rain: 0, thunder: false, change: null },
   overcast: {
-    odds: 15, wet: 0.12, rain: 0, thunder: false,
+    wet: 0.12, rain: 0, thunder: false,
     change: {
       photo: 'overcast', bearing: 227.72, sky: 0.62, sun: 0.3, ambient: 1.6, fog: 0.0009, grey: 0x9aa3ae, pull: 0.75,
       night: 0.25, exposure: 1.25, mist: { density: 0.0016, lift: 22, shafts: 0.02, glow: 0.5 },
     },
   },
   rain: {
-    odds: 14, wet: 1, rain: 0.65, thunder: false,
+    wet: 1, rain: 0.65, thunder: false,
     change: {
       photo: 'overcast', bearing: 227.72, sky: 0.4, sun: 0.16, ambient: 1.45, fog: 0.0024, grey: 0x7f8993, pull: 0.85,
       night: 0.7, exposure: 1.42, mist: { density: 0.0042, lift: 26, shafts: 0.015, glow: 0.55 },
     },
   },
   storm: {
-    odds: 8, wet: 1, rain: 1, thunder: true,
+    wet: 1, rain: 1, thunder: true,
     change: {
       photo: 'storm', bearing: 166.52, sky: 0.2, sun: 0.09, ambient: 1.15, fog: 0.0034, grey: 0x4f5862, pull: 0.9,
       night: 1, exposure: 1.6, mist: { density: 0.0058, lift: 30, shafts: 0.01, glow: 0.5 },
     },
   },
   fog: {
-    odds: 11, wet: 0.3, rain: 0, thunder: false,
+    wet: 0.3, rain: 0, thunder: false,
     change: {
       photo: 'mist', bearing: 179.94, sky: 0.5, sun: 0.22, ambient: 1.6, fog: 0.0062, grey: 0xaab2b9, pull: 0.8,
       night: 0.75, exposure: 1.2, mist: { density: 0.013, lift: 9, shafts: 0.05, glow: 0.62 },
@@ -71,23 +70,10 @@ export const WEATHERS: Record<WeatherKind, Weather> = {
 };
 
 /** For looking at one on purpose: `?weather=storm`. */
-function asked(): WeatherKind | null {
+export function askedWeather(): WeatherKind | null {
   if (typeof window === 'undefined') return null;
   const kind = new URLSearchParams(window.location.search).get('weather');
   return kind && kind in WEATHERS ? (kind as WeatherKind) : null;
-}
-
-export function pickWeather(seed: number): WeatherKind {
-  const kind = asked();
-  if (kind) return kind;
-  // Its own stream: the hour is the seed's remainder, and sharing that would
-  // give each hour only the one kind.
-  let roll = makeRng((seed ^ 0x3ea7) >>> 0)() * 100;
-  for (const [name, { odds }] of Object.entries(WEATHERS)) {
-    roll -= odds;
-    if (roll < 0) return name as WeatherKind;
-  }
-  return 'clear';
 }
 
 const blended = (a: number, b: number, t: number): number =>

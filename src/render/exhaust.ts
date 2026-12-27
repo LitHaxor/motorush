@@ -587,7 +587,7 @@ export class Exhausts {
     pipe.heat = clamp(pipe.heat + (firing ? dt / (NITROUS.burnTime * 0.8) : -dt / 5), 0, 1);
     pipe.flash = damp(pipe.flash, 0, 16, dt);
 
-    const bang = pipe.backfire.step(dt, pipe.throttle, revsAt(r.speed, pipe.throttle), firing, riding);
+    const bang = pipe.backfire.step(dt, pipe.throttle, revsAt(r.speed, pipe.throttle, r.gear), firing, riding);
     if (bang > 0) pipe.flash = Math.max(pipe.flash, bang);
     return bang;
   }

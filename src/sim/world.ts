@@ -10,7 +10,9 @@ import {
 import type { RiderClaim } from '../net/protocol';
 import { clamp, makeRng } from './mathx';
 import { Track } from './track';
+import { GRIP, weatherOf, type WeatherKind } from './weather';
 import { createRacer, isBoosting, isRiding, RIDER_COLORS, knockDown } from './racer';
+import { draftFor } from './handling';
 import { stepRacer, tickRider, NEUTRAL_INPUT } from './physics';
 import { fillNitrous, NearMisses } from './nitrous';
 import { resolveSwings, startAttack, canAttack } from './combat';
@@ -82,11 +84,14 @@ export interface WorldOptions {
   seed?: number;
   difficulty?: DifficultyKey;
   riderName?: string;
+  /** Other than what the seed says, for looking at one on purpose. */
+  weather?: WeatherKind;
 }
 
 export class World implements AiWorldView {
   readonly difficulty: DifficultyKey;
   readonly preset: DifficultyPreset;
+  readonly weather: WeatherKind;
   readonly seed: number;
   readonly rng: Rng;
   readonly raceDistance: number;
@@ -210,7 +215,8 @@ export class World implements AiWorldView {
    */
   private holeshotArmed = new Set<number>();
 
-  constructor({ seed = Date.now() & 0xffff, difficulty = 'normal', riderName = 'YOU' }: WorldOptions = {}) {
+  constructor({ seed = Date.now() & 0xffff, difficulty = 'normal', riderName = 'YOU', weather }: WorldOptions = {}) {
+    this.weather = weather ?? weatherOf(seed);
     const preset = DIFFICULTY[difficulty] ?? DIFFICULTY.normal;
     this.difficulty = difficulty;
     this.preset = preset;
@@ -242,6 +248,7 @@ export class World implements AiWorldView {
       biomes: this.biomes,
       divided: this.divided,
       features: this.features,
+      grip: GRIP[this.weather],
     });
     this.traffic = new TrafficSystem(this.track, this.rng, { density: preset.traffic });
     this.pickups = generatePickups(this.track, this.rng, this.raceDistance);
@@ -904,6 +911,7 @@ export class World implements AiWorldView {
       if (this.fieldFrozen && r !== this.localRacer) continue;
       // Their machine has already moved this one.
       if (believed.has(r.id)) continue;
+      r.draft = Math.max(draftFor(r, field), draftFor(r, this.traffic.cars));
       const evs = stepRacer(
         r, this.track, inputs.get(r) ?? NEUTRAL_INPUT, dt, r === this.localRacer ? mine : ctx,
       );
