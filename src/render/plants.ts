@@ -29,12 +29,12 @@ const AUTUMN: [number, number, number] = [2.3, 1.05, 0.5];
 const GOLD: [number, number, number] = [1.95, 1.35, 0.55];
 
 export const SPECIES: Record<TreeSpecies, Variant[]> = {
-  conifer: [leaf('fir_a'), leaf('fir_b'), leaf('fir_c'), leaf('fir_a', [0.85, 0.95, 1])],
-  broadleaf: [leaf('jacaranda', [1, 1, 1], 0.95), leaf('small_tree', [1.05, 1, 0.9], 0.85)],
-  oak: [leaf('island_a', [0.95, 1, 0.9], 0.85), leaf('jacaranda', [1.1, 1.05, 0.9])],
+  conifer: [leaf('fir_a', [0.72, 0.92, 0.78]), leaf('fir_b', [0.75, 0.95, 0.8]), leaf('fir_c', [0.72, 0.92, 0.75]), leaf('fir_a', [0.62, 0.85, 0.85])],
+  broadleaf: [leaf('jacaranda', [0.68, 0.94, 0.7], 0.95), leaf('small_tree', [0.72, 0.95, 0.65], 0.85)],
+  oak: [leaf('island_a', [0.68, 0.92, 0.66], 0.85), leaf('jacaranda', [0.78, 0.98, 0.66])],
   maple: [leaf('island_a', AUTUMN, 0.85), leaf('jacaranda', GOLD, 0.9), leaf('island_b', AUTUMN, 0.6)],
-  jungle: [leaf('jacaranda', [0.85, 1.05, 0.85], 1.1), leaf('small_tree', [0.8, 1.05, 0.8]), leaf('island_b', [0.8, 1.05, 0.85], 0.75)],
-  bush: [leaf('bush_a', [1.5, 1.7, 1.2], 0.24), leaf('bush_b', [1.5, 1.7, 1.2], 0.2), leaf('bush_c', [0.75, 0.85, 0.7], 0.22)],
+  jungle: [leaf('jacaranda', [0.6, 0.98, 0.68], 1.1), leaf('small_tree', [0.6, 1, 0.66]), leaf('island_b', [0.6, 0.98, 0.7], 0.75)],
+  bush: [leaf('bush_a', [1.05, 1.55, 0.95], 0.24), leaf('bush_b', [1.05, 1.55, 0.95], 0.2), leaf('bush_c', [0.55, 0.8, 0.55], 0.22)],
 };
 
 export interface PlantPictures {

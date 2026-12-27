@@ -111,11 +111,11 @@ uniform vec3 lush;
 uniform vec3 withered;`)
       .replace('#include <color_vertex>', `
 float patchAt = texture2D(patchMap, rootAt.xz / 331.0).r * 0.6 + texture2D(patchMap, rootAt.zx / 59.0).r * 0.4;
-float straw = smoothstep(0.82, 1.0, fract(blade.y * 7.0 + look.w * 3.0));
+float straw = smoothstep(0.88, 1.0, fract(blade.y * 7.0 + look.w * 3.0));
 float dryness = ${DRYNESS};
 straw = max(straw, step(blade.y, dryness * 0.55));
 vColor = mix(lush, withered, dryness) * mix(patchLow, patchHigh, patchAt)
-  * mix(vec3(0.82, 1.12, 0.8), vec3(1.75, 1.35, 1.25), straw) * mix(0.32, 1.35, blade.x) * (0.75 + 0.5 * blade.y);`)
+  * mix(vec3(0.86, 1.12, 0.8), vec3(1.7, 1.2, 1.2), straw) * mix(0.32, 1.2, blade.x) * (0.75 + 0.5 * blade.y);`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
 objectNormal.xz = mat2(look.x, look.y, -look.y, look.x) * objectNormal.xz;`)
       .replace('#include <begin_vertex>', `
@@ -134,6 +134,9 @@ float shiver = sin(grassTime * 5.0 + blade.y * 40.0 + rootAt.x);
 transformed.xz += vec2(0.8, 0.6) * (0.13 * gust + 0.03 * shiver + 0.06) * blade.x * blade.x * grown;
 transformed += rootAt;`);
     leafLight(shader, '0.55');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+material.specularColor *= 0.35;
+material.specularF90 *= 0.35;`);
   };
   return material;
 }

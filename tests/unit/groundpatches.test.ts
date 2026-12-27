@@ -27,10 +27,12 @@ describe('ground patches', () => {
     expect(Math.max(...px) - Math.min(...px)).toBeGreaterThan(180);
     const { gravel, grass } = PATCH_TINTS;
     expect([0, 1, 2].reduce((a, i) => a + (gravel.low[i] + gravel.high[i]) / 2, 0) / 3).toBeCloseTo(1, 1);
-    // Damp ground is greener than dry, and neither is the green of a crayon.
-    const green = ([r, g]: readonly number[]) => g / r;
+    // Damp ground is greener than dry. Judged on the turf it is laid over, which is
+    // tan, both are a deep green, and neither is the green of a crayon.
+    const green = ([r, g]: readonly number[]) => (g! * 0.23) / (r! * 0.31);
     expect(green(grass.low)).toBeGreaterThan(green(grass.high));
-    expect(green(grass.low)).toBeLessThan(2);
+    expect(green(grass.high)).toBeGreaterThan(1.6);
+    expect(green(grass.low)).toBeLessThan(3);
   });
 
   it('finds the places it hooks into in the shader three really ships', () => {
@@ -44,6 +46,9 @@ describe('ground patches', () => {
     expect(shader.vertexShader).toContain('vGround = ');
     expect(shader.fragmentShader).toContain('diffuseColor.rgb *= mix(patchLow');
     expect(shader.uniforms.patchMap).toBeDefined();
+    // Grass that shines like a board is grey from the saddle.
+    expect(shader.fragmentShader).toContain('material.specularF90 *= sheen');
+    expect(shader.uniforms.patchSheen!.value).toBeLessThan(0.3);
   });
 
   describe('with rock', () => {

@@ -19,17 +19,20 @@ type Rgb = readonly [number, number, number];
 export interface PatchTint {
   low: Rgb;
   high: Rgb;
+  /** How much of the sky it mirrors at a glance, against a flat board. */
+  sheen: number;
 }
 
 export const PATCH_TINTS = {
   /**
-   * Damp in the hollows, bleached on the rises. Well under 1: the photograph is
-   * of turf from straight above in flat light, where a good deal of what you see
-   * is dead leaf, and a verge seen from the side is mostly living blades.
+   * Deep and damp in the hollows, lighter on the rises. The photograph is of turf
+   * from straight above in flat light, where most of what you see is dead leaf,
+   * and it averages out at tan. Land seen from a bike is living blades, so nearly
+   * all of the red comes out and most of the green stays.
    */
-  grass: { low: [0.3, 0.52, 0.34], high: [0.66, 0.74, 0.56] },
+  grass: { low: [0.1, 0.34, 0.12], high: [0.22, 0.56, 0.22], sheen: 0.15 },
   /** Damp gravel to dusty, and as bright as it was on the whole. */
-  gravel: { low: [0.78, 0.77, 0.76], high: [1.24, 1.23, 1.2] },
+  gravel: { low: [0.78, 0.77, 0.76], high: [1.24, 1.23, 1.2], sheen: 1 },
 } satisfies Record<string, PatchTint>;
 
 /** One tile of layered noise, a byte per pixel, that repeats without a seam. */
@@ -76,7 +79,7 @@ const ROCK_TO = 0.76;
 export const isRocky = (up: number): boolean => up < (ROCK_FROM + ROCK_TO) / 2;
 
 /** How far the turf has withered here, from the same patches. */
-export const DRYNESS = '(smoothstep(0.46, 0.72, patchAt) * 0.75)';
+export const DRYNESS = '(smoothstep(0.58, 0.85, patchAt) * 0.45)';
 
 /**
  * Lay the patches over a ground material, and rock over the steep parts of it
@@ -100,6 +103,7 @@ export function patchGround(
     shader.uniforms.patchMap = { value: patches };
     shader.uniforms.patchLow = { value: new THREE.Vector3(...tint.low) };
     shader.uniforms.patchHigh = { value: new THREE.Vector3(...tint.high) };
+    shader.uniforms.patchSheen = { value: tint.sheen };
     if (dry) shader.uniforms.dryMap = { value: dry };
     if (rock) {
       shader.uniforms.rockMap = { value: rock.map };
@@ -133,6 +137,7 @@ varying vec2 vGround;
 uniform sampler2D patchMap;
 uniform vec3 patchLow;
 uniform vec3 patchHigh;
+uniform float patchSheen;
 #ifdef GROUND_DRY
   uniform sampler2D dryMap;
 #endif
@@ -166,6 +171,16 @@ diffuseColor.rgb *= mix(patchLow, patchHigh, patchAt);
   roughnessFactor = mix(roughnessFactor, rockArm.g, rock);
   metalnessFactor *= 1.0 - rock;
 #endif`)
+      // Nothing with blades on it is flat enough to shine. Left alone, a bank seen
+      // edge on is the colour of the sky and not of grass.
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+#ifdef GROUND_ROCK
+  float sheen = mix(patchSheen, 1.0, rock);
+#else
+  float sheen = patchSheen;
+#endif
+material.specularColor *= sheen;
+material.specularF90 *= sheen;`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 #if defined(GROUND_ROCK) && defined(USE_NORMALMAP_TANGENTSPACE)
   mat3 rockFrame = getTangentFrame(-vViewPosition, nonPerturbedNormal, vRockUv);
