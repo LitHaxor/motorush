@@ -163,7 +163,7 @@ const APPLY = /* glsl */ `
 					beam = right + left;
 				}
 				beam *= ground * front.w * smoothstep( ${THROW.toFixed(1)}, ${(THROW * 0.4).toFixed(1)}, d ) / ( 3.0 + d * 0.55 + d2 * 0.012 );
-				if ( beam > 0.0005 ) {
+				if ( beam > 0.002 ) {
 					lampLight.direction = normalize( ( viewMatrix * vec4( normalize( - v ) + vec3( 0.0, 0.42 * ground, 0.0 ), 0.0 ) ).xyz );
 					lampLight.color = vec3( 1.0, 0.93, 0.80 ) * beam;
 					if ( i < ${GLARE} ) RE_Direct( lampLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
