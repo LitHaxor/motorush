@@ -288,13 +288,15 @@ class CityBuilder {
     while (s < to - 4) {
       // The bend as it is at the building line: round the outside of a corner
       // that is a good deal gentler than down the middle, and longer.
-      const round = 1 + side * track.curvatureAt(s) * (track.edgeAt(s, side) + LINE);
+      // The sharpest of it, where it is still tightening.
+      const curve = [0, 7, 14, 21].map((d) => track.curvatureAt(s + d)).reduce((a, c) => (Math.abs(c) > Math.abs(a) ? c : a));
+      const round = 1 + side * curve * (track.edgeAt(s, side) + LINE);
       if (round < 0.6) {
         // The inside of a corner is all pavement.
         s += 4;
         continue;
       }
-      const bend = track.curvatureAt(s) / round;
+      const bend = curve / round;
       const most = maxChordLength(bend, 0.4);
       let w = Math.min(most, rng.range(rule.wide[0], rule.wide[1]));
       const left = (to - 0.4 - s) * round;
@@ -308,7 +310,10 @@ class CityBuilder {
       const d = rng.range(rule.deep[0], rule.deep[1]);
       const mid = s + w / 2 / round;
       const bow = chordBow(w, bend);
-      const out = LINE + forecourt + bow;
+      // By a roundabout the road narrows as it goes along. A straight front is set
+      // back for wherever along it the road is widest.
+      const swell = Math.max(...[0, 0.25, 0.5, 0.75, 1].map((t) => track.edgeAt(s + (t * w) / round, side))) - track.edgeAt(mid, side);
+      const out = LINE + forecourt + bow + swell;
       const c = track.toWorld(mid, side * (track.edgeAt(mid, side) + out + d / 2), this.p);
       const plot = { x: c.x, z: c.z, hw: w / 2, hd: d / 2, yaw: c.heading - (side * Math.PI) / 2 };
       if (!plan.plots.clear(plot, CITY.walkway[1] + 0.2) || !plan.plots.claim(plot, 1.3)) {
