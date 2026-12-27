@@ -51,6 +51,8 @@ export const COUNTDOWN_TIME = 3.6;
 const CLAIM_SPEED_SLACK = 1.2;
 /** The longest silence a single claim may be asked to cover, in seconds. */
 const CLAIM_MAX_GAP = 0.5;
+/** Nobody gets further off the ground than this, in metres, however they left it. */
+const HIGHEST = 2.5;
 /** Slack in metres, so a claim is not refused over rounding. */
 const CLAIM_SLACK = 2;
 
@@ -679,7 +681,7 @@ export class World implements AiWorldView {
     if (r.finishTime != null || r.state === 'busted') return false;
 
     // Nothing about a claim may be a number that is not one.
-    if (![claim.s, claim.lateral, claim.speed, claim.lean].every(Number.isFinite)) return false;
+    if (![claim.s, claim.lateral, claim.speed, claim.lean, claim.hop].every(Number.isFinite)) return false;
 
     // Far enough to be impossible, rather than merely surprising: a frame can
     // be late, so this allows for a gap in the stream rather than one tick.
@@ -688,8 +690,8 @@ export class World implements AiWorldView {
     if (Math.abs(claim.s - r.s) > reach + CLAIM_SLACK) return false;
     if (claim.speed > limit || claim.speed < -1) return false;
     // Off the road entirely is a claim to be somewhere there is no road.
-    if (claim.lateral > this.track.limitAt(claim.s, 1) + CLAIM_SLACK
-      || -claim.lateral > this.track.limitAt(claim.s, -1) + CLAIM_SLACK) {
+    if (claim.lateral > this.track.wallAt(claim.s, 1) + CLAIM_SLACK
+      || -claim.lateral > this.track.wallAt(claim.s, -1) + CLAIM_SLACK) {
       return false;
     }
 
@@ -697,6 +699,7 @@ export class World implements AiWorldView {
     r.lateral = claim.lateral;
     r.speed = claim.speed;
     r.lean = claim.lean;
+    r.hop = clamp(claim.hop, 0, HIGHEST);
     // How they are riding is theirs to say; how their race ended is not. A
     // finish and an arrest are verdicts, and verdicts are the host's - a rider
     // predicting their own crossing sends `finished` a round trip before we

@@ -2,7 +2,7 @@
 // target exponentially, steering is a direct lateral rate scaled by speed, and
 // corners push you toward the outside quadratically.
 
-import { HOP, BIKE, CRASH, HEALTH, NITROUS, TRACK } from './config';
+import { HOP, BIKE, CRASH, HEALTH, NITROUS, RING, TRACK } from './config';
 import type { Car } from './types';
 import { clamp, damp } from './mathx';
 import { tickNitrous } from './nitrous';
@@ -77,6 +77,7 @@ function tickTimers(r: Racer, dt: number): void {
   r.sinceDamage += dt;
   r.bumpCooldown = Math.max(0, r.bumpCooldown - dt);
   r.scrapeCooldown = Math.max(0, r.scrapeCooldown - dt);
+  r.bogged = Math.max(0, r.bogged - dt);
   if (r.attackTimer > 0) r.attackTimer = Math.max(0, r.attackTimer - dt);
 }
 
@@ -95,6 +96,28 @@ function stepHop(r: Racer, dt: number): void {
     r.hop = 0;
     r.hopVel = 0;
   }
+}
+
+/**
+ * Against something at a roundabout, which costs speed and never the bike. See `RING`.
+ * `away` is which way is clear of it.
+ */
+function touchRing(r: Racer, track: Track, away: number, events: SimEvent[]): void {
+  // Up in the air there is nothing to touch until they come down.
+  if (r.hop > 0 || r.speed < RING.jumpFrom) return;
+  if (away > 0 && track.roundMiddle(r.s)) {
+    const [least, more, most] = RING.launch;
+    r.hopVel = Math.min(most, least + more * r.speed);
+    r.speed = Math.min(r.speed * RING.keeps, RING.landing);
+    r.bogged = RING.bogged;
+    events.push({ type: 'jump', racer: r });
+    return;
+  }
+  if (r.scrapeCooldown > 0) return;
+  r.scrapeCooldown = CRASH.scrapeInterval;
+  r.speed = Math.min(r.speed * RING.keeps, RING.most);
+  r.bogged = RING.bogged;
+  events.push({ type: 'scrape', racer: r, car: BARRIER, fatal: false });
 }
 
 /**
@@ -243,7 +266,7 @@ export function stepRacer(
   if (throttle > 0) {
     const target = cap * throttle;
     if (r.speed < target) {
-      const pull = BIKE.accelRate * (r.firing ? NITROUS.accelGain : 1);
+      const pull = BIKE.accelRate * (r.firing ? NITROUS.accelGain : 1) * (r.bogged > 0 ? RING.pull : 1);
       r.speed = damp(r.speed, target, pull * (0.65 + 0.35 * throttle), dt);
     } else {
       r.speed -= BIKE.coastDecel * 0.6 * dt;
@@ -307,30 +330,32 @@ export function stepRacer(
     // town is a building, and throws you rather than dropping you.
     const building = middle && !track.barrierAt(r.s);
 
-    if (r.speed > CRASH.barrierCrashSpeed) {
+    if (track.ringAt(r.s)) {
+      touchRing(r, track, away, events);
+    } else if (r.speed > CRASH.barrierCrashSpeed) {
       const fatal = damageRacer(r, HEALTH.barrierDamage * (building ? 1.6 : 1));
       if (knockDown(r, building ? 1 : 0.85)) {
         events.push({ type: 'crash', racer: r, cause: 'barrier', fatal });
       }
       return events;
-    }
-
-    // Slow enough to just scrape along it: lose speed, get nudged back onto
-    // the road, stay on two wheels. Rate-limited, or grinding along a rail
-    // re-damages you sixty times a second and kills you at walking pace.
-    //
-    // Deliberately does NOT return: falling through to the odometry below is
-    // what lets a rider pinned against the barrier pull away again. Returning
-    // here left them accelerating on the spot, unable to get going at all.
-    r.staggerPush = away * 2.2;
-    if (r.scrapeCooldown <= 0) {
-      r.scrapeCooldown = CRASH.scrapeInterval;
-      r.speed *= 0.72;
-      const fatal = damageRacer(r, HEALTH.scrapeDamage * 0.3);
-      events.push({ type: 'scrape', racer: r, car: BARRIER, fatal });
-      if (fatal) {
-        knockDown(r, 0.5);
-        return events;
+    } else {
+      // Slow enough to just scrape along it: lose speed, get nudged back onto
+      // the road, stay on two wheels. Rate-limited, or grinding along a rail
+      // re-damages you sixty times a second and kills you at walking pace.
+      //
+      // Deliberately does NOT return: falling through to the odometry below is
+      // what lets a rider pinned against the barrier pull away again. Returning
+      // here left them accelerating on the spot, unable to get going at all.
+      r.staggerPush = away * 2.2;
+      if (r.scrapeCooldown <= 0) {
+        r.scrapeCooldown = CRASH.scrapeInterval;
+        r.speed *= 0.72;
+        const fatal = damageRacer(r, HEALTH.scrapeDamage * 0.3);
+        events.push({ type: 'scrape', racer: r, car: BARRIER, fatal });
+        if (fatal) {
+          knockDown(r, 0.5);
+          return events;
+        }
       }
     }
   }

@@ -492,7 +492,7 @@ describe('nitrous in a room', () => {
         ms += 1000 / 60;
         const s = bike.s + speed / 60;
         lit.sendInput({ ...INPUT, steer: 0, nitrous }, ms, {
-          s, lateral: bike.lateral, speed, lean: 0, state: 'ride', riderPhase: 'tumble',
+          s, lateral: bike.lateral, speed, lean: 0, hop: 0, state: 'ride', riderPhase: 'tumble',
         });
         const real = performance.now();
         world.step(1 / 60, undefined, host.inputs(real), host.claims(real));

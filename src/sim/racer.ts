@@ -85,6 +85,7 @@ export function createRacer({
     wheelAngle: 0,
     bumpCooldown: 0,
     scrapeCooldown: 0,
+    bogged: 0,
     hop: 0,
     hopVel: 0,
     riderThrow: 0,

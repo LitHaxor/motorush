@@ -236,7 +236,7 @@ describe('the obstacle list is ordered', () => {
     const crashed = () => {
       for (let i = 0; i < 15; i++) {
         const claims = new Map([[them.id, {
-          s: tree.s - 5 + i * 0.6, lateral: tree.lateral, speed: 40, lean: 0,
+          s: tree.s - 5 + i * 0.6, lateral: tree.lateral, speed: 40, lean: 0, hop: 0,
           state: 'ride' as const, riderPhase: 'standing' as const,
         }]]);
         const events = w.step(1 / 60, INPUT(), inputs, who === 'a guest' ? claims : undefined);

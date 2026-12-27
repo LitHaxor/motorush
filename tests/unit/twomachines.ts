@@ -95,9 +95,9 @@ export class TwoMachines {
       if (m?.t === 'state') buffer.push(m, now);
     }
     if (this.sendInput.due(now)) {
-      const { s, lateral, speed, lean, state, riderPhase } = mine;
+      const { s, lateral, speed, lean, hop, state, riderPhase } = mine;
       this.post(this.up, protocol.encode({
-        t: 'input', seq: ++this.seq, input, claim: { s, lateral, speed, lean, state, riderPhase },
+        t: 'input', seq: ++this.seq, input, claim: { s, lateral, speed, lean, hop, state, riderPhase },
       }));
     }
     // The lights are the host's, so nothing moves until it has said something.

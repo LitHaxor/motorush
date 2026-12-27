@@ -22,11 +22,13 @@ describe('what a guest is shown and hears', () => {
     const mine: SimEvent[] = [
       { type: 'crash', racer: me, cause: 'barrier', fatal: false },
       { type: 'nearMiss', racer: me, car },
+      { type: 'jump', racer: me },
       { type: 'remount', racer: me },
       { type: 'hit', attacker: me, victim: other, damage: 10, weapon: 'fist', fatal: false, dir: 1 },
     ];
     const theirs: SimEvent[] = [
       { type: 'crash', racer: other, cause: 'barrier', fatal: false },
+      { type: 'jump', racer: other },
       { type: 'hit', attacker: other, victim: me, damage: 10, weapon: 'fist', fatal: false, dir: 1 },
       { type: 'finish', racer: me },
       { type: 'copSpawn', cop: other },

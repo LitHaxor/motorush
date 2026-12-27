@@ -59,7 +59,7 @@ export class Pair {
       this.up.push({
         at: t + lag,
         claim: {
-          s: here.s, lateral: here.lateral, speed: here.speed, lean: here.lean,
+          s: here.s, lateral: here.lateral, speed: here.speed, lean: here.lean, hop: here.hop,
           state: here.state, riderPhase: here.riderPhase,
         },
       });

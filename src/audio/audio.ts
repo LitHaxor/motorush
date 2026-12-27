@@ -388,6 +388,12 @@ export class GameAudio {
     this.burst({ type: 'noise', dur: 0.22, gain: 0.18, filter: 3200, sweep: -1800, q: 4 });
   }
 
+  /** Both wheels up a kerb. */
+  jump(): void {
+    this.burst({ type: 'sine', freq: 120, sweep: -75, dur: 0.22, gain: 0.42 });
+    this.burst({ type: 'noise', dur: 0.16, gain: 0.26, filter: 1700, sweep: -1200, q: 2 });
+  }
+
   punch(): void {
     this.burst({ type: 'noise', dur: 0.12, gain: 0.3, filter: 1500, sweep: -1100, q: 2 });
     this.burst({ type: 'sine', freq: 150, sweep: -90, dur: 0.14, gain: 0.3 });
@@ -440,6 +446,9 @@ export class GameAudio {
           break;
         case 'scrape':
           if (e.racer.id === playerId) this.scrape();
+          break;
+        case 'jump':
+          if (e.racer.id === playerId) this.jump();
           break;
         case 'hit':
           if (e.attacker.id === playerId || e.victim.id === playerId) {

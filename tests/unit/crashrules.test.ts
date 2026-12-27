@@ -173,7 +173,7 @@ describe('a bike sliding where the road does something', () => {
         const line = slide(w, s, w.track.clampLateral(w.track.laneAt(lane, s), s), 30);
         for (const p of line) {
           expect(p.lateral, `from ${s} lane ${lane} at ${p.s}`)
-            .toBeGreaterThanOrEqual(-w.track.limitAt(p.s, -1) - 0.01);
+            .toBeGreaterThanOrEqual(-w.track.wallAt(p.s, -1) - 0.01);
           expect(p.lateral).toBeLessThanOrEqual(w.track.limitAt(p.s, 1) + 0.01);
         }
         expect(w.localRacer.state).toBe('ride');
@@ -257,7 +257,7 @@ describe('trees', () => {
     Object.assign(me, { s: 300, lateral: 2.25, speed: 0 });
     Object.assign(other, { s: tree.s - 0.2, lateral: tree.lateral, speed: 40, state: 'ride' });
     const claim: RiderClaim = {
-      s: other.s, lateral: other.lateral, speed: 40, lean: 0, state: 'ride', riderPhase: 'tumble',
+      s: other.s, lateral: other.lateral, speed: 40, lean: 0, hop: 0, state: 'ride', riderPhase: 'tumble',
     };
     // Ridden from another browser, so nothing here moves it.
     w.step(DT, input({ throttle: 0 }), new Map([[other.id, input()]]), new Map([[other.id, claim]]));
@@ -267,7 +267,7 @@ describe('trees', () => {
 
 describe('a rider on another machine', () => {
   const claimOf = (r: Racer, over: Partial<RiderClaim> = {}): RiderClaim =>
-    ({ s: r.s, lateral: r.lateral, speed: r.speed, lean: 0, state: 'ride', riderPhase: 'tumble', ...over });
+    ({ s: r.s, lateral: r.lateral, speed: r.speed, lean: 0, hop: 0, state: 'ride', riderPhase: 'tumble', ...over });
 
   /** The host, a guest alongside, and the guest's word still on its way. */
   function room() {
