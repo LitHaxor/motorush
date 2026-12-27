@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { graded, haltons, MoverList, MOVERS } from '../../src/render/post';
+import { graded, MoverList, MOVERS } from '../../src/render/post';
 
 describe('what moves with the camera and what does not', () => {
   const at = (x: number, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -68,15 +68,5 @@ describe('the grade', () => {
     expect(r).toBeGreaterThan(0.95);
     expect(g).toBeGreaterThan(0.4);
     expect(b).toBeGreaterThan(0.15);
-  });
-});
-
-describe('sample spread', () => {
-  it('covers the disc evenly', () => {
-    const points = haltons(16);
-    expect(points).toHaveLength(16);
-    const middle = points.reduce((a, p) => [a[0] + p[0] / 16, a[1] + p[1] / 16], [0, 0]);
-    expect(Math.hypot(...(middle as [number, number]))).toBeLessThan(0.15);
-    for (const p of points) expect(Math.hypot(p[0], p[1])).toBeLessThanOrEqual(1);
   });
 });

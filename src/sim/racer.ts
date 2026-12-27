@@ -14,8 +14,9 @@ import type { Track } from './track';
  * confusion nobody needs at 250 km/h.
  */
 export const RIDER_COLORS = [
-  0xe23b3b, 0x2f7de1, 0xf2b705, 0x24c07a, 0xb45cf0, 0xff6f2c, 0x19c3d6,
-  0xe8e3d8, 0xd6247e, 0x8fd633,
+  // Dyed leather and satin paint, not sweets: told apart by hue, none of them loud.
+  0x9e2a25, 0x24507f, 0xb8891f, 0x2c6a4c, 0x5a4272, 0xb2542a, 0x2a6f78,
+  0xc6c0b2, 0x7c2946, 0x66793a,
 ] as const;
 
 export interface RacerOptions {

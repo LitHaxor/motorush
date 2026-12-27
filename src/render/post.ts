@@ -73,7 +73,7 @@ const AGX_OUT = [
   [-0.0529716355144438, -0.0980434501171241, 1.15107367264116],
 ] as const;
 const EV = [-12.47393, 4.026069] as const;
-const LOOK = { power: 1.42, saturation: 1.36 };
+const LOOK = { power: 1.5, saturation: 1.1 };
 
 const turn = (m: readonly (readonly number[])[], v: readonly number[]): number[] =>
   m.map((row) => row[0]! * v[0]! + row[1]! * v[1]! + row[2]! * v[2]!);
@@ -100,23 +100,6 @@ const glslMatrix = (m: readonly (readonly number[])[]): string =>
   // Rows here, columns there.
   `mat3(${[0, 1, 2].flatMap((c) => m.map((row) => row[c]!.toFixed(9))).join(', ')})`;
 
-/** Points spread evenly over a disc of radius one. */
-export function haltons(count: number): [number, number][] {
-  const radical = (i: number, base: number): number => {
-    let f = 1;
-    let r = 0;
-    for (let n = i; n > 0; n = Math.floor(n / base)) {
-      f /= base;
-      r += f * (n % base);
-    }
-    return r;
-  };
-  return Array.from({ length: count }, (_, i) => {
-    const r = Math.sqrt((i + 0.5) / count);
-    const a = radical(i + 1, 2) * Math.PI * 2;
-    return [Math.cos(a) * r, Math.sin(a) * r];
-  });
-}
 
 // ----------------------------------------------------------------- shaders
 
@@ -136,35 +119,127 @@ const VIEW_AT = /* glsl */ `
   }
 `;
 
-const SHADE_TAPS = 14;
-const SHADE = /* glsl */ `
-  varying vec2 vUv;
+const BOUNCES = 5;
+const BOUNCE_STEPS = 9;
+/**
+ * Light that has come off something else first, found by tracing rays through
+ * the picture: from each point a few go out over the half of the world it faces.
+ * One that meets something brings back that thing's colour, so grass throws green
+ * up under a bike and a lit wall warms the pavement; one that gets away saw sky.
+ * One more goes toward the sun, for the last hand's breadth of shadow where a tyre
+ * or a boot meets the ground, which is finer than the shadow map can hold.
+ *
+ * Nothing off the screen can be met, which is the price of not having the whole
+ * world to trace.
+ */
+const TRACE = /* glsl */ `
+  layout(location = 0) out vec4 light;
+  layout(location = 1) out vec4 shade;
+  in vec2 vUv;
+  uniform sampler2D scene;
+  uniform mat4 project;
+  uniform vec3 toSun;
   uniform vec2 texel;
-  uniform float lens;
+  uniform float frame;
   ${VIEW_AT}
   ${GRAIN}
-  const vec2 SPREAD[${SHADE_TAPS}] = vec2[](${haltons(SHADE_TAPS).map(([x, y]) => `vec2(${x.toFixed(4)}, ${y.toFixed(4)})`).join(', ')});
+  vec2 seenAt(vec3 q) { vec4 c = project * vec4(q, 1.0); return c.xy / c.w * 0.5 + 0.5; }
   void main() {
     vec3 p = viewAt(vUv);
     float away = -p.z;
-    if (away > 160.0) { gl_FragColor = vec4(1.0, away, 0.0, 1.0); return; }
-    // Which way the surface faces, from whichever neighbours are on it.
+    light = vec4(0.0);
+    shade = vec4(1.0, 1.0, away, 1.0);
+    if (away > 150.0) return;
     vec3 r = viewAt(vUv + vec2(texel.x, 0.0)) - p, l = p - viewAt(vUv - vec2(texel.x, 0.0));
     vec3 u = viewAt(vUv + vec2(0.0, texel.y)) - p, d = p - viewAt(vUv - vec2(0.0, texel.y));
+    // Which way the surface faces, from whichever neighbours are on it.
     vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
-    float a = grain(gl_FragCoord.xy) * 6.2831853;
-    mat2 turned = mat2(cos(a), sin(a), -sin(a), cos(a));
-    float reach = 1.3;
-    float wide = clamp(reach * lens / away, texel.y * 3.0, 0.16);
-    float shut = 0.0;
-    for (int i = 0; i < ${SHADE_TAPS}; i++) {
-      vec2 off = turned * SPREAD[i] * wide;
-      vec3 q = viewAt(vUv + off * vec2(texel.x / texel.y, 1.0)) - p;
-      float d2 = dot(q, q);
-      shut += max(0.0, dot(q, n) - 0.012 * away * 0.25 - 0.015) / (d2 + 0.03) * smoothstep(reach * reach * 2.2, 0.0, d2);
+    vec3 across = normalize(abs(n.y) < 0.9 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
+    vec3 over = cross(n, across);
+    // Different every frame as well as every pixel; the next pass averages them.
+    float dice = fract(grain(gl_FragCoord.xy) + frame * 0.61803399);
+    float lift = 0.012 + away * 0.0016;
+    vec3 from = p + n * lift;
+
+    vec3 gathered = vec3(0.0);
+    float open = 0.0;
+    for (int i = 0; i < ${BOUNCES}; i++) {
+      // Spread by how much light would arrive from each way.
+      float e = (float(i) + dice) / float(${BOUNCES});
+      float a = 6.2831853 * fract(float(i) * 0.61803399 + dice * 7.0);
+      vec3 ray = across * cos(a) * sqrt(e) + over * sin(a) * sqrt(e) + n * sqrt(1.0 - e);
+      float at = 0.05 + 0.06 * dice, met = 0.0;
+      for (int k = 0; k < ${BOUNCE_STEPS}; k++) {
+        vec3 q = from + ray * at;
+        vec2 uv = seenAt(q);
+        if (q.z > -0.1 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+        float behind = viewAt(uv).z - q.z;
+        if (behind > lift && behind < 0.25 + at * 0.9) {
+          met = 1.0 - smoothstep(1.5, 6.0, at);
+          // A lamp seen by one ray in five is a speckle. Nothing brings back more
+          // than a sunlit wall would.
+          gathered += min(texture(scene, uv).rgb, vec3(3.0)) * (1.0 - smoothstep(3.0, 7.0, at));
+          break;
+        }
+        at *= 1.72;
+      }
+      open += 1.0 - met;
     }
-    float open = clamp(1.0 - shut * 1.5 / float(${SHADE_TAPS}), 0.0, 1.0);
-    gl_FragColor = vec4(mix(open, 1.0, smoothstep(70.0, 160.0, away)), away, 0.0, 1.0);
+    light.rgb = gathered / float(${BOUNCES});
+    shade.r = mix(open / float(${BOUNCES}), 1.0, smoothstep(70.0, 150.0, away));
+
+    float facing = dot(n, toSun);
+    if (facing > 0.02 && away < 60.0) {
+      float reach = 0.35 + away * 0.02;
+      for (int k = 0; k < 14; k++) {
+        vec3 q = from + toSun * reach * (float(k) + dice) / 14.0;
+        vec2 uv = seenAt(q);
+        float behind = viewAt(uv).z - q.z;
+        if (behind > lift * 0.7 && behind < 0.3 + away * 0.01) { shade.g = smoothstep(35.0, 60.0, away); break; }
+      }
+    }
+  }
+`;
+
+/** Averages the traces over the last dozen frames, following the ground as it goes by. */
+const SETTLE = /* glsl */ `
+  layout(location = 0) out vec4 light;
+  layout(location = 1) out vec4 shade;
+  in vec2 vUv;
+  uniform sampler2D newLight;
+  uniform sampler2D newShade;
+  uniform sampler2D oldLight;
+  uniform sampler2D oldShade;
+  uniform sampler2D depths;
+  uniform mat4 unprojectWorld;
+  uniform mat4 wasProjected;
+  uniform vec2 texel;
+  uniform vec4 movers[${MOVERS}];
+  uniform vec3 moved[${MOVERS}];
+  uniform int moverCount;
+  void main() {
+    light = texture(newLight, vUv);
+    shade = texture(newShade, vUv);
+    vec4 at = unprojectWorld * vec4(vUv * 2.0 - 1.0, texture(depths, vUv).r * 2.0 - 1.0, 1.0);
+    vec3 here = at.xyz / at.w;
+    for (int i = 0; i < moverCount; i++) {
+      vec3 off = here - movers[i].xyz;
+      if (dot(off, off) < movers[i].w * movers[i].w && off.y > -movers[i].w * 0.62) { here -= moved[i]; break; }
+    }
+    vec4 then = wasProjected * vec4(here, 1.0);
+    vec2 uv = then.xy / then.w * 0.5 + 0.5;
+    if (then.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return;
+    vec4 was = texture(oldShade, uv);
+    // Somewhere else now, or it was hidden before: what was there is no use here.
+    if (abs(was.b - then.w) > 0.12 + then.w * 0.03) return;
+    // And never further from what is here now than the neighbours are.
+    vec4 low = shade, high = shade, lowL = light, highL = light;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec4 s = texture(newShade, vUv + vec2(x, y) * texel), g = texture(newLight, vUv + vec2(x, y) * texel);
+      low = min(low, s); high = max(high, s); lowL = min(lowL, g); highL = max(highL, g);
+    }
+    light = mix(light, clamp(texture(oldLight, uv), lowL, highL), 0.9);
+    shade.rg = mix(shade.rg, clamp(was.rg, low.rg, high.rg), 0.9);
   }
 `;
 
@@ -254,6 +329,7 @@ const COMBINE = /* glsl */ `
   uniform mat3 toView;
   uniform float wet;
   uniform sampler2D scene;
+  uniform sampler2D light;
   uniform sampler2D shade;
   uniform sampler2D haze;
   uniform vec2 halfTexel;
@@ -298,18 +374,21 @@ const COMBINE = /* glsl */ `
     // The shade and the haze are half size and grainy. Averaged over their
     // neighbours, but only those at about the same distance, or the shade of a
     // kerb leaks onto the sky behind it.
-    float open = 0.0;
+    vec2 open = vec2(0.0);
+    vec3 bounced = vec3(0.0);
     vec4 air = vec4(0.0);
     float total = 0.0;
     for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
       vec2 at = vUv + (vec2(x, y) - 0.5) * halfTexel;
-      vec2 s = texture2D(shade, at).rg;
-      float w = 1.0 / (0.02 + abs(s.g - away) / max(1.0, away * 0.06));
-      open += s.r * w;
+      vec3 s = texture2D(shade, at).rgb;
+      float w = 1.0 / (0.02 + abs(s.b - away) / max(1.0, away * 0.06));
+      open += s.rg * w;
+      bounced += texture2D(light, at).rgb * w;
       air += texture2D(haze, at) * w;
       total += w;
     }
     open /= total;
+    bounced /= total;
     air /= total;
     vec4 drawn = texture2D(scene, vUv);
     vec3 colour = drawn.rgb;
@@ -324,7 +403,10 @@ const COMBINE = /* glsl */ `
     // Shade is the absence of sky light. Something lit hard by the sun barely
     // notices it.
     float bright = dot(colour, vec3(0.2126, 0.7152, 0.0722));
-    colour *= mix(open, 1.0, smoothstep(0.5, 2.5, bright));
+    // What little colour of its own the surface shows, to tint what lands on it.
+    vec3 own = colour / (bright + 0.12) * smoothstep(0.0, 0.06, bright + 0.02);
+    colour *= mix(open.r, 1.0, smoothstep(0.8, 3.0, bright)) * mix(1.0, open.g, 0.62);
+    colour += bounced * own * 0.22;
     gl_FragColor = vec4(colour * air.a + air.rgb, 1.0);
   }
 `;
@@ -453,27 +535,44 @@ export interface PostFrame {
 
 const blanks = (): THREE.Vector3[] => Array.from({ length: BEAMS }, () => new THREE.Vector3());
 
-const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>): FullScreenQuad =>
+/** `modern` shaders write to more than one target at once. */
+const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, modern = false): FullScreenQuad =>
   new FullScreenQuad(new THREE.ShaderMaterial({
-    vertexShader: VERTEX, fragmentShader, uniforms, depthTest: false, depthWrite: false,
+    vertexShader: modern ? VERTEX.replace('varying', 'out') : VERTEX,
+    fragmentShader,
+    uniforms,
+    ...(modern && { glslVersion: THREE.GLSL3 }),
+    depthTest: false,
+    depthWrite: false,
   }));
 const uniformsOf = (quad: FullScreenQuad): Record<string, THREE.IUniform> =>
   (quad.material as THREE.ShaderMaterial).uniforms;
 
 export class Post {
   readonly movers = new MoverList();
-  readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.62, 1.15);
+  readonly bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.5, 1.5);
 
   private world: THREE.WebGLRenderTarget;
-  private readonly shade: THREE.WebGLRenderTarget;
+  /** Traced light and shade: this frame's, and the running average, turn about. */
+  private readonly traced: THREE.WebGLRenderTarget;
+  private settled: THREE.WebGLRenderTarget;
+  private wasSettled: THREE.WebGLRenderTarget;
+  private frames = 0;
   private readonly haze: THREE.WebGLRenderTarget;
   private readonly first: THREE.WebGLRenderTarget;
   private readonly second: THREE.WebGLRenderTarget;
 
-  private readonly shadePass = pass(SHADE, {
-    depths: { value: null }, unproject: { value: new THREE.Matrix4() },
-    texel: { value: new THREE.Vector2() }, lens: { value: 1 },
-  });
+  private readonly tracePass = pass(TRACE, {
+    depths: { value: null }, unproject: { value: new THREE.Matrix4() }, scene: { value: null },
+    project: { value: new THREE.Matrix4() }, toSun: { value: new THREE.Vector3() },
+    texel: { value: new THREE.Vector2() }, frame: { value: 0 },
+  }, true);
+  private readonly settlePass = pass(SETTLE, {
+    newLight: { value: null }, newShade: { value: null }, oldLight: { value: null }, oldShade: { value: null },
+    depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() }, wasProjected: { value: new THREE.Matrix4() },
+    texel: { value: new THREE.Vector2() }, movers: { value: this.movers.at }, moved: { value: this.movers.moved },
+    moverCount: { value: 0 },
+  }, true);
   private readonly hazePass = pass(HAZE, {
     depths: { value: null }, unprojectWorld: { value: new THREE.Matrix4() }, eye: { value: new THREE.Vector3() },
     sunMap: { value: null }, sunMatrix: { value: new THREE.Matrix4() }, toSun: { value: new THREE.Vector3() },
@@ -482,7 +581,7 @@ export class Post {
     beamCount: { value: 0 }, beamAt: { value: blanks() }, beamToward: { value: blanks() }, beamTint: { value: blanks() }, beamShape: { value: blanks() },
   });
   private readonly combinePass = pass(COMBINE, {
-    scene: { value: null }, shade: { value: null }, haze: { value: null }, depths: { value: null },
+    scene: { value: null }, light: { value: null }, shade: { value: null }, haze: { value: null }, depths: { value: null },
     unproject: { value: new THREE.Matrix4() }, halfTexel: { value: new THREE.Vector2() },
     project: { value: new THREE.Matrix4() }, toView: { value: new THREE.Matrix3() }, wet: { value: 0 },
   });
@@ -506,7 +605,10 @@ export class Post {
     this.world = this.worldTarget(4);
     const plain = (type: THREE.TextureDataType = THREE.HalfFloatType) =>
       new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false });
-    this.shade = plain();
+    const pair = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, count: 2 });
+    this.traced = pair();
+    this.settled = pair();
+    this.wasSettled = pair();
     this.haze = plain();
     this.first = plain();
     this.second = plain();
@@ -550,10 +652,11 @@ export class Post {
     this.world.setSize(width, height);
     this.first.setSize(width, height);
     this.second.setSize(width, height);
-    this.shade.setSize(halfW, halfH);
+    for (const t of [this.traced, this.settled, this.wasSettled]) t.setSize(halfW, halfH);
     this.haze.setSize(halfW, halfH);
     this.bloom.setSize(width, height);
-    (uniformsOf(this.shadePass).texel!.value as THREE.Vector2).set(1 / halfW, 1 / halfH);
+    (uniformsOf(this.tracePass).texel!.value as THREE.Vector2).set(1 / halfW, 1 / halfH);
+    (uniformsOf(this.settlePass).texel!.value as THREE.Vector2).set(1 / halfW, 1 / halfH);
     (uniformsOf(this.combinePass).halfTexel!.value as THREE.Vector2).set(1 / halfW, 1 / halfH);
     (uniformsOf(this.blurPass).texel!.value as THREE.Vector2).set(1 / width, 1 / height);
     (uniformsOf(this.finishPass).texel!.value as THREE.Vector2).set(1 / width, 1 / height);
@@ -587,11 +690,24 @@ export class Post {
     const depths = this.world.depthTexture;
     const sunMap = sun.shadow.map?.texture ?? null;
     if (this.full && sunMap) {
-      const shade = uniformsOf(this.shadePass);
-      shade.depths!.value = depths;
-      (shade.unproject!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
-      shade.lens!.value = camera.projectionMatrix.elements[5]! * 0.5;
-      this.draw(this.shadePass, this.shade);
+      const trace = uniformsOf(this.tracePass);
+      trace.depths!.value = depths;
+      trace.scene!.value = this.world.texture;
+      (trace.unproject!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
+      (trace.project!.value as THREE.Matrix4).copy(camera.projectionMatrix);
+      (trace.toSun!.value as THREE.Vector3).copy(sun.position).sub(sun.target.position)
+        .transformDirection(camera.matrixWorldInverse);
+      trace.frame!.value = this.frames++ % 64;
+      this.draw(this.tracePass, this.traced);
+
+      const settle = uniformsOf(this.settlePass);
+      [settle.newLight!.value, settle.newShade!.value] = this.traced.textures;
+      [settle.oldLight!.value, settle.oldShade!.value] = this.wasSettled.textures;
+      settle.depths!.value = depths;
+      (settle.unprojectWorld!.value as THREE.Matrix4).copy(this.projected).invert();
+      (settle.wasProjected!.value as THREE.Matrix4).copy(this.wasProjected);
+      settle.moverCount!.value = this.movers.count;
+      this.draw(this.settlePass, this.settled);
 
       const haze = uniformsOf(this.hazePass);
       haze.depths!.value = depths;
@@ -613,7 +729,7 @@ export class Post {
 
       const combine = uniformsOf(this.combinePass);
       combine.scene!.value = this.world.texture;
-      combine.shade!.value = this.shade.texture;
+      [combine.light!.value, combine.shade!.value] = this.settled.textures;
       combine.haze!.value = this.haze.texture;
       combine.depths!.value = depths;
       (combine.unproject!.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
@@ -621,6 +737,7 @@ export class Post {
       (combine.toView!.value as THREE.Matrix3).setFromMatrix4(camera.matrixWorldInverse);
       combine.wet!.value = frame.wet;
       this.draw(this.combinePass, this.first);
+      [this.settled, this.wasSettled] = [this.wasSettled, this.settled];
 
       const blur = uniformsOf(this.blurPass);
       blur.picture!.value = this.first.texture;
@@ -648,9 +765,9 @@ export class Post {
   }
 
   dispose(): void {
-    for (const t of [this.world, this.shade, this.haze, this.first, this.second]) t.dispose();
+    for (const t of [this.world, this.traced, this.settled, this.wasSettled, this.haze, this.first, this.second]) t.dispose();
     this.world.depthTexture?.dispose();
-    for (const p of [this.shadePass, this.hazePass, this.combinePass, this.blurPass, this.finishPass]) {
+    for (const p of [this.tracePass, this.settlePass, this.hazePass, this.combinePass, this.blurPass, this.finishPass]) {
       (p.material as THREE.Material).dispose();
       p.dispose();
     }
