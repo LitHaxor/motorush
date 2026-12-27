@@ -158,6 +158,14 @@ const WOODS_SALT = 0x3d0d;
 /** Tree *appearance* draws from here, so a missing atlas cannot move a wall. */
 const FOLIAGE_SALT = 0xf01a;
 
+/**
+ * How far out a billboard stands. Measured from the barrier: a split moves that
+ * out to where, on an ordinary road, there is room for one, and a rider would go
+ * straight through its legs.
+ */
+export const boardOut = (track: Track, s: number, side: number, rng: Rng): number =>
+  side * (track.limitAt(s, side) + rng.range(6.5, 16.5));
+
 export function buildScenery(
   track: Track,
   seed: number,
@@ -558,9 +566,9 @@ export function buildScenery(
   for (let s = 420; s < track.length; s += rng.range(500, 900)) {
     if (onStreet(biomes, s)) continue;
     const sign = rng.chance(0.5) ? -1 : 1;
-    const lateral = sign * rng.range(20, 30);
+    const lateral = boardOut(track, s, sign, rng);
     // Nor down in a valley, where the only people to read it are in boats.
-    if (!ours(s, lateral, 6) || elevate(s, lateral) < -3) continue;
+    if (!ours(s, lateral, 6) || elevate(s, lateral) < -3 || submerged(s, lateral)) continue;
     const pos = groundAt(track, s, lateral, elevate);
     const tex = makeSignTexture(slogans[Math.floor(rng() * slogans.length)]);
     const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.75, side: THREE.DoubleSide });

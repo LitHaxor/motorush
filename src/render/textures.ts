@@ -169,7 +169,8 @@ export function makeSignTexture(
   ctx.font = `bold ${Math.floor(c.height * 0.3)}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, c.width / 2, c.height / 2);
+  // Squeezed to fit, or the longer ones run off both ends of the board.
+  ctx.fillText(text, c.width / 2, c.height / 2, c.width - 64);
   return finish(c);
 }
 
