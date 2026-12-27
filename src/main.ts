@@ -3,6 +3,7 @@
 
 import './style.css';
 
+import { Between, STEP } from './between';
 import { clamp } from './sim/mathx';
 import { World } from './sim/world';
 import type { Bang } from './render/exhaust';
@@ -24,10 +25,6 @@ import {
 } from './net/snapshot';
 import type { RacerSnapshot } from './net/protocol';
 import type { DifficultyKey, Racer, RacerInput, SimEvent } from './sim/types';
-
-/** Simulation runs at a fixed rate; rendering runs as fast as the display. */
-const FIXED_DT = 1 / 60;
-const MAX_SUBSTEPS = 5;
 
 const NEUTRAL: RacerInput = {
   throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, nitrous: false,
@@ -184,7 +181,7 @@ class Game {
   private readonly line = new LineSetting((on) => this.view?.setRacingLine(on));
 
   private mode: Mode = 'boot';
-  private accumulator = 0;
+  private readonly between = new Between();
   private lastFrame = 0;
   private rafId = 0;
   private lastInput: RacerInput;
@@ -290,7 +287,7 @@ class Game {
     window.addEventListener('resize', () => {
       this.view?.resize();
       // A new size clears the canvas, and nothing else is drawn while paused.
-      if (this.mode === 'paused') this.view?.render(0);
+      if (this.mode === 'paused') this.view?.render(0, undefined, this.between);
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.mode === 'racing') this.pause();
@@ -671,7 +668,7 @@ class Game {
     // is on any more, on a clock that reads minutes ahead of this race's.
     this.online?.resetStream();
 
-    this.accumulator = 0;
+    this.between.forget();
     this.lastFrame = performance.now();
     this.pendingSwings.length = 0;
     this.localControl = false;
@@ -776,7 +773,7 @@ class Game {
     if (this.mode !== 'paused' || this.view?.blind) return;
     this.mode = 'racing';
     this.lastFrame = performance.now();
-    this.accumulator = 0;
+    this.between.forget();
     this.screens.hideAll();
   }
 
@@ -818,13 +815,18 @@ class Game {
   /** Keep something going on behind the menus. */
   private playBehind(dt: number): void {
     if (!this.films) {
-      if (this.mode === 'menu') this.world.step(dt, NEUTRAL);
+      if (this.mode === 'menu') this.idle(dt);
       return;
     }
     if (!this.intro) this.raiseCurtain();
     const events = this.intro?.step(dt);
     // Sparks and falls, but nothing for the HUD to say or the speakers to play.
     if (events?.length) this.view?.handleEvents(events);
+  }
+
+  /** The race goes on, with nobody at the controls and nobody told about it. */
+  private idle(dt: number): void {
+    this.between.run(dt, this.world, () => this.world.step(STEP, NEUTRAL));
   }
 
   private toggleMute(): void {
@@ -865,12 +867,12 @@ class Game {
         this.playBehind(dt);
       } else if (this.mode === 'over') {
         // Keep the scene alive behind the end screens.
-        this.world.step(dt, NEUTRAL);
+        this.idle(dt);
       }
 
       if (this.view) this.view.riding = this.mode === 'racing';
       if (this.mode !== 'paused') {
-        this.view?.render(dt, input);
+        this.view?.render(dt, input, this.intro?.between ?? this.between);
       }
       if (this.mode === 'racing') {
         this.hud.update(this.world, dt);
@@ -968,16 +970,7 @@ class Game {
     const remote = this.online?.inputs(nowMs);
     const claims = this.online?.claims(nowMs);
 
-    this.accumulator += dt;
-    let steps = 0;
-    const events: SimEvent[] = [];
-    while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
-      events.push(...this.world.step(FIXED_DT, input, remote, claims));
-      this.accumulator -= FIXED_DT;
-      steps++;
-    }
-    // If the tab stalled, drop the backlog rather than fast-forwarding wildly.
-    if (steps === MAX_SUBSTEPS) this.accumulator = 0;
+    const events = this.between.run(dt, this.world, () => this.world.step(STEP, input, remote, claims));
 
     this.online?.broadcast({
       racers: this.world.racers,
@@ -1072,25 +1065,17 @@ class Game {
     // while still listening, because the host may yet come back. Nor do we start
     // without it: the lights are the host's, and ours would have to be put back.
     if (this.linkTrouble || waiting) {
-      this.accumulator = 0;
+      this.between.forget();
       if (live && !waiting) this.clearLinkTrouble();
       else this.judgeLink(silentMs, nowMs);
       return;
     }
 
-    this.accumulator += dt;
-    let steps = 0;
-    const events: SimEvent[] = [];
-    while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
-      // Our own bike is ridden here, on our own machine, whether or not the
-      // host is talking to us - that is what keeps the controls alive. When
-      // the host is quiet the AI picks up the other bikes too, so the race
-      // carries on instead of standing still.
-      events.push(...this.world.step(FIXED_DT, input));
-      this.accumulator -= FIXED_DT;
-      steps++;
-    }
-    if (steps === MAX_SUBSTEPS) this.accumulator = 0;
+    // Our own bike is ridden here, on our own machine, whether or not the
+    // host is talking to us - that is what keeps the controls alive. When
+    // the host is quiet the AI picks up the other bikes too, so the race
+    // carries on instead of standing still.
+    const events = this.between.run(dt, this.world, () => this.world.step(STEP, input));
 
     const frame = live ? online.sample(nowMs) : null;
     if (!frame) {
@@ -1229,7 +1214,7 @@ class Game {
     if (this.mode === 'racing') {
       this.screens.hideAll();
       this.lastFrame = performance.now();
-      this.accumulator = 0;
+      this.between.forget();
       return;
     }
     // Paused when the room went away: the panel replaced the pause screen, so
@@ -1331,9 +1316,9 @@ class Game {
           throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false,
           nitrous: false, ...input,
         };
-        const steps = Math.floor(seconds / FIXED_DT);
+        const steps = Math.floor(seconds / STEP);
         for (let i = 0; i < steps; i++) {
-          const events = this.world.step(FIXED_DT, full);
+          const events = this.world.step(STEP, full);
           if (events.length) this.dispatch(events);
           if (this.mode !== 'racing') break;
         }

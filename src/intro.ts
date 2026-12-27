@@ -5,6 +5,7 @@
 // Nobody is hurt, arrested or home, and when the road runs out they are back at the
 // start of it.
 
+import { Between, STEP } from './between';
 import { makeRng } from './sim/mathx';
 import { aiInput, createAiState } from './sim/ai';
 import { NEUTRAL_INPUT } from './sim/physics';
@@ -31,13 +32,13 @@ export const SCENES: readonly Scene[] = [
 
 /** Rivals further off than this are out of the picture, and are brought round again. */
 const COMPANY = 150;
-const STEP = 1 / 60;
 
 export class Intro {
   readonly world: World;
   private readonly from: number;
   private readonly mind: AiState;
-  private spare = 0;
+  /** Keeps time for it, and says where everybody is to be drawn. */
+  readonly between = new Between();
 
   /**
    * Film a scene, or whatever became of a race that somebody has walked out of. That
@@ -60,14 +61,11 @@ export class Intro {
   }
 
   step(dt: number): SimEvent[] {
-    const events: SimEvent[] = [];
-    this.spare = Math.min(this.spare + dt, 0.1);
-    while (this.spare >= STEP) {
-      this.spare -= STEP;
-      events.push(...this.world.step(STEP, this.ride()));
+    return this.between.run(dt, this.world, () => {
+      const events = this.world.step(STEP, this.ride());
       this.keepGoing();
-    }
-    return events;
+      return events;
+    });
   }
 
   private ride(): RacerInput {
