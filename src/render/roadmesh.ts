@@ -489,72 +489,9 @@ export function buildPavements(
 }
 
 /**
- * Sea along the coast sections. Each one is a flat ribbon at the height the
- * track recorded for it, running from the shore out past the draw distance.
- */
-export function buildWater(
-  track: Track,
-  biomes: readonly BiomeSegment[],
-  preset: SkyPreset,
-): { group: THREE.Group; material: THREE.MeshStandardMaterial | null; dispose(): void } {
-  const group = new THREE.Group();
-  group.name = 'water';
-  const coasts = biomes.filter((b) => b.kind === 'coast');
-  if (!coasts.length) return { group, material: null, dispose() {} };
-
-  const material = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(preset.horizon).lerp(new THREE.Color(0x0d3b5c), 0.72),
-    roughness: 0.12,
-    metalness: 0.35,
-    envMapIntensity: 1.5,
-    transparent: true,
-    opacity: 0.94,
-  });
-
-  const geos: THREE.BufferGeometry[] = [];
-  for (const seg of coasts) {
-    const level = track.seaLevels.get(seg.from);
-    if (level == null) continue;
-    const side = seg.side;
-    if (side === 0) continue;
-
-    // Run a little past the section so the shoreline does not end abruptly.
-    const from = Math.max(0, seg.from - 140);
-    const to = Math.min(track.length, seg.to + 140);
-    const near = side * 14;
-    const far = side * 420;
-    const geo = ribbonGeometry(
-      track,
-      side < 0
-        ? [{ lateral: far, u: 0 }, { lateral: near, u: 1 }]
-        : [{ lateral: near, u: 0 }, { lateral: far, u: 1 }],
-      40,
-      // A flat sea: cancel out the road's own elevation.
-      (s) => level - track.sampleAt(s).y,
-      8,
-      from,
-      to,
-    );
-    const mesh = new THREE.Mesh(geo, material);
-    mesh.name = `sea-${Math.round(seg.from)}`;
-    group.add(mesh);
-    geos.push(geo);
-  }
-
-  return {
-    group,
-    material,
-    dispose() {
-      for (const g of geos) g.dispose();
-      material.dispose();
-    },
-  };
-}
-
-/**
  * Flooded rice terraces. The terrain already steps down away from the road in
- * paddy sections; this lays a sheet of water on each step and a raised bund
- * between them, which is what makes them read as paddies rather than fields.
+ * paddy sections and water.ts floods each step; this raises the bund between
+ * them, which is what makes them read as paddies rather than fields.
  */
 export function buildPaddies(
   track: Track,
@@ -565,14 +502,8 @@ export function buildPaddies(
   const fields = biomes.filter((b) => b.kind === 'paddy');
   if (!fields.length) return { group, dispose() {} };
 
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x6d7f52,
-    roughness: 0.18,
-    metalness: 0.2,
-    envMapIntensity: 1.3,
-  });
   const bundMat = new THREE.MeshStandardMaterial({ color: 0x6a5a42, roughness: 1 });
-  const disposables: { dispose(): void }[] = [waterMat, bundMat];
+  const disposables: { dispose(): void }[] = [bundMat];
 
   const TERRACE = 26;
   const STEP = 0.7;
@@ -590,22 +521,6 @@ export function buildPaddies(
         const near = inner + tier * TERRACE;
         const far = near + TERRACE;
         const height = -tier * STEP - 0.25;
-
-        // Water sheet, a few centimetres below the bund tops.
-        const waterGeo = ribbonGeometry(
-          track,
-          sign < 0
-            ? [{ lateral: out(far - 1.2), u: 0 }, { lateral: out(near + 1.2), u: 1 }]
-            : [{ lateral: out(near + 1.2), u: 0 }, { lateral: out(far - 1.2), u: 1 }],
-          30,
-          () => height + 0.08,
-          8,
-          from,
-          to,
-        );
-        const water = new THREE.Mesh(waterGeo, waterMat);
-        group.add(water);
-        disposables.push(waterGeo);
 
         // Raised earth bund along the outer edge of the terrace.
         const bundGeo = ribbonGeometry(

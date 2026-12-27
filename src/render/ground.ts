@@ -10,7 +10,7 @@
 
 import * as THREE from 'three';
 import { TRACK } from '../sim/config';
-import { clamp } from '../sim/mathx';
+import { clamp, makeRng } from '../sim/mathx';
 import { makeNoise } from '../sim/noise';
 import { blendAt, coastAt, type BiomeSegment } from '../sim/biomes';
 import type { Track } from '../sim/track';
@@ -118,6 +118,66 @@ export function makeTerrainElevation(biomes: readonly BiomeSegment[], seed: numb
   };
 }
 
+// ------------------------------------------------------------------- lakes
+
+export interface Lake {
+  /** Middle of it along the road, and how far it runs either way. */
+  s: number;
+  half: number;
+  side: -1 | 1;
+  /** Its two shores, as distances from the centreline. */
+  near: number;
+  far: number;
+  /** Height of the water in the world. */
+  level: number;
+}
+
+const LAKES = { most: 3, apart: 900, near: 27, wide: 105, shortest: 60, longest: 120, fall: 3.6 };
+
+/**
+ * Where there is room for a lake: open country, a single road, and level enough
+ * that the water would not have one end up a hill.
+ *
+ * Read off the finished road rather than decided with it. Nothing in a race
+ * depends on a lake, so nobody has to be sent one.
+ */
+export function siteLakes(track: Track, biomes: readonly BiomeSegment[]): Lake[] {
+  const rng = makeRng((track.seed ^ 0x1a4e) >>> 0);
+  const found: (Lake & { fall: number })[] = [];
+  for (let s = 260; s < track.length - 500; s += 30) {
+    const half = rng.range(LAKES.shortest, LAKES.longest);
+    const flip = rng.chance(0.5);
+    const from = s - half - 35;
+    const to = s + half + 35;
+    if (from < 60 || biomes.some((b) => b.from - 50 < to && b.to + 50 > from)) continue;
+    let low = Infinity;
+    let high = -Infinity;
+    let bend = 0;
+    let split = false;
+    for (let at = from; at <= to; at += 10) {
+      const { y } = track.sampleAt(at);
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+      bend += track.curvatureAt(at);
+      split ||= track.medianAt(at) > 0;
+    }
+    if (split || high - low > LAKES.fall) continue;
+    // On the outside of a bend, where there is room and you ride looking at it.
+    const side = Math.abs(bend) < 0.004 ? (flip ? 1 : -1) : bend > 0 ? 1 : -1;
+    found.push({
+      s, half, side, near: LAKES.near, far: LAKES.near + LAKES.wide, level: low - 1.3, fall: high - low,
+    });
+  }
+  // The flattest first, since those are the ones that look right.
+  found.sort((a, b) => a.fall - b.fall || a.s - b.s);
+  const kept: Lake[] = [];
+  for (const { fall: _fall, ...lake } of found) {
+    if (kept.length === LAKES.most) break;
+    if (kept.every((k) => Math.abs(k.s - lake.s) > LAKES.apart)) kept.push(lake);
+  }
+  return kept.sort((a, b) => a.s - b.s);
+}
+
 // ------------------------------------------------------------ displacement
 
 /** How far in or out each part of the rock photograph stands, -0.5..0.5. */
@@ -183,6 +243,9 @@ export interface GroundSection {
 
 export interface Ground {
   chunks: GroundSection[];
+  lakes: Lake[];
+  /** Level of the water beside the road here, or -Infinity if there is none. */
+  waterAt(s: number, side: number): number;
   heightAt: ElevateFn;
   /** Straight up out of the ground, for things that lie on a slope. */
   normalAt(s: number, lateral: number): THREE.Vector3;
@@ -211,8 +274,29 @@ export function buildGround(
    * road's edge out. Measured from the centreline, a widened road was cut into
    * the hillside with a gap left behind it.
    */
-  const elevate: ElevateFn = (s, lateral) =>
+  const dry: ElevateFn = (s, lateral) =>
     shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.medianAt(s)));
+
+  const lakes = siteLakes(track, biomes);
+  const shore = makeNoise(track.seed ^ 0x5b0e);
+  /** The same land with the lakes dug out of it and their banks smoothed off. */
+  const elevate: ElevateFn = (s, lateral) => {
+    const h = dry(s, lateral);
+    const side = lateral < 0 ? -1 : 1;
+    const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 2.5);
+    if (!lake) return h;
+    const out = Math.abs(lateral);
+    const across = (out - (lake.near + lake.far) / 2) / ((lake.far - lake.near) / 2);
+    const along = (s - lake.s) / lake.half;
+    // 1 at the water's edge, which wanders in and out a little.
+    const edge = Math.hypot(across, along) + shore.at(s / 26, out / 26) * 0.06;
+    const water = lake.level - track.sampleAt(s).y;
+    const near = 1 - clamp((edge - 1.6) / 0.8, 0, 1);
+    const bank = clamp(h, water + 1, water + 1.5 + Math.max(0, edge - 1) * 14);
+    const land = h + (bank - h) * near * near * (3 - 2 * near);
+    const wet = 1 - clamp((edge - 0.74) / 0.26, 0, 1);
+    return land + (water - 2.8 - land) * wet * wet * (3 - 2 * wet);
+  };
   const buttress = makeNoise(track.seed ^ 0xb077);
   const total = Math.ceil((track.length + START_RUNUP) / ROW);
   const sAt = (row: number): number => Math.min(track.length, row * ROW - START_RUNUP);
@@ -430,6 +514,14 @@ export function buildGround(
 
   return {
     chunks,
+    lakes,
+    waterAt(s, side) {
+      const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 1.12);
+      if (lake) return lake.level;
+      const sea = biomes.find((b) => b.kind === 'coast' && b.side === side
+        && s > b.from - 140 && s < b.to + 140);
+      return sea ? track.seaLevels.get(sea.from) ?? -Infinity : -Infinity;
+    },
     heightAt,
     normalAt(s, lateral) {
       const at = (ds: number, dl: number): THREE.Vector3 =>

@@ -12,6 +12,7 @@ import { isRocky } from './groundpatches';
 import { cullByDistance, type DistanceCull } from './cull';
 import { START_RUNUP, type Ground } from './ground';
 import { ribbonGeometry, type Band } from './roadmesh';
+import { hideFromMirror } from './water';
 import {
   makeSignTexture, makeFacadeTexture, makeWindowLightsTexture, makeCheckerTexture,
   makeZebraTexture, makeBarkTexture,
@@ -173,6 +174,8 @@ export function buildScenery(
   const edge = track.halfWidth + track.shoulder + maxMedian;
   const edgeAt = (s: number) => track.edgeAt(s) + track.shoulder;
   const elevate = ground.heightAt;
+  const submerged = (s: number, lateral: number): boolean =>
+    track.sampleAt(s).y + elevate(s, lateral) < ground.waterAt(s, lateral < 0 ? -1 : 1) + 0.2;
 
   // ---------------------------------------------------------------- trees
   // What grows where. Each biome draws from its own list of species, which is
@@ -239,6 +242,9 @@ export function buildScenery(
         tint: foliageRng.range(0.78, 1.12),
         kind,
       });
+      // None standing in a lake. They are far behind the barrier, so there is
+      // nobody to ride into the one that is not drawn.
+      if (submerged(o.s, o.lateral)) treePlacements.pop();
     }
   }
 
@@ -317,6 +323,7 @@ export function buildScenery(
         if (inCity(biomes, s)) return false;
         const sea = coastAt(biomes, s);
         if (sea.blend > 0.4 && Math.sign(lateral) === sea.side) return false;
+        if (submerged(s, lateral)) return false;
         return Math.abs(lateral) < 22 || !isRocky(ground.normalAt(s, lateral).y);
       },
     });
@@ -784,6 +791,7 @@ export function buildScenery(
   // Turf is tiny and there is a great deal of it, so it goes in small pieces
   // and is dropped long before the fog would have taken it.
   const turfed = turfMeshes.flatMap((m) => chunkInstances(m, TURF_CHUNK));
+  for (const m of turfed) hideFromMirror(m);
   group.add(...chunked, ...turfed);
   const cullScenery = cullByDistance(chunked);
   const cullTurf = cullByDistance(turfed, TURF_REACH);

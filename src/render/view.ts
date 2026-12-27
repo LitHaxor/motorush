@@ -16,7 +16,7 @@ import { swingProgress } from '../sim/combat';
 import { pickSky, type SkyPreset } from './palette';
 import { createSky, type SkyHandle } from './sky';
 import {
-  buildRoad, buildWater, buildPaddies, buildPavements,
+  buildRoad, buildPaddies, buildPavements,
   buildFinishLine, buildStartLine, type RoadHandle,
 } from './roadmesh';
 import {
@@ -32,6 +32,7 @@ import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
 import { buildGround } from './ground';
 import { GrassField } from './grass';
+import { buildWater, hideFromMirror, UNREFLECTED, type Water } from './water';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
@@ -159,7 +160,7 @@ export class GameView {
   private grass: GrassField | null = null;
   private scenery: SceneryHandle | null = null;
   private trackProps: THREE.Group | null = null;
-  private water: { group: THREE.Group; dispose(): void } | null = null;
+  private water: Water | null = null;
   private paddies: { group: THREE.Group; dispose(): void } | null = null;
   private pavements: { group: THREE.Group; dispose(): void } | null = null;
 
@@ -247,6 +248,7 @@ export class GameView {
 
     this.camera = new THREE.PerspectiveCamera(CAM.baseFov, 16 / 9, 0.3, 5000);
     this.scene.add(this.camera);
+    this.camera.layers.enable(UNREFLECTED);
   }
 
   static async create(
@@ -306,6 +308,7 @@ export class GameView {
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
+    hideFromMirror(this.particles.points);
     this.scene.add(this.particles.points);
 
     // Reflections come from the sky itself, so they match the time of day.
@@ -338,6 +341,7 @@ export class GameView {
     this.grass = new GrassField(world.track, ground, world.biomes, this.road.patches);
     this.grass.setShare(this.quality === 'high' ? fullGrass() : LOW_GRASS);
     this.grass.fill(world.localRacer.s);
+    hideFromMirror(this.grass.group);
     this.scene.add(this.grass.group);
 
     // The seed, not the world's generator. Drawing from the shared one let the
@@ -351,7 +355,8 @@ export class GameView {
     );
     this.scene.add(this.scenery.group);
 
-    this.water = buildWater(world.track, world.biomes, this.preset);
+    this.water = buildWater(world.track, world.biomes, ground, this.preset);
+    this.water.setMirror(this.quality === 'high');
     this.scene.add(this.water.group);
 
     this.paddies = buildPaddies(world.track, world.biomes);
@@ -386,6 +391,9 @@ export class GameView {
     this.camLateral = world.localRacer.lateral;
     this.camLookCentre = 0;
     this.camSide = Math.sign(world.localRacer.lateral || 1);
+    // Everything now, while there is a loading screen up. Left to itself the
+    // first lake of the race is compiled as it comes into view, and drops frames.
+    this.renderer.compile(this.scene, this.camera);
   }
 
   /** Swap in a fresh race (new seed means a new track, so this rebuilds). */
@@ -506,6 +514,7 @@ export class GameView {
     this.sun.castShadow = high;
     this.sun.shadow.mapSize.set(SHADOW.size, SHADOW.size);
     this.bloom.enabled = high;
+    this.water?.setMirror(high);
     this.grass?.setShare(high ? fullGrass() : LOW_GRASS);
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -611,9 +620,11 @@ export class GameView {
     this.sky.update(this.time);
     this.updateCamera(dt, playerInput);
     this.updateSun();
+    this.water?.update(this.time);
     this.grass?.update(this.world.localRacer.s, this.time);
 
     const start = performance.now();
+    this.water?.reflect(this.renderer, this.scene, this.camera);
     this.composer.render();
     this.monitorPerformance(performance.now() - start + dt * 1000);
   }
@@ -646,6 +657,7 @@ export class GameView {
         this.nameTags.set(r.id, tag);
         this.taggedNames.set(r.id, r.name);
         bike.root.add(tag.sprite);
+        hideFromMirror(bike.root);
       }
       this.poseRacer(bike, r, dt);
 

@@ -78,7 +78,7 @@ export const TRACK = {
   forkImpassableFrom: 3.5,
 
   /** How far the sea sits below the road along a coast section. */
-  coastDrop: 5.5,
+  coastDrop: 2.6,
 };
 
 export const BIKE = {
