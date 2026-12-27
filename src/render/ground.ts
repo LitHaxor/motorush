@@ -190,6 +190,48 @@ export function siteLakes(track: Track, biomes: readonly BiomeSegment[]): Lake[]
   return kept.sort((a, b) => a.s - b.s);
 }
 
+// ---------------------------------------------------------------- the sea
+
+/** A stretch of sea: where its water starts and stops along the road. */
+export interface Sea {
+  from: number;
+  to: number;
+  side: -1 | 1;
+  level: number;
+}
+
+/** How far the water runs on past each end of a coast, while the road stays over it. */
+const SEA_PAST = 140;
+/** How far over the water the road has to be, for the water to go by under it. */
+const SEA_UNDER = 1;
+
+/**
+ * Where there is sea. The road is only held level along the coast itself, so
+ * past either end it can drop below the water, and the water has to have
+ * stopped by then: it would otherwise lie across the tarmac at head height.
+ */
+export function siteSeas(track: Track, biomes: readonly BiomeSegment[]): Sea[] {
+  const seas: Sea[] = [];
+  for (const { kind, side, from, to } of biomes) {
+    const level = track.seaLevels.get(from);
+    if (kind !== 'coast' || side === 0 || level === undefined) continue;
+    const end = (s: number, way: 1 | -1): number => {
+      let past = 0;
+      while (past < SEA_PAST && track.sampleAt(s + way * (past + 2)).y > level + SEA_UNDER) past += 2;
+      return clamp(s + way * past, 0, track.length);
+    };
+    seas.push({ from: end(from, -1), to: end(to, 1), side, level });
+  }
+  return seas;
+}
+
+/**
+ * The headland each end of the sea runs up against, as heights over the water.
+ * Without one the water stops in a straight line with nothing under it, since
+ * the country it runs into is as likely as not to lie lower.
+ */
+const HEADLAND = { back: 14, wander: 10, beach: 0.2, top: 1.4, flat: 45, fall: 0.35 };
+
 // --------------------------------------------------------------- crossroads
 
 /** A part of the road near a point, that is not the part it is measured from. */
@@ -314,6 +356,7 @@ export interface GroundSection {
 export interface Ground {
   chunks: GroundSection[];
   lakes: Lake[];
+  seas: Sea[];
   /** The roads leading away from the race, and how high they run. */
   sides: SideRoad[];
   /** Level of the water beside the road here, or -Infinity if there is none. */
@@ -342,14 +385,39 @@ export function buildGround(
 ): Ground {
   const shape = makeTerrainElevation(biomes, track.seed);
   /**
+   * 0 at the barrier and 1 a few steps back from it. Land banked up round water
+   * comes down by this to meet the gravel, or its edge stands over the road with
+   * nothing underneath.
+   */
+  const offRoad = (s: number, lateral: number): number =>
+    clamp((Math.abs(lateral) - track.limitAt(s, lateral) - 2) / 8, 0, 1);
+  /**
    * The land is shaped by how far it is from the road, and a split moves the
    * road's edge out. Measured from the centreline, a widened road was cut into
    * the hillside with a gap left behind it.
    */
   const rivers = valleys(track);
-  const beside: ElevateFn = (s, lateral) => rivers.cut(
-    s, lateral, shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.spreadAt(s))),
-  );
+  const seas = siteSeas(track, biomes);
+  const shore = makeNoise(track.seed ^ 0x5b0e);
+  /** The same land with a shore for the sea to end at. */
+  const ashore: ElevateFn = (s, lateral) => {
+    const h = shape(s, Math.sign(lateral) * Math.max(0, Math.abs(lateral) - track.spreadAt(s)));
+    const side = lateral < 0 ? -1 : 1;
+    const out = Math.abs(lateral);
+    let land = h;
+    for (const sea of seas) {
+      if (sea.side !== side) continue;
+      const past = Math.max(sea.from - s, s - sea.to) + HEADLAND.back
+        + shore.at(out / 34, sea.level) * HEADLAND.wander;
+      if (past < -30 || past > 200) continue;
+      const over = Math.min(HEADLAND.top, past * HEADLAND.beach)
+        - Math.max(0, past - HEADLAND.flat) * HEADLAND.fall;
+      land = Math.max(land, sea.level + over - track.sampleAt(s).y);
+    }
+    // The road goes on down past it, and the verge with the road.
+    return h + (land - h) * offRoad(s, lateral);
+  };
+  const beside: ElevateFn = (s, lateral) => rivers.cut(s, lateral, ashore(s, lateral));
   const joins = roadsNear(track);
   /**
    * And where two parts of the road both have a claim on the ground, somewhere
@@ -371,7 +439,6 @@ export function buildGround(
   };
 
   const lakes = siteLakes(track, biomes);
-  const shore = makeNoise(track.seed ^ 0x5b0e);
   /** The same land with the lakes dug out of it and their banks smoothed off. */
   const dugOut: ElevateFn = (s, lateral) => {
     const h = dry(s, lateral);
@@ -384,7 +451,7 @@ export function buildGround(
     // 1 at the water's edge, which wanders in and out a little.
     const edge = Math.hypot(across, along) + shore.at(s / 26, out / 26) * 0.06;
     const water = lake.level - track.sampleAt(s).y;
-    const near = 1 - clamp((edge - 1.6) / 0.8, 0, 1);
+    const near = (1 - clamp((edge - 1.6) / 0.8, 0, 1)) * offRoad(s, lateral);
     const bank = clamp(h, water + 1, water + 1.5 + Math.max(0, edge - 1) * 14);
     const land = h + (bank - h) * near * near * (3 - 2 * near);
     const wet = 1 - clamp((edge - 0.74) / 0.26, 0, 1);
@@ -641,15 +708,14 @@ export function buildGround(
   return {
     chunks,
     lakes,
+    seas,
     sides: works.sides,
     waterAt(s, side) {
       const bridge = rivers.at(s);
       if (bridge) return bridge.water;
       const lake = lakes.find((l) => l.side === side && Math.abs(s - l.s) < l.half * 1.12);
       if (lake) return lake.level;
-      const sea = biomes.find((b) => b.kind === 'coast' && b.side === side
-        && s > b.from - 140 && s < b.to + 140);
-      return sea ? track.seaLevels.get(sea.from) ?? -Infinity : -Infinity;
+      return seas.find((b) => b.side === side && s > b.from && s < b.to)?.level ?? -Infinity;
     },
     heightAt,
     normalAt(s, lateral) {

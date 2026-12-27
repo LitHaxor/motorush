@@ -236,15 +236,11 @@ export function buildWater(
   const tinted = (colour: number, share: number) =>
     new THREE.Color(colour).lerp(new THREE.Color(preset.horizon), share).multiplyScalar(0.5);
 
+  for (const { from, to, side, level } of ground.seas) {
+    add(ribbonGeometry(track, strip(side, 14, 420), 40, flat(level), 8, from, to),
+      level, tinted(0x0b4a63, 0.12), 0.7);
+  }
   for (const seg of biomes) {
-    const from = Math.max(0, seg.from - 140);
-    const to = Math.min(track.length, seg.to + 140);
-    if (seg.kind === 'coast' && seg.side !== 0) {
-      const level = track.seaLevels.get(seg.from);
-      if (level === undefined) continue;
-      add(ribbonGeometry(track, strip(seg.side, 14, 420), 40, flat(level), 8, from, to),
-        level, tinted(0x0b4a63, 0.12), 0.7);
-    }
     if (seg.kind === 'paddy') {
       const start = Math.max(0, seg.from - 40);
       const end = Math.min(track.length, seg.to + 40);
@@ -289,6 +285,7 @@ export function buildWater(
   const camera = new THREE.PerspectiveCamera();
   const frustum = new THREE.Frustum();
   const view = new THREE.Matrix4();
+  const wasClear = new THREE.Color();
   let enabled = true;
 
   const photograph = (
@@ -300,9 +297,16 @@ export function buildWater(
     // The shadows are the same ones; there is no call to draw them again.
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(picture);
+    // Everything under the surface is cut off, which leaves the bottom half of the
+    // picture empty, and near the horizon the ripples reach down into it. Left
+    // black it came up as black blotches; what is really there is haze.
+    renderer.getClearColor(wasClear);
+    const wasAlpha = renderer.getClearAlpha();
+    renderer.setClearColor(shared.haze.value, 1);
     renderer.clear();
     renderer.render(scene, camera);
     renderer.setRenderTarget(before);
+    renderer.setClearColor(wasClear, wasAlpha);
     renderer.shadowMap.autoUpdate = shadows;
   };
 

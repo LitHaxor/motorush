@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { buildGround, siteLakes } from '../../src/render/ground';
-import { bakeRipples, mirrorCamera } from '../../src/render/water';
+import { buildGround, siteLakes, type Ground } from '../../src/render/ground';
+import { SKY_PRESETS } from '../../src/render/palette';
+import { bakeRipples, buildWater, mirrorCamera } from '../../src/render/water';
 import { buildBiomes, buildRoadLayout } from '../../src/sim/biomes';
 import { TRACK } from '../../src/sim/config';
 import { makeRng } from '../../src/sim/mathx';
@@ -19,9 +20,14 @@ function world(seed: number) {
   return { biomes, track: new Track({ seed, length, biomes, divided }) };
 }
 
-describe('lakes', () => {
-  const worlds = Array.from({ length: 24 }, (_, i) => world(i * 31 + 1));
+const worlds = Array.from({ length: 24 }, (_, i) => world(i * 31 + 1));
+type Built = (typeof worlds)[number] & { ground: Ground };
+let built: Built[] | null = null;
+/** The land for every one of them, which is slow enough to want building once. */
+const lands = (): Built[] =>
+  built ??= worlds.map((w) => ({ ...w, ground: buildGround(w.track, w.biomes, null) }));
 
+describe('lakes', () => {
   it('turn up on most roads', () => {
     const counts = worlds.map(({ track, biomes }) => siteLakes(track, biomes).length);
     expect(counts.filter((n) => n > 0).length).toBeGreaterThan(worlds.length * 0.6);
@@ -46,8 +52,7 @@ describe('lakes', () => {
   });
 
   it('hold their water: deep in the middle, dry at the shore', () => {
-    for (const { track, biomes } of worlds) {
-      const ground = buildGround(track, biomes, null);
+    for (const { track, ground } of lands()) {
       for (const lake of ground.lakes) {
         const height = (s: number, out: number) =>
           track.sampleAt(s).y + ground.heightAt(s, lake.side * out);
@@ -65,6 +70,104 @@ describe('lakes', () => {
         expect(ground.waterAt(lake.s, -lake.side)).toBe(-Infinity);
       }
     }
+  });
+
+  it('do not lift the land off the gravel it meets', () => {
+    // The bank came right up to the barrier, higher than the road wherever the
+    // road dips beside the water, with a slot under it to see the sky through.
+    for (const { track, ground } of lands()) {
+      for (const { s: at, half, side } of ground.lakes) {
+        for (let s = at - half * 2.5; s <= at + half * 2.5; s += 3) {
+          const edge = side * (track.limitAt(s, side) + 0.45);
+          expect(ground.heightAt(s, edge), `${track.seed} at ${s} m`).toBeLessThan(0.05);
+        }
+      }
+    }
+  });
+});
+
+describe('the sea', () => {
+  /** The rows of every sheet of sea as it is drawn: how far along, how far out and how high. */
+  function* drawn({ track, biomes, ground }: Built) {
+    const water = buildWater(track, biomes, ground, SKY_PRESETS[0]);
+    const levels = [...track.seaLevels.values()];
+    for (const child of water.group.children) {
+      const { geometry } = child as THREE.Mesh;
+      const at = geometry.getAttribute('position');
+      const level = levels.find((l) => [0, 1, at.count - 1].every((i) => Math.abs(at.getY(i) - l) < 0.001));
+      if (level === undefined) continue;
+      const rows = [];
+      for (let i = 0; i < at.count; i += 2) {
+        const s = geometry.getAttribute('uv').getY(i) * 40;
+        const road = track.sampleAt(s);
+        const out = [0, 1].map((c) => Math.hypot(at.getX(i + c) - road.x, at.getZ(i + c) - road.z));
+        rows.push({ s, near: Math.min(...out), far: Math.max(...out), road: road.y });
+      }
+      const side = biomes.find((b) => b.kind === 'coast' && track.seaLevels.get(b.from) === level)!.side;
+      yield { level, rows, side };
+    }
+  }
+
+  it('never lies across the road', () => {
+    // It ran on past the coast at one level while the road dropped away under it.
+    let seas = 0;
+    for (const one of lands()) {
+      for (const { level, rows } of drawn(one)) {
+        seas++;
+        expect(rows.length * 8).toBeGreaterThan(300);
+        for (const { s, road } of rows) expect(level, `${one.track.seed} at ${s} m`).toBeLessThan(road - 0.5);
+      }
+    }
+    expect(seas).toBeGreaterThan(10);
+  });
+
+  it('ends at a shore, and not in the air', () => {
+    let ends = 0;
+    for (const one of lands()) {
+      for (const { level, rows, side } of drawn(one)) {
+        for (const { s, far, road } of [rows[0], rows[rows.length - 1]]) {
+          if (s < 5 || s > one.track.length - 5) continue;
+          ends++;
+          for (let out = one.track.limitAt(s, side) + 0.5; out < Math.min(far, 200); out += 5) {
+            expect(road + one.ground.heightAt(s, side * out), `${one.track.seed} at ${s} m, ${out} out`)
+              .toBeGreaterThan(level);
+          }
+        }
+      }
+    }
+    expect(ends).toBeGreaterThan(20);
+  });
+});
+
+describe('the mirror', () => {
+  it('has haze, not black, where there is nothing to see', () => {
+    // Half of the picture is under the water and never drawn. Ripples reach into
+    // it all the same.
+    const { track, biomes, ground } = lands()[0];
+    const preset = SKY_PRESETS[0];
+    const water = buildWater(track, biomes, ground, preset);
+    expect(water.group.children.length).toBeGreaterThan(0);
+    const clear = { colour: new THREE.Color(0x102030), alpha: 0.5 };
+    const cleared: number[] = [];
+    const renderer = {
+      shadowMap: { autoUpdate: true },
+      getRenderTarget: () => null,
+      setRenderTarget() {},
+      getClearColor: (out: THREE.Color) => out.copy(clear.colour),
+      getClearAlpha: () => clear.alpha,
+      setClearColor(colour: THREE.Color, alpha: number) {
+        clear.colour.copy(colour);
+        clear.alpha = alpha;
+      },
+      clear: () => cleared.push(clear.colour.getHex()),
+      render: () => cleared.push(clear.colour.getHex()),
+    } as unknown as THREE.WebGLRenderer;
+    const camera = new THREE.PerspectiveCamera();
+    water.prepare(renderer, new THREE.Scene(), camera);
+    expect(cleared).toEqual([preset.haze, preset.haze]);
+    // And everything else is cleared to what it was before.
+    expect(clear.colour.getHex()).toBe(0x102030);
+    expect(clear.alpha).toBe(0.5);
   });
 });
 
