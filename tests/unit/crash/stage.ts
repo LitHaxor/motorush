@@ -51,13 +51,14 @@ export class Stage {
     return new Stage(new Crashes(await startJolt(), { sparks() {}, dust() {}, smoke() {} }));
   }
 
-  enter(seed: number): World {
+  /** A race of our own, or somebody else's to look in on. */
+  enter(race: number | World): World {
     this.crashes.leave();
     for (const rider of this.riders.values()) rider.root.removeFromParent();
     this.bikes.clear();
     this.riders.clear();
     this.cars.clear();
-    this.world = new World({ seed, difficulty: 'hard' });
+    this.world = race instanceof World ? race : new World({ seed: race, difficulty: 'hard' });
     const ground = buildGround(this.world.track, this.world.biomes, null);
     this.crashes.enter(
       this.world, ground, { scenery: [], features: builtAlong(this.world.track, ground) },
@@ -73,10 +74,15 @@ export class Stage {
     return this.world;
   }
 
+  /** Set by the one test that breaks it on purpose. */
+  mayBreak = false;
+
   /** One frame, in the order the view does it. */
   frame(dt = DT): void {
     const { world, crashes } = this;
     crashes.update(dt);
+    // The game would carry on regardless. That is no reason for a test to.
+    if (!this.mayBreak && (crashes as unknown as { upsets: number }).upsets) throw new Error('something went wrong in there');
     for (const r of world.field) {
       let bike = this.bikes.get(r.id);
       let rider = this.riders.get(r.id);

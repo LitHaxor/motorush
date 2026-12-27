@@ -86,6 +86,8 @@ interface Memory {
   waiting: boolean;
   /** Drawn position less simulated, still being closed. */
   slip: Spot;
+  /** Seconds left in which the race may still be making up its mind about them. */
+  tender: number;
   /** Where a camera following them ought to think they are. */
   seen: Spot & { live: boolean };
   flinch: Flinch;
@@ -102,6 +104,12 @@ interface Impact {
   carSpeed: number | null;
   cause: 'traffic' | 'barrier' | null;
 }
+
+/** For this long after a crash, being moved is put down to the crash. */
+const SETTLING = 3;
+
+/** Things that may go wrong before it is taken to be hopeless. */
+const MOST_UPSETS = 3;
 
 /** Half a motorcycle, and half of the thickest barrier there is. */
 const CLEAR = 0.52;
@@ -155,6 +163,8 @@ export class Crashes {
   private lastElapsed = 0;
   private busyBefore = false;
   private rehearsed = false;
+  /** Times something has gone wrong in the middle of a frame. */
+  private upsets = 0;
   /** Set if the module has died under us. Nothing here may touch it again. */
   private broken = false;
   /** Milliseconds the last frame's physics took, for the profiler. */
@@ -321,19 +331,41 @@ export class Crashes {
 
   // ----------------------------------------------------------------- frame
   /**
-   * Once a frame, before anything is posed. If Jolt ever gives up in the middle
-   * of a race it is over for good, but only it is: the riders are handed back,
-   * the view does its own simpler falling over, and the race goes on.
+   * Once a frame, before anything is posed. Nothing that goes wrong in here may
+   * stop the race: whoever was down is handed back to the view, which has its own
+   * simpler way of falling over. If it was Jolt itself, or if it keeps happening,
+   * that is the end of it; a mistake of ours costs only the crash it was made in.
    */
   update(dt: number): void {
     if (this.broken) return;
     try {
       this.work(dt);
     } catch (err) {
-      console.warn('[motorush] physics gave up, using the simple crashes', err);
-      this.broken = true;
+      this.upsets++;
+      this.broken = err instanceof WebAssembly.RuntimeError || this.upsets >= MOST_UPSETS || !this.dropAll();
+      console.warn(`[motorush] physics ${this.broken ? 'gave up, using the simple crashes' : 'dropped a crash'}`, err);
+      if (!this.broken) return;
       this.group.visible = false;
       this.letGo();
+    }
+  }
+
+  /** Let go of everybody who is down. False if even that cannot be done. */
+  private dropAll(): boolean {
+    try {
+      for (const m of this.memory.values()) {
+        if (!m.spill) continue;
+        m.spill.end();
+        m.spill = null;
+        m.simple = m.state === 'down';
+        m.slip.s = 0;
+        m.slip.lateral = 0;
+        m.seen.live = false;
+      }
+      this.crowd.clear();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -436,7 +468,7 @@ export class Crashes {
     if (!m) {
       m = {
         state: r.state, s: r.s, lateral: r.lateral, speed: r.speed, drift: 0, lean: r.lean,
-        spill: null, simple: false, waiting: false, slip: { s: 0, lateral: 0 }, seen: { s: r.s, lateral: r.lateral, live: false },
+        spill: null, simple: false, waiting: false, slip: { s: 0, lateral: 0 }, tender: 0, seen: { s: r.s, lateral: r.lateral, live: false },
         flinch: new Flinch(), health: r.health,
       };
       this.memory.set(r.id, m);
@@ -464,6 +496,16 @@ export class Crashes {
         m.slip.s = spot.s - r.s;
         m.slip.lateral = spot.lateral - r.lateral;
       }
+      m.tender = SETTLING;
+    } else if (r.state === 'ride' && m.tender > 0) {
+      m.tender -= dt;
+      // Online, the two ends of the wire put somebody back on at different times
+      // and different places, and then agree about it all at once. That is made
+      // up on the road, like the rest.
+      const s = r.s - m.s - r.speed * dt;
+      const lateral = r.lateral - m.lateral;
+      if (Math.abs(s) > 0.6 && Math.abs(s) < 25) m.slip.s -= s;
+      if (Math.abs(lateral) > 0.35 && Math.abs(lateral) < 8) m.slip.lateral -= lateral;
     }
     if (m.spill?.lost(r)) {
       m.spill.end();
@@ -545,7 +587,7 @@ export class Crashes {
     }
     const side = track.sideOf(lateral, s);
     if (track.limitAt(s, side) - side * lateral > 1.6) return { kind: null, way: side };
-    return { kind: this.lie!.besideRail(s, lateral, 1.6) ? 'rail' : 'kerb', way: side };
+    return { kind: this.lie!.walled(s, side) ? 'rail' : 'kerb', way: side };
   }
 
   /** How far, and which way, a bike here has to be moved to be out of the barrier. */
@@ -638,6 +680,7 @@ export class Crashes {
     for (let i = 0; i < this.world.touching; i++) {
       const c = contacts[i];
       const { a, b } = c;
+      if (a.surface === 'air' || b.surface === 'air') continue;
       if (a.owner instanceof Shell || b.owner instanceof Shell) {
         const other = a.owner instanceof Shell ? b : a;
         const weight = other.surface === 'metal' ? 185
@@ -646,8 +689,12 @@ export class Crashes {
           this.traffic!.struck(c, weight, this.rigs!.cars);
         }
       }
-      const loose = a.owner instanceof Loose ? a : b.owner instanceof Loose ? b : null;
-      if (loose && this.clutter!.struck(loose.owner as Loose, c)) this.scatter(loose, a === loose ? b : a, c);
+      // Asked for before it is hit: a crate that breaks up has no body after.
+      const loose = a.owner instanceof Loose ? a.owner : b.owner instanceof Loose ? b.owner : null;
+      if (loose) {
+        const by = a.owner === loose ? b : a;
+        if (this.clutter!.struck(loose, c)) this.scatter(loose, by, c);
+      }
       const wreck = a.owner instanceof Wreck ? a.owner : b.owner instanceof Wreck ? b.owner : null;
       const other = wreck && a.owner === wreck ? b : a;
       at.set(c.x, c.y, c.z);
@@ -669,14 +716,13 @@ export class Crashes {
   }
 
   /** Straw, splinters or a clang, by what it is. */
-  private scatter(hit: Tag, by: Tag, c: Contact): void {
-    const { kind, s } = (hit.owner as Loose).prop;
+  private scatter({ prop: { kind, s } }: Loose, by: Tag, c: Contact): void {
     at.set(c.x, c.y, c.z);
     const ground = by.surface === 'tarmac' || by.surface === 'earth';
     if (!ground) {
       if (kind === 'bale') this.particles.dust(at, 5, 0xc9a552);
       else if (kind === 'crate') this.particles.dust(at, 2, 0xa88a5c);
-      else if (hit.surface === 'metal' && c.hit > 6) this.particles.sparks(at, 7, 0xffc773);
+      else if ((kind === 'fence' || kind === 'sign') && c.hit > 6) this.particles.sparks(at, 7, 0xffc773);
       const me = this.race!.localRacer;
       if (Math.abs(me.s - s) < 5 && me.state === 'ride') this.thump(clamp(c.hit / 60, 0.05, 0.3));
     }

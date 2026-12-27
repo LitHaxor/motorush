@@ -223,6 +223,7 @@ export class Spill {
 
   /** Move the story on by a frame. */
   advance(r: Racer, dt: number): void {
+    this.lastS = r.s;
     const down = r.state === 'down';
     const arrested = r.state === 'busted';
     // The race has them riding again. Whatever is left, do it on the move.
@@ -520,17 +521,18 @@ export class Spill {
     this.stage = 'mounting';
     this.t = 0;
     this.hurried = late;
-    // From here on the pose rides along with the bike.
-    this.bikeFrame();
-    m.invert();
-    for (let i = 0; i < this.pose.length; i++) this.from[i].copy(this.pose[i]).applyMatrix4(m);
+    // From here on they go where the bike goes, but do not turn as it turns: it
+    // may have been lying on its side, and they were not.
+    for (let i = 0; i < this.pose.length; i++) this.from[i].subVectors(this.pose[i], this.wreck.at);
+    const h = this.lie.track.headingAt(this.lastS);
+    v.set(Math.cos(h), 0, -Math.sin(h));
+    this.nearSide = this.from[J.pelvis].dot(v) >= 0 ? 1 : -1;
   }
   private hurried = false;
-
-  /** `m` becomes the bike's own frame, upright or not. */
-  private bikeFrame(): void {
-    m.compose(this.wreck.at, this.wreck.turn, ONE);
-  }
+  /** Which side of the bike they are getting on from. */
+  private nearSide = 1;
+  /** About how far along the road all this is. */
+  private lastS = 0;
 
   private mount(r: Racer, dt: number): void {
     const left = r.state === 'down' ? Math.max(0, r.downTimer) : 0;
@@ -539,24 +541,26 @@ export class Spill {
     this.lift = Math.min(1, this.lift + dt * 4);
     if (this.lift < 1) this.right(r);
 
-    poseRiding(local, SADDLE_POSE);
-    for (const p of local) p.add(this.saddle);
+    // From where they stood, as far as the bike has gone since, into the saddle.
+    m.compose(this.wreck.at, this.wreck.turn, ONE);
+    poseRiding(target, SADDLE_POSE);
+    for (const p of target) p.add(this.saddle).applyMatrix4(m);
+    for (let i = 0; i < local.length; i++) local[i].addVectors(this.from[i], this.wreck.at);
     const u = ease(this.t);
-    blendPose(target, this.from, local, u);
+    blendPose(this.pose, local, target, u);
     // Up and over: hips rise, and the far leg goes round behind.
     const over = Math.sin(Math.PI * u);
-    const side = this.from[J.pelvis].x >= 0 ? 1 : -1;
-    const [hip, knee, foot] = side > 0
+    const [hip, knee, foot] = this.nearSide > 0
       ? [J.hipL, J.kneeL, J.footL] : [J.hipR, J.kneeR, J.footR];
-    for (const p of target) p.y += over * 0.1;
-    v.copy(target[foot]).add(w.set(0, 0.62 * over, 0.5 * over));
-    reach(target[hip], v, target[hip].distanceTo(target[knee]), target[knee].distanceTo(target[foot]),
-      pole.set(-side, 0.4, -0.6), elbowAt, handAt);
-    target[knee].copy(elbowAt);
-    target[foot].copy(handAt);
-
-    this.bikeFrame();
-    for (let i = 0; i < this.pose.length; i++) this.pose[i].copy(target[i]).applyMatrix4(m);
+    const { pose } = this;
+    for (const p of pose) p.y += over * 0.1;
+    q.setFromAxisAngle(UP, this.lie.track.headingAt(this.lastS));
+    v.set(0, 0.62 * over, 0.5 * over).applyQuaternion(q).add(pose[foot]);
+    pole.set(-this.nearSide, 0.4, -0.6).applyQuaternion(q);
+    reach(pose[hip], v, pose[hip].distanceTo(pose[knee]), pose[knee].distanceTo(pose[foot]),
+      pole, elbowAt, handAt);
+    pose[knee].copy(elbowAt);
+    pose[foot].copy(handAt);
     // In the saddle, but not off anywhere until the simulation says so.
     if (this.t >= 1 && r.state !== 'down') this.stage = 'done';
   }

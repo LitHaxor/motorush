@@ -8,7 +8,8 @@
 import * as THREE from 'three';
 import type { Obstacle } from '../../sim/obstacles';
 import { START_RUNUP, type GroundSection } from '../ground';
-import { LAYER, type Piece, type PhysicsWorld, type Solid, type Surface } from './engine';
+import { between } from '../roadmesh';
+import { LAYER, type Layer, type Piece, type PhysicsWorld, type Solid, type Surface } from './engine';
 import { nearest, type Lie } from './place';
 
 /** Length of one piece, in metres of road. Half a section of drawn land. */
@@ -20,6 +21,8 @@ const REACH = 85;
 /** Taller than anybody will ever be thrown, and no taller. */
 const TRUNK_HEIGHT = 7;
 const RAIL = { half: 0.48, thick: 0.07, span: 6, round: 2.5 };
+/** A bike that rears up over a barrier has this much of nothing to fall back off. */
+const FENCE = { from: 0.9, half: 1.3 };
 /** Whatever is drawn beside the road is taken a patch at a time, this far across. */
 const PATCH = 20;
 /** Most triangles to make solid in one frame, or thereabouts. */
@@ -331,15 +334,20 @@ export class Surroundings {
     const { lie, world } = this;
     const origin = this.originOf(k);
     const pieces: Piece[] = [];
+    const fence: Piece[] = [];
     const from = new THREE.Vector3();
     const to = new THREE.Vector3();
     const at = (s: number, side: number, out: THREE.Vector3): THREE.Vector3 => {
       const p = lie.track.toWorld(s, side * lie.track.limitAt(s, side));
       return out.set(p.x - origin.x, p.y - origin.y + RAIL.half, p.z - origin.z);
     };
-    const end = Math.min(lie.track.length, chunkStart(k) + CHUNK);
+    const start = chunkStart(k);
+    const end = Math.min(lie.track.length, start + CHUNK);
     for (const side of [-1, 1] as const) {
-      for (const run of lie.railed(chunkStart(k), end, side)) for (let s = run.from, next = s; s < run.to; s = next) {
+      const rails = lie.railed(start, end, side);
+      // Where a street comes in there are barriers instead, and those are built.
+      const rest = between(start, end, rails);
+      for (const run of [...rails, ...rest]) for (let s = run.from, next = s; s < run.to; s = next) {
         // Straight pieces, so short ones round a corner.
         const span = Math.abs(lie.track.curvatureAt(s + RAIL.round)) > 0.008 ? RAIL.round : RAIL.span;
         next = Math.min(run.to, s + span);
@@ -350,15 +358,20 @@ export class Surroundings {
         dir.subVectors(from, to).normalize();
         turnTo.setFromEuler(tilt.set(-Math.asin(dir.y), Math.atan2(dir.x, dir.z), 0));
         from.add(to).multiplyScalar(0.5);
-        pieces.push({
-          // Rounded to a decimetre, so the rails share a handful of shapes.
-          shape: world.box(RAIL.thick, RAIL.half, Math.ceil(long * 10) / 10),
-          at: [from.x, from.y, from.z],
-          turn: [turnTo.x, turnTo.y, turnTo.z, turnTo.w],
-        });
+        const turn = [turnTo.x, turnTo.y, turnTo.z, turnTo.w] as const;
+        // Rounded to a decimetre, so they all share a handful of shapes.
+        const reach = Math.ceil(long * 10) / 10;
+        if (rails.includes(run)) {
+          pieces.push({ shape: world.box(RAIL.thick, RAIL.half, reach), at: [from.x, from.y, from.z], turn });
+        }
+        if (lie.walled(s, side)) {
+          const up = from.y - RAIL.half + FENCE.from + FENCE.half;
+          fence.push({ shape: world.box(RAIL.thick, FENCE.half, reach), at: [from.x, up, from.z], turn });
+        }
       }
     }
     this.fixed(solids, origin, pieces, 'metal', 0.25);
+    this.fixed(solids, origin, fence, 'air', 0.1, LAYER.fence);
   }
 
   private standTrunks(k: number, solids: Solid[]): void {
@@ -394,11 +407,12 @@ export class Surroundings {
 
   private fixed(
     solids: Solid[], origin: THREE.Vector3, pieces: Piece[], surface: Surface, friction: number,
+    layer: Layer = LAYER.ground,
   ): void {
     if (!pieces.length) return;
     const solid = this.world.solid({
       shape: this.world.assemble(pieces), handOver: true,
-      layer: LAYER.ground, motion: 'fixed', friction, restitution: 0.15,
+      layer, motion: 'fixed', friction, restitution: 0.15,
       tag: { surface, listen: false, owner: null },
     });
     solid.place(origin, STILL);

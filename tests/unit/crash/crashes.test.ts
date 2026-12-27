@@ -44,10 +44,7 @@ describe('one crash, start to finish', () => {
       let back = -1;
       let paceBefore = 0;
       for (let i = 0; i < 900 && back < 0; i++) {
-        const across = me.lateral;
         world.step(DT, input({ throttle: hustle }));
-        // Scraping a car moves somebody half a metre at once, crash or no crash.
-        const shoved = Math.abs(me.lateral - across) > 0.4;
         stage.frame();
         const now = stage.hips(me.id, last);
         // Nobody covers ground faster than they came in, give or take a bounce.
@@ -56,10 +53,10 @@ describe('one crash, start to finish', () => {
         expect(pace, when).toBeLessThan(80);
         // And past the tumbling, where hitting things is the point, nobody
         // changes speed in an instant either.
-        if ((me.riderPhase !== 'tumble' || me.state === 'ride') && !shoved) {
+        if (me.riderPhase !== 'tumble' || me.state === 'ride') {
           expect(Math.abs(pace - paceBefore), when).toBeLessThan(26);
         }
-        paceBefore = shoved ? paceBefore : pace;
+        paceBefore = pace;
         before.copy(now);
         expect(bike.distanceTo(bikeBefore) / DT, `bike ${n} frame ${i} ${me.riderPhase}`).toBeLessThan(80);
         bikeBefore.copy(bike);
@@ -117,7 +114,8 @@ describe('one crash, start to finish', () => {
     for (let i = 0; i < 10; i++) { world.step(DT, input()); own.frame(); }
     expect(own.crashes.has(me)).toBe(true);
 
-    inside.world.step = () => { throw new Error('Aborted()'); };
+    own.mayBreak = true;
+    inside.world.step = () => { throw new WebAssembly.RuntimeError('Aborted()'); };
     for (let i = 0; i < 400; i++) { world.step(DT, input()); own.frame(); }
     expect(own.crashes.has(me)).toBe(false);
     expect(me.state).toBe('ride');
@@ -125,6 +123,29 @@ describe('one crash, start to finish', () => {
     own.enter(12);
     own.crashes.handle({ type: 'crash', racer: own.world.localRacer, cause: 'barrier' } as never);
     own.frame();
+    own.close();
+  });
+
+  it('loses one crash, and only that one, to a mistake of our own', async () => {
+    const own = await Stage.open();
+    const world = own.enter(31);
+    const me = world.localRacer;
+    while (world.state === 'countdown') world.step(DT, input());
+    own.frame();
+    const inside = own.crashes as unknown as { feel: () => void };
+    const { feel } = inside;
+    const crash = (): void => {
+      Object.assign(me, { s: 900, speed: 40, state: 'ride' });
+      own.frame();
+      knockDown(me, 0.9);
+      for (let i = 0; i < 5; i++) { world.step(DT, input()); own.frame(); }
+    };
+    own.mayBreak = true;
+    inside.feel = () => { inside.feel = feel; throw new TypeError('of null'); };
+    crash();
+    expect(own.crashes.has(me)).toBe(false);
+    crash();
+    expect(own.crashes.has(me)).toBe(true);
     own.close();
   });
 

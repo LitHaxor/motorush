@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { World } from '../../../src/sim/world';
 import { buildGround } from '../../../src/render/ground';
-import { LAYER, type PhysicsWorld } from '../../../src/render/physics/engine';
+import { LAYER, type Layer, type PhysicsWorld } from '../../../src/render/physics/engine';
 import { Lie, locate } from '../../../src/render/physics/place';
 import { chunkOf, chunkStart, Surroundings, wanted } from '../../../src/render/physics/surroundings';
 import { builtAlong } from './built';
@@ -165,6 +165,33 @@ describe('the solid world', () => {
         expect(far, `s ${s} side ${side}`).toBeLessThan(track.limitAt(s, side) + 0.1);
         expect(far, `s ${s} side ${side}`).toBeGreaterThan(track.limitAt(s, side) - 1.5);
       }
+    }
+    around.dispose();
+  });
+
+  it('does not let one go over the top of it, though a rider may', () => {
+    const around = build();
+    const [street] = track.junctions;
+    // On a straight, and across the mouth of a street, where there is no rail.
+    const mouth = street!.feature.at;
+    for (const [s, side] of [[300, 1], [mouth, street!.feature.cross![0]!]] as const) {
+      around.ensure(s);
+      const p = track.toWorld(s, side * (track.limitAt(s, side) - 3));
+      const out = new THREE.Vector3(Math.cos(p.heading), 0, -Math.sin(p.heading)).multiplyScalar(side * 12).setY(5);
+      const past = (layer: Layer, half: number): number => {
+        const thing = physics.solid({
+          shape: physics.box(half, half, half), layer, motion: 'loose', mass: 90, swept: true,
+          tag: { surface: 'metal', listen: false, owner: null },
+        });
+        thing.place(new THREE.Vector3(p.x, p.y + 1.6, p.z), new THREE.Quaternion());
+        thing.move(out, new THREE.Vector3());
+        for (let i = 0; i < 40; i++) physics.step();
+        thing.read(at, new THREE.Quaternion());
+        thing.destroy();
+        return side * locate(track, at.x, at.z, s).lateral - track.limitAt(s, side);
+      };
+      expect(past(LAYER.wreck, 0.3), `bike at ${s}`).toBeLessThan(0);
+      expect(past(LAYER.person, 0.15), `rider at ${s}`).toBeGreaterThan(1);
     }
     around.dispose();
   });

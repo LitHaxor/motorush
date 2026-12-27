@@ -53,20 +53,23 @@ export const LAYER = {
   bit: 6,
   /** A bike being ridden. The simulation moves it; only loose things feel it. */
   ridden: 7,
+  /** Keeps a fallen bike on the road, above whatever is drawn along the edge. */
+  fence: 8,
 } as const;
 export type Layer = (typeof LAYER)[keyof typeof LAYER];
 
-const LAYER_COUNT = 8;
+const LAYER_COUNT = 9;
 const TOUCHES: [Layer, Layer[]][] = [
   [LAYER.ground, [LAYER.person, LAYER.thrown, LAYER.wreck, LAYER.car, LAYER.prop, LAYER.bit]],
   [LAYER.person, [LAYER.person, LAYER.wreck, LAYER.car, LAYER.prop]],
   [LAYER.thrown, [LAYER.car, LAYER.prop]],
-  [LAYER.wreck, [LAYER.wreck, LAYER.car, LAYER.prop]],
+  [LAYER.wreck, [LAYER.wreck, LAYER.car, LAYER.prop, LAYER.fence]],
   [LAYER.car, [LAYER.car, LAYER.prop]],
   [LAYER.prop, [LAYER.prop, LAYER.ridden]],
 ];
 
-export type Surface = 'tarmac' | 'earth' | 'metal' | 'wood' | 'stone' | 'body' | 'soft' | 'car';
+/** What something is made of, to look and sound right when it is hit. `air` is neither. */
+export type Surface = 'tarmac' | 'earth' | 'metal' | 'wood' | 'stone' | 'body' | 'soft' | 'car' | 'air';
 
 /** Who a body belongs to, handed back with every contact it makes. */
 export interface Tag {
@@ -291,7 +294,7 @@ export class PhysicsWorld {
     const moving = new J.BroadPhaseLayer(1);
     const broad = new J.BroadPhaseLayerInterfaceTable(LAYER_COUNT, 2);
     for (let l = 0; l < LAYER_COUNT; l++) {
-      broad.MapObjectToBroadPhaseLayer(l, l === LAYER.ground ? still : moving);
+      broad.MapObjectToBroadPhaseLayer(l, l === LAYER.ground || l === LAYER.fence ? still : moving);
     }
     this.look = {
       ray: new J.RRayCast(), settings: new J.RayCastSettings(),

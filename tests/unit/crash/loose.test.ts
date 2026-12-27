@@ -168,6 +168,26 @@ describe('with the physics running', () => {
     expect(twin.obstacles).toEqual(world.obstacles);
   });
 
+  it('makes firewood of a crate, more than once', () => {
+    const world = stage.enter(4);
+    while (world.state === 'countdown') world.step(DT, input({ throttle: 0 }));
+    const me = world.localRacer;
+    for (const r of world.racers) if (r !== me) r.s = -400 - r.id * 20;
+    world.traffic.cars.length = 0;
+    const crates = placeProps(world.track, world.biomes, 4, world.raceDistance).filter((p) => p.kind === 'crate' && p.up === 0);
+    let most = 0;
+    for (const crate of [crates[0]!, crates.at(-1)!]) {
+      Object.assign(me, { s: crate.s - 22, lateral: crate.lateral, speed: 38, state: 'ride' });
+      for (let i = 0; i < 70; i++) {
+        me.lateral = crate.lateral;
+        world.step(DT, input({ throttle: 0.5 }));
+        stage.frame();
+        most = Math.max(most, stage.crashes.tally.bits);
+      }
+    }
+    expect(most).toBeGreaterThan(8);
+  });
+
   it('knocks somebody down, and puts them back on their feet where they belong', () => {
     const world = stage.enter(31);
     while (world.state === 'countdown') world.step(DT, input({ throttle: 0 }));

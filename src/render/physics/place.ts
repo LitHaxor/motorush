@@ -7,7 +7,7 @@ import type { BiomeSegment } from '../../sim/biomes';
 import type { Track } from '../../sim/track';
 import type { TrackSample } from '../../sim/types';
 import type { Ground } from '../ground';
-import { elsewhere, vergeless } from '../roadmesh';
+import { between, elsewhere, vergeless } from '../roadmesh';
 import type { Met, PhysicsWorld } from './engine';
 
 /** Just past the guardrail, where the drawn gravel stops and the land starts. */
@@ -174,21 +174,18 @@ export class Lie {
     return Math.abs(lateral) > this.track.limitAt(s, side) ? this.ground.waterAt(s, side) : -Infinity;
   }
 
-  /** The barrier within `reach` of here: -1 for the left one, 1 the right, 0 none. */
-  besideRail(s: number, lateral: number, reach: number): -1 | 0 | 1 {
-    const side = this.track.sideOf(lateral, s);
-    if (within(this.bareOn(side), s)) return 0;
-    return this.track.limitAt(s, side) - side * lateral < reach ? side : 0;
+  /**
+   * Whether what stops a bike at the edge here is something to hit. Everywhere it
+   * is a barrier of some sort, but for the island in the middle of a roundabout,
+   * which is a kerb and then grass.
+   */
+  walled(s: number, side: number): boolean {
+    return side > 0 || !within(this.gone, s);
   }
 
-  /** The stretches between two places that have a barrier along this side. */
+  /** The stretches between two places that have a guardrail along this side. */
   railed(from: number, to: number, side: -1 | 1): Range[] {
-    let left: Range[] = [{ from, to }];
-    for (const gap of this.bareOn(side)) {
-      left = left.flatMap((r) => (gap.to <= r.from || gap.from >= r.to ? [r]
-        : [{ from: r.from, to: gap.from }, { from: gap.to, to: r.to }]));
-    }
-    return left.filter((r) => r.to - r.from > 0.5);
+    return between(from, to, this.bareOn(side));
   }
 
   /**
