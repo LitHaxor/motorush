@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { loadBody, type Body } from './bodywork';
+import { loadBody, loadDetail, type Body } from './bodywork';
 import { CAR_MODELS } from './carmodel';
 import { loadCrowd, type CrowdKit } from './crowd';
 
@@ -160,6 +160,7 @@ export async function loadModels(): Promise<ModelLibrary> {
     optional('/models/people/rider.glb'),
     loadCrowd(),
     Promise.all(names.map((n) => optional(`/models/traffic/${n}.glb`))),
+    loadDetail(),
   ]);
   const cars = new Map(names.flatMap((n, i): [string, Body][] => (vehicles[i] ? [[n, vehicles[i]]] : [])));
   const { trees, rocks } = roadside ?? { trees: [], rocks: [] };

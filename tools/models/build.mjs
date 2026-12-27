@@ -4,9 +4,9 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [from, ...only] = process.argv.slice(2);
-if (!from || !existsSync(from)) throw new Error('usage: node tools/models/build.mjs <folder of downloads> [bike|cars|rider|crowd ...]');
+if (!from || !existsSync(from)) throw new Error('usage: node tools/models/build.mjs <folder of downloads> [detail|bike|cars|rider|crowd ...]');
 const to = fileURLToPath(new URL('../../public/models', import.meta.url));
-for (const name of ['bike', 'cars', 'rider', 'crowd']) {
+for (const name of ['detail', 'bike', 'cars', 'rider', 'crowd']) {
   if (only.length && !only.includes(name)) continue;
   const t = Date.now();
   console.log(name);

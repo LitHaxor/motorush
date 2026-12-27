@@ -28,7 +28,8 @@ import { STANDING, walkPose, type WalkPose } from './walk';
 import { Crowd } from './crowd';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, disposeCarGeometry, type CarRig } from './carmesh';
-import { CAR_MODELS } from './carmodel';
+import { CAR_MODELS, carColour } from './carmodel';
+import { wetness } from './bodywork';
 import { buildGround } from './ground';
 import { biomeAt } from '../sim/biomes';
 import { Air } from './air';
@@ -1061,13 +1062,13 @@ export class GameView {
     const pool = this.carPool.get(car.type.key);
     const reused = pool?.pop();
     if (reused) {
-      if (reused.bodyMat) reused.bodyMat.color.setHex(car.color);
+      if (reused.bodyMat) reused.bodyMat.color.setHex(carColour(car.id, car.color));
       return reused;
     }
     const options = CAR_MODELS[car.type.key];
     // Pick a body variant deterministically from the car's identity.
     const name = options?.[(car.id + car.laneIndex) % options.length] ?? '';
-    return createCarMesh(car.type, car.color, this.models.cars.get(name));
+    return createCarMesh(car.type, carColour(car.id, car.color), this.models.cars.get(name));
   }
 
   private releaseCar(id: number, rig: CarRig): void {
@@ -1300,6 +1301,7 @@ export class GameView {
   private updateWeather(dt: number): void {
     const { wet, rain, thunder } = WEATHERS[this.weather];
     this.soaking.wet.value = wet;
+    wetness.value = wet;
     this.soaking.falling.value = rain;
     this.soaking.time.value = this.time;
     this.rain.update(this.camera.position, this.time, dt, this.land);

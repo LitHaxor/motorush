@@ -7,8 +7,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { makeContactShadowTexture, makeGlowTexture } from './textures';
-import { finish, part, type Body } from './bodywork';
+import { makeContactShadowTexture } from './textures';
+import { finish, glazing, part, type Body } from './bodywork';
 import { FRONT_AXLE, HEADSTOCK, RAKE, REAR_AXLE, SEAT } from './fit';
 import type { RacerKind } from '../sim/types';
 import type { BikeRig } from './bikemesh';
@@ -22,11 +22,11 @@ const TAIL_LAMP = new THREE.Vector3(0, 0.845, 1.1);
 const TRAVEL = 0.06;
 const NOSE_DOWN = TRAVEL / (REAR_AXLE.z - FRONT_AXLE.z);
 
-const POLICE_WHITE = 0xeef1f4;
+const POLICE_WHITE = 0xcfd2d4;
 
 /** What every bike shares that is not in the file. Made once, on the first bike. */
 interface Shared {
-  glow: THREE.Texture;
+  glass: THREE.Material;
   shadow: THREE.MeshBasicMaterial;
   shadowGeo: THREE.BufferGeometry;
   lampGeo: THREE.BufferGeometry;
@@ -35,7 +35,7 @@ interface Shared {
 }
 let shared: Shared | null = null;
 
-function makeShared(): Shared {
+function makeShared(model: Body): Shared {
   // One flat piece with a blob under each wheel.
   const blobs = [FRONT_AXLE.z, REAR_AXLE.z].map((z) => new THREE.PlaneGeometry(0.5, 1.05).rotateX(-Math.PI / 2).translate(0, 0.02, z));
   const shadowGeo = mergeGeometries(blobs);
@@ -50,7 +50,7 @@ function makeShared(): Shared {
   const cases = mergeGeometries(pieces);
   for (const p of pieces) p.dispose();
   return {
-    glow: makeGlowTexture({ color: '255,240,210' }),
+    glass: glazing(part(model, 'glass').material as THREE.MeshStandardMaterial),
     shadow: new THREE.MeshBasicMaterial({ map: makeContactShadowTexture(), transparent: true, depthWrite: false, opacity: 0.85 }),
     shadowGeo,
     lampGeo: new RoundedBoxGeometry(0.15, 0.07, 0.12, 2, 0.025),
@@ -80,7 +80,7 @@ function caseTexture(): THREE.CanvasTexture {
 
 export function disposeBikeModelExtras(): void {
   if (!shared) return;
-  shared.glow.dispose();
+  shared.glass.dispose();
   shared.shadow.map?.dispose();
   shared.shadow.dispose();
   shared.shadowGeo.dispose();
@@ -92,21 +92,27 @@ export function disposeBikeModelExtras(): void {
 }
 
 export function createBikeFromModel(model: Body, colour: number, kind: RacerKind): BikeRig {
-  const kit = (shared ??= makeShared());
+  const kit = (shared ??= makeShared(model));
   const isCop = kind === 'cop';
   const root = new THREE.Group();
   const chassis = new THREE.Group();
   root.add(chassis);
 
-  const material = finish(model.material, { colour: isCop ? POLICE_WHITE : colour, kind: 'bike' });
+  const material = finish(model.material, {
+    colour: new THREE.Color(isCop ? POLICE_WHITE : colour), kind: 'bike',
+    dirt: isCop ? 0.5 : 1.1, axles: [FRONT_AXLE.z, REAR_AXLE.z, FRONT_AXLE.y],
+  });
   material.emissive.setHex(0xff1a14);
   material.emissiveIntensity = 0.3;
   const { head } = material.userData.finish;
-  head.value = 2.2;
+  head.value = 5;
+
+  // Wheels are measured from their own axles, so to them everywhere is near the road.
+  const wheels = finish(model.material, { colour: material.color, kind: 'bike', dirt: 0.32 });
 
   const piece = (name: string, mat: THREE.Material = material): THREE.Mesh => {
     const mesh = new THREE.Mesh(part(model, name).geometry, mat);
-    mesh.castShadow = mat === material;
+    mesh.castShadow = mat !== kit.glass;
     return mesh;
   };
 
@@ -119,11 +125,11 @@ export function createBikeFromModel(model: Body, colour: number, kind: RacerKind
   const frame = new THREE.Group();
   frame.position.copy(REAR_AXLE).negate();
   sprung.add(frame);
-  frame.add(piece('body'), piece('glass', part(model, 'glass').material as THREE.Material));
+  frame.add(piece('body'), piece('glass', kit.glass));
 
   const rearWheel = new THREE.Group();
   rearWheel.position.copy(REAR_AXLE);
-  rearWheel.add(piece('rear'));
+  rearWheel.add(piece('rear', wheels));
   chassis.add(rearWheel);
 
   // The steering head is laid back, so what the caller turns is a group that is
@@ -147,7 +153,7 @@ export function createBikeFromModel(model: Body, colour: number, kind: RacerKind
   forks.add(lower);
   const frontWheel = new THREE.Group();
   frontWheel.position.copy(FRONT_AXLE);
-  frontWheel.add(piece('front'));
+  frontWheel.add(piece('front', wheels));
   lower.add(frontWheel);
 
   const seatOffset = SEAT.clone();
@@ -163,15 +169,14 @@ export function createBikeFromModel(model: Body, colour: number, kind: RacerKind
   }
   setDive(0);
 
-  const headlight = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: kit.glow, color: 0xffeccc, transparent: true, opacity: 0.4,
-    depthWrite: false, blending: THREE.AdditiveBlending,
-  }));
-  headlight.scale.set(0.42, 0.42, 1);
-  headlight.position.copy(HEADLAMP).z -= 0.06;
+  // The lenses are lit and the beam is light standing in the air (lights.ts), so
+  // the glow the built bike needs is here only to be asked for.
+  const headlight = new THREE.Sprite(new THREE.SpriteMaterial({ depthWrite: false }));
+  headlight.position.copy(HEADLAMP);
+  headlight.visible = false;
   chassis.add(headlight);
 
-  const own: { dispose(): void }[] = [material, headlight.material];
+  const own: { dispose(): void }[] = [material, wheels, headlight.material];
   let lightBar: THREE.Group | null = null;
   if (isCop) {
     const cases = new THREE.Mesh(kit.cases, kit.casesMat);

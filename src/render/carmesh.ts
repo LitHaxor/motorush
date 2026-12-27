@@ -58,7 +58,7 @@ const getGlow = (): THREE.Texture => (glowTex ??= makeGlowTexture({ color: '255,
  * so oncoming cars just get rotated 180 degrees.
  */
 export function createCarMesh(type: CarType, color: number, model?: Body): CarRig {
-  if (model) return createCarFromModel(model, type, color, getGlow());
+  if (model) return createCarFromModel(model, type, color);
   const root = new THREE.Group();
   root.name = `car-${type.key}`;
   const { length, width, height } = type;

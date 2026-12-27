@@ -3,14 +3,31 @@
 import * as THREE from 'three';
 import { finish, part, type Body } from './bodywork';
 import { BODY_BONES, PLACES, solveBody } from './riderbody';
-import { J } from './joints';
-import type { Skeleton } from './joints';
+import { J, type Skeleton } from './joints';
 import type { RiderRig } from './rider';
 
 const POLICE_NAVY = 0x24324f;
-const POLICE_WHITE = 0xf2f4f7;
+const POLICE_WHITE = 0xcfd2d4;
 
 let clubGeo: THREE.BufferGeometry | null = null;
+let policeSuit: THREE.Texture | null = null;
+
+/** The suit with POLICE on the back. Fetched when there is first somebody to wear it. */
+function wearPoliceSuit(material: THREE.MeshStandardMaterial): void {
+  if (policeSuit) {
+    material.map = policeSuit;
+    return;
+  }
+  new THREE.TextureLoader().load('/models/people/police_suit.webp', (suit) => {
+    // Unwrapped the way the model is, which is the other way up from three's own.
+    suit.flipY = false;
+    suit.colorSpace = THREE.SRGBColorSpace;
+    suit.anisotropy = 8;
+    policeSuit?.dispose();
+    policeSuit = suit;
+    material.map = suit;
+  });
+}
 
 /** A bat: thin at the grip, thick at the end, and held near the bottom. */
 function club(): THREE.BufferGeometry {
@@ -23,6 +40,8 @@ function club(): THREE.BufferGeometry {
 export function disposeRiderExtras(): void {
   clubGeo?.dispose();
   clubGeo = null;
+  policeSuit?.dispose();
+  policeSuit = null;
 }
 
 export function createRiderFromModel(model: Body, colour: number, kind: string, skeleton: Skeleton): RiderRig {
@@ -31,8 +50,11 @@ export function createRiderFromModel(model: Body, colour: number, kind: string, 
   const isCop = kind === 'cop';
   const source = part(model, 'rider') as THREE.SkinnedMesh;
   const material = finish(model.material, {
-    colour: isCop ? POLICE_NAVY : colour, helmet: isCop ? POLICE_WHITE : colour, kind: 'rider',
+    colour: new THREE.Color(isCop ? POLICE_NAVY : colour),
+    helmet: new THREE.Color(isCop ? POLICE_WHITE : colour),
+    kind: 'rider',
   });
+  if (isCop) wearPoliceSuit(material);
 
   // Bones that belong to this rider alone, all of them straight off the root.
   // Their matrices are written whole every frame, so three is told not to.

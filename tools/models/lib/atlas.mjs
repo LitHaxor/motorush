@@ -53,10 +53,11 @@ export function place(sizes, width, height = width) {
  * `sizes` gives each material its tile, in pixels; anything without pictures of
  * its own gets a swatch. `paint(material, colour, rough, metal)` answers how
  * much of a pixel is paint, 0 to 1. `edit(material, tile)` can draw on a tile
- * before it goes in. People have hair, which needs `alpha`, and no metal or paint,
+ * before it goes in, and `wear(pictures)` on the whole sheet once every part knows
+ * where on it to look. People have hair, which needs `alpha`, and no metal or paint,
  * so nothing to say in `orm`.
  */
-export async function bake(doc, parts, { width, height = width, sizes, paint = () => 0, edit, ao = 0.85, alpha = false, orm: withOrm = true, normalScale = 1 }) {
+export async function bake(doc, parts, { width, height = width, sizes, paint = () => 0, edit, ao = 0.85, alpha = false, orm: withOrm = true, normalScale = 1, wear }) {
   const depth = alpha ? 4 : 3;
   const used = new Set(parts.map((p) => p.mat));
   const mats = doc.getRoot().listMaterials().filter((m) => used.has(m.getName()));
@@ -139,6 +140,8 @@ export async function bake(doc, parts, { width, height = width, sizes, paint = (
     }
   }
   if (spilled) console.log(`  ${spilled} corners fell outside their picture`);
+
+  await wear?.({ base, orm, normal, width, height, slots });
 
   const webp = (data, channels = 3) => sharp(data, { raw: { width, height, channels } });
   const how = { quality: 90, smartSubsample: true, effort: 6 };

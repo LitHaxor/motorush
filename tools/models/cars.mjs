@@ -70,14 +70,15 @@ export const CARS = {
   },
   truck: {
     file: '3be03b6a43aa41898c9ca806b8787052', by, box: BOX.truck, triangles: 8500,
-    paint: 'BODY', wheels: /^wheel_/, glass: /^GLASS_/,
+    // The lenses go, so that what they are in front of can be seen.
+    paint: 'BODY', wheels: /^wheel_/, drop: /LIGHTS_GLASS/, glass: /^GLASS_/,
     lamps: (p, front) => (/^LIGHT/.test(p.mat) ? (front ? HEAD : TAIL) : 0),
     // A cab in some colour with a white box behind it, and the box made longer.
     recolour: (p, b) => (p.mat === 'BODY' && b.min.z > -2.6 ? 'BOX' : p.mat),
     stretch: [-1.1, 1.1],
     // Scratches that repeat every hand's breadth, on parts nobody gets close to.
     plain: /PLASTIC|METALL/,
-    sizes: { BOTTOM: 512, material: 512, PLASTIC: 32, METALL: 32, TIRE: 256, LIGHT: 256, LIGHTS_GLASS: 256 },
+    sizes: { BOTTOM: 512, material: 512, PLASTIC: 32, METALL: 32, TIRE: 256, LIGHT: 512 },
   },
   bus: {
     file: '21262813724e401b88333d381c4626f7', by: 'Jan Blaha', box: BOX.bus, triangles: 8000,
@@ -219,6 +220,8 @@ async function one(from, to, name, car) {
     for (const p of parts) for (let i = 2; i < p.mesh.pos.length; i += 3) p.mesh.pos[i] = slide(p.mesh.pos[i]);
   }
   for (const p of parts) tag(p.mesh, '_AXLE', [0, 0]);
+  /** Where the front and back wheels are along the car, and their radius. */
+  const axles = [0, 0, 0];
   for (const list of corners.values()) {
     const joined = merge(list.map((p) => ({ ...p.mesh, extra: {} })));
     const { centre, axis } = axleOf(joined);
@@ -227,6 +230,8 @@ async function one(from, to, name, car) {
     at.z = slide(at.z);
     const b = bounds(transform({ ...joined, pos: joined.pos.slice(), nor: joined.nor.slice() }, new THREE.Matrix4().makeTranslation(-centre.x, -centre.y, -centre.z).premultiply(upright)));
     const radius = Math.max(b.max.y, b.max.z) * size;
+    axles[at.z < 0 ? 0 : 1] = +at.z.toFixed(3);
+    axles[2] = +radius.toFixed(3);
     // Turned wheels stick out through the arches once they are straightened.
     const reach = car.box.width / 2 - b.max.x * size * broad;
     at.x = Math.sign(at.x) * Math.min(Math.abs(at.x), reach);
@@ -304,9 +309,12 @@ async function one(from, to, name, car) {
         }
       }
       if (name === 'bus' && mat === 'bake_outside') await repaintBus(tile);
-      if (mat === car.paint && !car.painted) { tile.rough = 0.2; tile.metal = 0; }
+      // Any shinier and the sun is a searchlight in every wing.
+      if (mat === car.paint && !car.painted) { tile.rough = 0.32; tile.metal = 0; }
+      if (mat === car.paint && car.painted && tile.mr) for (let i = 1; i < tile.mr.length; i += 3) tile.mr[i] = Math.max(tile.mr[i], 82);
+      if (name === 'bus') tile.rough = Math.max(tile.rough, 0.4);
       // Glossy black trim reads as wet; nothing under a car is polished.
-      if (/BOTTOM|bottom|VOID|void|INTERIOR|PLASTIC/.test(mat)) tile.rough = Math.max(tile.rough, 0.55);
+      if (/BOTTOM|bottom|VOID|void|INTERIOR|PLASTIC/.test(mat)) tile.rough = Math.max(tile.rough, 0.72);
       if (/TIRE|tier/.test(mat)) tile.rough = 0.9;
       // A lens is seen lit from behind, not as a mirror for the sun.
       if (/ight|LIGHT/.test(mat)) { tile.rough = Math.max(tile.rough, 0.35); tile.metal = 0; }
@@ -344,7 +352,7 @@ async function one(from, to, name, car) {
   }).filter(Boolean);
   all = bounds(body);
   const s = all.getSize(new THREE.Vector3());
-  const bytes = await save(out, `${to}/traffic/${name}.glb`, { head: places(HEAD), tail: places(TAIL) });
+  const bytes = await save(out, `${to}/traffic/${name}.glb`, { head: places(HEAD), tail: places(TAIL), axles });
   console.log(`  ${name.padEnd(12)} ${opaque.idx.length / 3} -> ${count && kept.idx.length / 3} seen -> ${body.idx.length / 3}, ${s.toArray().map((x) => x.toFixed(2)).join(' x ')} m (body x${broad.toFixed(2)}), ${bytes}, lamps ${JSON.stringify(places(HEAD))} ${JSON.stringify(places(TAIL))}`);
 }
 

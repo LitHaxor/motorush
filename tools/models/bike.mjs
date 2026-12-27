@@ -10,7 +10,8 @@
 //   front, rear  the wheels, each about its own axle
 import * as THREE from 'three';
 import { bounds, filter, io, merge, readParts, simplify, sortPieces, tag, transform, visible, weld } from './lib/mesh.mjs';
-import { bake, plate } from './lib/atlas.mjs';
+import { bake, plate, toSrgb } from './lib/atlas.mjs';
+import { bump, cloudy, engrave, lines, noise, ramp, survey } from './lib/survey.mjs';
 import { addMesh, save, start } from './lib/write.mjs';
 
 const FILE = '693e83d86e1e4e5b95e4314dbdd95d40.glb';
@@ -67,8 +68,8 @@ export async function build(from, to) {
       if (name === 'Shiny_props' || name === 'Engine1') {
         // Mirror-bright metal turns the sun into a searchlight. Used metal does not.
         for (let i = 0; i < tile.mr.length; i += 3) {
-          tile.mr[i + 1] = Math.max(tile.mr[i + 1], 118);
-          if (tile.mr[i + 2] > 128) for (let k = 0; k < 3; k++) tile.base[i + k] = Math.round(tile.base[i + k] * 0.72);
+          tile.mr[i + 1] = Math.max(tile.mr[i + 1], name === 'Engine1' ? 150 : 118);
+          if (tile.mr[i + 2] > 128) for (let k = 0; k < 3; k++) tile.base[i + k] = Math.round(tile.base[i + k] * (name === 'Engine1' ? 0.62 : 0.72));
         }
       }
       if (name === 'Shiny_props') {
@@ -83,6 +84,10 @@ export async function build(from, to) {
           }
         }
       }
+    },
+    wear(pictures) {
+      const whole = merge(parts.map((p) => ({ ...p.mesh, pos: p.mesh.pos.slice(), nor: p.mesh.nor.slice(), extra: {} })));
+      age(pictures, transform(whole, fit));
     },
   });
 
@@ -182,6 +187,87 @@ export async function build(from, to) {
     return x > 0.25 && y < barTop && y > barLow;
   }));
   console.log('  grip', r(grip.min), '|', r(grip.max));
+}
+
+/** What each material is really like, and what the road has done to it. */
+function age({ base, orm, normal, width, height, slots }, mesh) {
+  const place = survey(mesh, width, height);
+  const heights = new Float32Array(width * height);
+  const put = (d, r, g, b, rough, metal) => {
+    base.set([toSrgb(r), toSrgb(g), toSrgb(b)], d * 3);
+    orm[d * 3 + 1] = Math.round(255 * rough);
+    orm[d * 3 + 2] = Math.round(255 * metal);
+  };
+  for (const [name, { x: left, y: top, size }] of Object.entries(slots)) {
+    for (let v = top; v < top + size; v++) {
+      for (let u = left; u < left + size; u++) {
+        const d = v * width + u;
+        if (!place.set[d]) continue;
+        const [x, y, z] = place.at.subarray(d * 3, d * 3 + 3);
+        const [, ny] = place.facing.subarray(d * 3, d * 3 + 3);
+        const ax = Math.abs(x);
+        // The original's shading, which is worth keeping whatever else goes.
+        const shade = Math.min(1, base[d * 3] / 255 + 0.35);
+        const cloud = cloudy(x * 14, y * 14, z * 14);
+        if (name === 'Shiny_props' && ax > 0.03 && y < 0.62 && z > -0.02 && z < 0.95) {
+          pipe(put, d, x, y, z, cloud);
+        } else if (name === 'Shiny_props' && orm[d * 3 + 2] < 200 && base[d * 3] < 130 && base[d * 3 + 2] > base[d * 3]) {
+          const g = 0.03 * shade * (0.8 + 0.4 * cloud);
+          put(d, g, g, g * 1.03, 0.68, 0);
+        } else if (name === 'Wheels') {
+          // Rubber is grey, not black, and paler where it meets the road.
+          const tread = ax < 0.035 ? 0.012 : 0;
+          const g = (0.03 + tread) * (0.75 + 0.5 * cloud);
+          put(d, g * 1.03, g, g * 0.96, 0.94, 0);
+        } else if (name === 'Black_props') {
+          const disc = ax > 0.0145 && ax < 0.024 && [-0.769, 0.768].some((a) => { const r = Math.hypot(z - a, y - 0.302); return r > 0.05 && r < 0.104; });
+          if (disc) put(d, 0.36, 0.35, 0.34, 0.36 + 0.12 * noise(x * 40, y * 300, z * 300), 1);
+          else if (orm[d * 3 + 2] < 128) { const g = 0.022 * shade * (0.8 + 0.5 * cloud); put(d, g, g, g * 1.04, 0.62, 0.1); }
+        } else if (name === 'Main') {
+          const seat = y > 0.79 && y < 1 && z > 0.03 && z < 0.63 && ny > 0.1;
+          if (seat) {
+            const g = 0.024 * shade * (0.8 + 0.5 * cloud);
+            put(d, g * 1.04, g, g * 0.95, 0.88, 0);
+            // Stitched across, where the rider ends and the pillion begins, and piped down each side.
+            const seam = Math.max(...[0.43, 0.5, 0.57].map((s) => bump(z, s, 0.0035)));
+            heights[d] = -seam * 0.002 + 0.0012 * lines(x * 30, y * 30, z * 9, 6);
+          } else {
+            const g = 0.032 * shade * (0.85 + 0.3 * cloud);
+            put(d, g, g, g * 1.03, 0.7, 0);
+            heights[d] = 0;
+          }
+        } else if (name === 'Engine1') {
+          // Cast metal with oil baked into the corners of it.
+          const oil = ramp(cloudy(x * 70, y * 70, z * 70), 0.4, 0.8) * 0.22 + (1 - shade) * 1.6;
+          const k = Math.min(1, Math.max(0, oil));
+          const m = 0.25 * (0.85 + 0.25 * cloud) * shade;
+          put(d, m * (1 - k) + 0.035 * k, m * (1 - k) * 0.98 + 0.026 * k, m * (1 - k) * 0.95 + 0.018 * k, 0.58 + 0.25 * k, 0.9 - 0.6 * k);
+        } else if (name === 'Main2' && orm[d * 3] > 128) {
+          // Under the lacquer the colour itself is not shiny, or quite even.
+          for (let k = 0; k < 3; k++) base[d * 3 + k] = Math.round(base[d * 3 + k] * (0.9 + 0.12 * cloud));
+          orm[d * 3 + 1] = Math.round(255 * (0.44 + 0.1 * cloud));
+          orm[d * 3 + 2] = Math.round(255 * 0.12);
+        }
+      }
+    }
+  }
+  engrave(normal, heights, place, width, height);
+}
+
+/** The exhaust, which is brushed along its length and coloured by how hot it gets. */
+function pipe(put, d, x, y, z, cloud) {
+  const HEAT = [[0, 0.26, 0.2, 0.17], [0.1, 0.24, 0.2, 0.27], [0.19, 0.2, 0.21, 0.36], [0.27, 0.33, 0.22, 0.3], [0.35, 0.44, 0.3, 0.15], [0.46, 0.42, 0.38, 0.32], [0.6, 0.4, 0.385, 0.365]];
+  const at = Math.min(0.599, Math.max(0, z + (cloud - 0.5) * 0.09));
+  const i = HEAT.findIndex(([s]) => s > at);
+  const t = (at - HEAT[i - 1][0]) / (HEAT[i][0] - HEAT[i - 1][0]);
+  // Along the pipe, which climbs once it is past the footpegs.
+  const climb = z > 0.42 ? 0.476 : 0;
+  const brushed = noise(x * 420, (y - (z - 0.42) * climb) * 420, z * 7);
+  const stain = ramp(cloudy(x * 22 + 5, y * 22, z * 8), 0.5, 0.75);
+  const soot = ramp(z, 0.845, 0.872);
+  const k = (0.78 + 0.34 * brushed) * (1 - 0.4 * stain) * (1 - 0.85 * soot);
+  const [r, g, b] = [1, 2, 3].map((c) => (HEAT[i - 1][c] * (1 - t) + HEAT[i][c] * t) * k);
+  put(d, r, g, b, Math.min(0.9, 0.36 + 0.16 * brushed + 0.25 * stain + 0.4 * soot), 1 - 0.7 * soot);
 }
 
 /** Where the footpegs go, in finished metres. */

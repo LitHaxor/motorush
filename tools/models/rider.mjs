@@ -4,21 +4,18 @@
 // Riding needs fists round a pair of grips, leathers with some thickness to
 // them, boots, and a colour that can change, so all of that is done here once:
 // the fingers are closed and folded into the hand bone, the body is filled out,
-// and a suit is painted on by where each point of the picture sits on the body.
+// and suit.mjs paints on something to wear.
 import { writeFileSync } from 'node:fs';
 import * as THREE from 'three';
-import sharp from 'sharp';
 import { io, simplify, weld } from './lib/mesh.mjs';
 import { addSkin, bend, jointAt, readSkinned, reduce, rig, settle } from './lib/skin.mjs';
 import { addMesh, save, start } from './lib/write.mjs';
-import { toSrgb } from './lib/atlas.mjs';
+import { bump, ramp } from './lib/survey.mjs';
+import { dress } from './suit.mjs';
 
 const FILE = 'c64ba6f76a804c7f99563bfcef225f06.glb';
 /** Boot soles to the top of the helmet, metres. */
 const HEIGHT = 1.8;
-const SIZE = 1024;
-/** Painted at twice that and shrunk, so a stripe has a clean edge. */
-const DRAWN = SIZE * 2;
 
 export const BONES = [
   'pelvis', 'spine', 'chest', 'neck', 'head',
@@ -59,9 +56,6 @@ function grip(bones, side) {
   bend(bones, `Bip001 ${side} Finger0`, hinge, 0.45);
   bend(bones, `Bip001 ${side} Finger01`, hinge, 0.55);
 }
-
-const bump = (x, at, width) => Math.exp(-(((x - at) / width) ** 2));
-const ramp = (x, a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /** Half the width a rider in leathers is at each height, metres. */
 const BUILD = [[0.86, 0.186], [0.95, 0.186], [1.05, 0.176], [1.15, 0.165], [1.25, 0.172], [1.36, 0.19], [1.42, 0.2]];
@@ -152,7 +146,10 @@ export async function build(from, to) {
   for (let i = 0; i < helmet.length; i++) helmet[i] = share(i, (b) => b === 'head') > 0.6 && pos[i * 3 + 1] > 1.42 ? 1 : 0;
   mesh.extra._HELMET = { size: 1, array: helmet };
 
-  const suit = await dress(doc.getRoot().listMaterials()[0], mesh, share);
+  const cloth = doc.getRoot().listMaterials()[0];
+  const suit = await dress(cloth, mesh, 'MOTORUSH');
+  // The same suit with another word on the back, for whoever is chasing you.
+  writeFileSync(`${to}/people/police_suit.webp`, (await dress(cloth, mesh, 'POLICE')).base);
   const body = simplify(weld(mesh), 12000, 0.004).mesh;
 
   const shell = [new THREE.Vector3(9, 9, 9), new THREE.Vector3(-9, -9, -9)];
@@ -167,130 +164,4 @@ export async function build(from, to) {
   // The game poses a rider from these whether or not the model has loaded.
   const lines = Object.entries(places).map(([k, p]) => `  ${JSON.stringify(k)}: ${JSON.stringify(p)}`);
   writeFileSync(new URL('../../src/render/riderbody.json', import.meta.url), `{\n${lines.join(',\n')}\n}\n`);
-}
-
-/** What the picture knows about each of its pixels: where that is on the body. */
-function whereabouts(mesh, size) {
-  const at = new Float32Array(size * size * 3);
-  const facing = new Float32Array(size * size * 3);
-  const head = new Uint8Array(size * size);
-  const set = new Uint8Array(size * size);
-  const { pos, nor, uv, idx } = mesh;
-  for (let t = 0; t < idx.length; t += 3) {
-    const tri = [idx[t], idx[t + 1], idx[t + 2]];
-    const p = tri.map((i) => [uv[i * 2] * size, uv[i * 2 + 1] * size]);
-    const area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
-    if (Math.abs(area) < 1e-9) continue;
-    const range = (k) => [Math.max(0, Math.floor(Math.min(p[0][k], p[1][k], p[2][k])) - 1), Math.min(size - 1, Math.ceil(Math.max(p[0][k], p[1][k], p[2][k])) + 1)];
-    const [x0, x1] = range(0);
-    const [y0, y1] = range(1);
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const [px, py] = [x + 0.5, y + 0.5];
-        const b = ((px - p[0][0]) * (p[2][1] - p[0][1]) - (py - p[0][1]) * (p[2][0] - p[0][0])) / area;
-        const c = ((p[1][0] - p[0][0]) * (py - p[0][1]) - (p[1][1] - p[0][1]) * (px - p[0][0])) / area;
-        const a = 1 - b - c;
-        const d = y * size + x;
-        const inside = Math.min(a, b, c) >= 0;
-        if (!inside && (set[d] || Math.min(a, b, c) < -0.5)) continue;
-        set[d] = inside ? 2 : 1;
-        for (let k = 0; k < 3; k++) {
-          at[d * 3 + k] = a * pos[tri[0] * 3 + k] + b * pos[tri[1] * 3 + k] + c * pos[tri[2] * 3 + k];
-          facing[d * 3 + k] = a * nor[tri[0] * 3 + k] + b * nor[tri[1] * 3 + k] + c * nor[tri[2] * 3 + k];
-        }
-        head[d] = mesh.extra._HELMET.array[tri[0]];
-      }
-    }
-  }
-  return { at, facing, head, set };
-}
-
-/** Lettering for the back, as a mask read by position. */
-async function lettering(text, width, height) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#000"/>
-    <text x="50%" y="${height * 0.8}" font-family="Helvetica,Arial" font-weight="900" font-style="italic" font-size="${height}" text-anchor="middle" fill="#fff" textLength="${width * 0.94}" lengthAdjust="spacingAndGlyphs">${text}</text></svg>`;
-  return sharp(Buffer.from(svg)).greyscale().raw().toBuffer();
-}
-
-/** Paint the suit. Answers with the same three pictures as everything else. */
-async function dress(material, mesh) {
-  const size = DRAWN;
-  const raw = async (t) => sharp(t.getImage()).removeAlpha().resize(size, size).raw().toBuffer();
-  const src = await raw(material.getBaseColorTexture());
-  // Which cloth is which, read off a blurred copy: the original is speckled.
-  const cloth = await sharp(material.getBaseColorTexture().getImage()).removeAlpha().resize(size, size).blur(5).raw().toBuffer();
-  const mr = await raw(material.getMetallicRoughnessTexture());
-  const occ = await raw(material.getOcclusionTexture());
-  const { at, facing, head, set } = whereabouts(mesh, size);
-  const [TW, TH] = [512, 72];
-  const words = await lettering('MOTORUSH', TW, TH);
-
-  const base = Buffer.alloc(size * size * 3);
-  const orm = Buffer.alloc(size * size * 3);
-  const PAINT = 0;
-  const BLACK = 1;
-  const WHITE = 2;
-  const VISOR = 3;
-  const BOOT = 4;
-  for (let i = 0; i < size * size; i++) {
-    const r = src[i * 3] / 255;
-    const [x, y, z] = at.subarray(i * 3, i * 3 + 3);
-    const [nx, , nz] = facing.subarray(i * 3, i * 3 + 3);
-    const ax = Math.abs(x);
-    const red = cloth[i * 3] > 100 && cloth[i * 3 + 1] < cloth[i * 3] * 0.42;
-    let what = red ? PAINT : BLACK;
-    if (set[i] && head[i]) {
-      if (!red) what = z < 0 && y > 1.58 ? VISOR : BLACK;
-      // A pair of stripes over the crown, and a dark band round the base.
-      else if (ax > 0.02 && ax < 0.036 && y > 1.7) what = WHITE;
-      else if (y < 1.585 && (z > -0.02 || y < 1.5)) what = BLACK;
-    } else if (set[i]) {
-      const arm = ax > 0.215 + Math.max(0, y - 1.3) * 0.2;
-      if (y < 0.33) what = y > 0.315 ? WHITE : BOOT;
-      else if (arm) {
-        // Past the elbow is glove and gauntlet; a band above it.
-        if (y < 1.115) what = BLACK;
-        else if (y < 1.14) what = WHITE;
-        else if (nx * Math.sign(x) > 0.55 && y > 1.3) what = BLACK;
-      } else if (y < 0.93) {
-        // Knee pads, and a stripe down the outside of the thigh.
-        const round = Math.abs(Math.atan2(z - 0.01, ax - 0.115));
-        what = PAINT;
-        if (y > 0.42 && y < 0.6 && nz < -0.35) what = BLACK;
-        else if (ax > 0.13 && round < 0.62 && y > 0.36) what = round > 0.45 ? WHITE : BLACK;
-      } else if (y > 1.205 && y < 1.39 && nz > 0.05) {
-        // Across the shoulder blades: a black yoke, edged in white, with the name on it.
-        what = BLACK;
-        if (y < 1.217) what = WHITE;
-        const u = (x + 0.135) / 0.27;
-        const w = (1.315 - y) / 0.05;
-        if (u > 0 && u < 1 && w > 0 && w < 1 && nz > 0.3
-          && words[Math.floor(w * TH) * TW + Math.floor(u * TW)] > 110) what = WHITE;
-      } else if (y >= 1.39 && nz > 0.05) {
-        what = BLACK;
-      } else {
-        what = nz <= 0.05 && y > 1.205 && y < 1.235 ? WHITE : PAINT;
-        // The open neck of the jumpsuit is a zipped collar on leathers.
-        if (!red && y > 1.33 && ax < 0.09) what = BLACK;
-        if (ax < 0.004 && nz < -0.2) what = BLACK;
-      }
-    }
-
-    const occlusion = 0.35 + 0.65 * occ[i * 3] / 255;
-    // The folds are painted into the original's red; keep them, drop the red.
-    const lum = Math.min(1.25, Math.max(0.35, (red ? (r / 0.76) ** 1.7 : 0.8))) * occlusion;
-    const grey = { [PAINT]: 0.8, [BLACK]: 0.022, [WHITE]: 0.78, [VISOR]: 0.008, [BOOT]: 0.016 }[what] * (what === VISOR ? 1 : lum);
-    const tone = toSrgb(grey);
-    base.fill(tone, i * 3, i * 3 + 3);
-    orm[i * 3] = what === PAINT ? 255 : 0;
-    const rough = mr[i * 3 + 1] / 255;
-    orm[i * 3 + 1] = Math.round(255 * (what === VISOR ? 0.05 : head[i] ? 0.16 : what === BOOT ? 0.38 : 0.36 + rough * 0.18));
-    orm[i * 3 + 2] = what === VISOR ? 60 : 0;
-  }
-  const out = (data) => sharp(data, { raw: { width: size, height: size, channels: 3 } }).resize(SIZE, SIZE).webp({ quality: 92, smartSubsample: true, effort: 6 }).toBuffer();
-  return {
-    base: await out(base),
-    orm: await out(orm),
-    normal: await sharp(material.getNormalTexture().getImage()).removeAlpha().resize(SIZE, SIZE).webp({ quality: 90, smartSubsample: true, effort: 6 }).toBuffer(),
-  };
 }

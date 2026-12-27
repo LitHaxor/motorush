@@ -15,6 +15,7 @@ interface Gltf {
   meshes: { name: string; primitives: { attributes: Record<string, number>; indices: number }[] }[];
   accessors: { min?: number[]; max?: number[]; count: number }[];
   materials: unknown[];
+  scenes: { extras: { head: number[][]; axles: number[] } }[];
   extensionsRequired?: string[];
 }
 
@@ -53,6 +54,19 @@ describe('traffic', () => {
       });
     }
   }
+
+  it('says where its lamps are, for the beams to come from', () => {
+    for (const name of new Set(Object.values(CAR_MODELS).flat())) {
+      const { head, axles } = read(`traffic/${name}.glb`).scenes[0].extras;
+      expect(head, name).toHaveLength(2);
+      const [left, right] = head;
+      expect(left[0]).toBeLessThan(-0.3);
+      expect(right[0]).toBeCloseTo(-left[0], 1);
+      // On the front of it, and in front of the front wheels.
+      for (const at of head) expect(at[2]).toBeLessThan(axles[0]);
+      expect(axles[1]).toBeGreaterThan(0);
+    }
+  });
 
   it('has a file for everything a car can turn out to be, and knows its lamps and axles', () => {
     for (const name of new Set(Object.values(CAR_MODELS).flat())) {
