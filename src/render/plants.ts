@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { makeNoise } from '../sim/noise';
 import type { Rng } from '../sim/types';
 import type { TreeSpecies } from './foliage';
+import { HASTY } from './download';
 import { loadParts, loadPicture } from './packing';
 import sizes from './plants.json';
 
@@ -53,21 +54,38 @@ export interface PlantPictures {
 
 export type PlantLibrary = Map<string, PlantPictures>;
 
+/** What a species can be, out of the plants there are pictures of. */
+export const variantsIn = (library: ReadonlyMap<string, unknown>, species: TreeSpecies): Variant[] =>
+  SPECIES[species].filter((v) => library.has(v.plant));
+
+/**
+ * Every plant that arrives. One that does not is left out, and others of its
+ * species stand where it would have; if that leaves a species with nothing, null,
+ * and the woods are drawn ones instead.
+ */
 export async function loadPlants(renderer: THREE.WebGLRenderer): Promise<PlantLibrary | null> {
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const names = new Set(Object.values(SPECIES).flat().map((v) => v.plant));
-  try {
-    return new Map(await Promise.all([...names].map(async (name): Promise<[string, PlantPictures]> => {
-      const [colour, [facing, outline]] = await Promise.all([
-        loadPicture(`/plants/${name}_c.webp`, 'colour', { anisotropy }),
-        loadParts(`/plants/${name}_n.webp`, ['pair', 'cutout'], { anisotropy }),
-      ]);
-      return [name, { colour, facing: facing!, outline: outline! }];
-    })));
-  } catch (err) {
-    console.warn('[motorush] photographed trees unavailable, using drawn ones', err);
-    return null;
-  }
+  const library: PlantLibrary = new Map();
+  await Promise.all([...names].map(async (name) => {
+    const [colour, parts] = await Promise.allSettled([
+      loadPicture(`/plants/${name}_c.webp`, 'colour', { anisotropy }, HASTY),
+      loadParts(`/plants/${name}_n.webp`, ['pair', 'cutout'], { anisotropy }, HASTY),
+    ]);
+    if (colour.status === 'fulfilled' && parts.status === 'fulfilled') {
+      const [facing, outline] = parts.value;
+      library.set(name, { colour: colour.value, facing: facing!, outline: outline! });
+      return;
+    }
+    console.warn(`[motorush] no ${name} in the woods today`, colour, parts);
+    if (colour.status === 'fulfilled') colour.value.dispose();
+    if (parts.status === 'fulfilled') for (const t of parts.value) t.dispose();
+  }));
+  const bare = (Object.keys(SPECIES) as TreeSpecies[]).filter((s) => !variantsIn(library, s).length);
+  if (!bare.length) return library;
+  console.warn(`[motorush] no photographs of any ${bare.join(' or ')}, so the trees are drawn ones`);
+  for (const pictures of library.values()) for (const t of Object.values(pictures) as THREE.Texture[]) t.dispose();
+  return null;
 }
 
 /** Has to match tools/bake/bake.html. */
@@ -271,8 +289,9 @@ export function plantTrees(
   library: PlantLibrary, spots: readonly PlantSpot[],
 ): { meshes: THREE.InstancedMesh[]; dispose(): void } {
   const byPlant = new Map<string, { spot: PlantSpot; variant: Variant }[]>();
+  const known = new Map((Object.keys(SPECIES) as TreeSpecies[]).map((s) => [s, variantsIn(library, s)]));
   for (const spot of spots) {
-    const variants = SPECIES[spot.species];
+    const variants = known.get(spot.species)!;
     const variant = variants[Math.min(variants.length - 1, Math.floor(spot.pick * variants.length))]!;
     const list = byPlant.get(variant.plant) ?? [];
     list.push({ spot, variant });

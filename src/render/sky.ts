@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import type { SkyPreset } from './palette';
+import { download, HASTY, openImage } from './download';
 
 const VERT = /* glsl */ `
   varying vec3 vDir;
@@ -96,11 +97,11 @@ export interface SkyHandle {
 export type SkyPhotos = Map<string, THREE.Texture>;
 
 export async function loadSkies(keys: readonly string[]): Promise<SkyPhotos> {
-  const loader = new THREE.TextureLoader();
   const photos: SkyPhotos = new Map();
   await Promise.all(keys.map(async (key) => {
     try {
-      const photo = await loader.loadAsync(`/sky/${key}.webp`);
+      const photo = new THREE.Texture(await openImage(await download(`/sky/${key}.webp`, HASTY)));
+      photo.needsUpdate = true;
       photo.colorSpace = THREE.NoColorSpace;
       photo.wrapS = THREE.RepeatWrapping;
       // No smaller copies: they would show a seam where the picture meets itself.

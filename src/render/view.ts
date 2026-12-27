@@ -38,7 +38,7 @@ import { GrassField } from './grass';
 import { installHeadlamps, sendShine } from './headlamps';
 import { buildRaceBanner } from './racebanner';
 import { LAMP_POWER, Lights } from './lights';
-import { installPacking } from './packing';
+import { installPacking, sendAhead } from './packing';
 import {
   Lightning, pickWeather, Rain, underWeather, WEATHERS, type Landing, type Soaking, type WeatherKind,
 } from './weather';
@@ -58,7 +58,7 @@ import {
 } from './assets';
 import { loadModels, type ModelLibrary } from './models';
 import {
-  buildTreeVariants, buildTurf, loadFoliageAtlas, type TreeVariant, type TurfKit,
+  buildTreeVariants, buildTurf, loadTreeLeaves, loadTurfLeaves, type TreeVariant, type TurfKit,
 } from './foliage';
 import { type NameTag, makeNameTag, updateNameTag } from './nametag';
 
@@ -311,14 +311,14 @@ export class GameView {
   ): Promise<GameView> {
     const view = new GameView(canvas, world, opts);
     const preset = view.preset;
-    // Ground textures and props load in parallel; both fall back gracefully.
+    // All side by side. Every one of them falls back to something, and none waits for ever.
     const props = loadModels();
-    const [textures, models, foliage, town, plants, skies, masonry] = await Promise.all([
+    const [textures, models, turfLeaves, town, [plants, treeLeaves], skies, masonry] = await Promise.all([
       loadGroundTextures(view.renderer, { grass: preset.grass, grassAccent: preset.grassAccent }),
       props,
-      loadFoliageAtlas(),
+      loadTurfLeaves(),
       loadTownKit(view.renderer, props),
-      loadPlants(view.renderer),
+      loadPlants(view.renderer).then(async (all) => [all, all ? null : await loadTreeLeaves()] as const),
       loadSkies([...SKY_PRESETS.map((s) => s.key), 'overcast', 'storm', 'mist']),
       loadMasonry(view.renderer),
     ]);
@@ -329,8 +329,8 @@ export class GameView {
     view.skies = skies;
     view.masonry = masonry;
     const foliageRng = makeRng(world.seed ^ 0x5eed);
-    view.treeVariants = buildTreeVariants(foliage, foliageRng);
-    view.turf = buildTurf(foliage, foliageRng);
+    if (treeLeaves) view.treeVariants = buildTreeVariants({ ...turfLeaves, ...treeLeaves }, foliageRng);
+    view.turf = buildTurf(turfLeaves, foliageRng);
     view.setupScene();
     view.buildWorld();
     (window as unknown as { __rbView?: GameView }).__rbView = view;
@@ -505,6 +505,7 @@ export class GameView {
     this.post.prepare(this.scene, this.camera);
     this.water?.prepare(this.renderer, this.scene, this.camera);
     this.features?.prepare(this.renderer);
+    sendAhead(this.renderer, this.scene);
     // Twice, because three draws the shadows before it has counted the lights. A
     // scene's first frame compiles every shadow as if there were no lamps in it,
     // and the second compiles them all again: the player's first, if not ours.
@@ -521,11 +522,15 @@ export class GameView {
     const weather = pickWeather(world.seed);
     const nextPreset = underWeather(pickSky(world.seed), weather);
     if (nextPreset.key !== this.preset.key || weather !== this.weather) {
+      const before = this.preset.photo.key;
       this.weather = weather;
       this.preset = nextPreset;
       this.scene.remove(this.sky.mesh);
       this.sky.dispose();
       this.sky = createSky(this.preset, this.skies.get(this.preset.photo.key) ?? null);
+      // Off the card, not out of the game: it goes back when it is next that hour.
+      // One of these is the size of ten of the packed pictures.
+      if (before !== this.preset.photo.key) this.skies.get(before)?.dispose();
       this.scene.add(this.sky.mesh);
       this.lightFromSky();
       (this.scene.fog as THREE.FogExp2).color.set(this.preset.fog);

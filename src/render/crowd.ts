@@ -15,6 +15,7 @@ import { clamp, damp } from '../sim/mathx';
 import type { Pedestrian } from '../sim/pedestrians';
 import type { Track } from '../sim/track';
 import { loadBody, loadPacked, type Body } from './bodywork';
+import { HASTY } from './download';
 
 /** Who there is, and who is dressed to wave a flag. */
 const FACES = [
@@ -92,7 +93,7 @@ export async function loadCrowd(): Promise<CrowdKit | null> {
   const people = new Map<string, Person>();
   await Promise.all(names.map(async (name) => {
     try {
-      people.set(name, embody(await loadBody(`/models/people/${name}.glb`), moves));
+      people.set(name, embody(await loadBody(`/models/people/${name}.glb`, HASTY), moves));
     } catch (err) {
       console.warn(`[motorush] ${name} did not turn up`, err);
     }

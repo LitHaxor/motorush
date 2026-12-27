@@ -2,13 +2,26 @@ import { existsSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { makeRng } from '../../src/sim/mathx';
-import { cardMaterials, forest, PLANTS, SPECIES } from '../../src/render/plants';
+import { cardMaterials, forest, PLANTS, SPECIES, variantsIn } from '../../src/render/plants';
 
 describe('photographed plants', () => {
   it('are all there, with the size of each on record', () => {
     for (const name of new Set(Object.values(SPECIES).flat().map((v) => v.plant))) {
       expect(PLANTS[name], name).toBeGreaterThan(0.2);
       for (const kind of ['c', 'n']) expect(existsSync(`public/plants/${name}_${kind}.webp`), name).toBe(true);
+    }
+  });
+
+  it('stand in for one another when a picture does not arrive', () => {
+    const all = new Map(Object.keys(PLANTS).map((name) => [name, true]));
+    expect(variantsIn(all, 'conifer')).toEqual(SPECIES.conifer);
+    for (const lost of all.keys()) {
+      const rest = new Map([...all].filter(([name]) => name !== lost));
+      for (const species of Object.keys(SPECIES) as (keyof typeof SPECIES)[]) {
+        const left = variantsIn(rest, species);
+        expect(left.length, `${species} without ${lost}`).toBeGreaterThan(0);
+        expect(left.some((v) => v.plant === lost)).toBe(false);
+      }
     }
   });
 

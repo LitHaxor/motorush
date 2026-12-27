@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { download, openImage, PATIENT } from './download';
 import { COMPARE, EVERYWHERE, PACK, SPOT_LEVELS, SPOTS } from './packshaders';
 
 /**
@@ -458,12 +459,14 @@ class Press {
 
 // ------------------------------------------------------------------- loading
 
+let card: THREE.WebGLRenderer | null = null;
 let press: Press | null = null;
 
 /** Has to happen before the first picture is loaded, or material compiled. */
 export function installPacking(renderer: THREE.WebGLRenderer): void {
   if (!THREE.ShaderChunk.common.includes('directionAt')) THREE.ShaderChunk.common += DIRECTION_AT;
   THREE.ShaderChunk.normal_fragment_maps = reading(THREE.ShaderChunk.normal_fragment_maps);
+  card = renderer;
   try {
     press = new Press(renderer);
   } catch (err) {
@@ -500,33 +503,38 @@ const fromBitmap = (bitmap: ImageBitmap, kinds: readonly Kind[]): Source => ({
   close: (gl, texture) => gl.deleteTexture(texture),
 });
 
-const plain = (texture: THREE.Texture, kind: Kind, settings: Settings): THREE.Texture => {
+/** Held in full, but put on the card now rather than when it first comes into view. */
+async function whole(file: Blob, kind: Kind, settings: Settings): Promise<THREE.Texture> {
+  const texture = new THREE.Texture(await openImage(file));
   Object.assign(texture, settings);
   texture.colorSpace = kind === 'colour' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  card?.initTexture(texture);
   return texture;
-};
+}
 
 /**
  * Load one picture for more than one use. Packed, each part is a texture of its
  * own; held in full, they are all the one texture, so ask which you were given.
  */
-export async function loadParts(url: string, kinds: readonly Kind[], settings: Settings = {}): Promise<THREE.Texture[]> {
+export async function loadParts(
+  url: string, kinds: readonly Kind[], settings: Settings = {}, patience = PATIENT,
+): Promise<THREE.Texture[]> {
   const named = { name: url.slice(url.lastIndexOf('/') + 1), ...settings };
-  if (press?.open) {
-    const got = await fetch(url).catch(() => null);
-    if (got?.ok) {
-      const file = await got.blob();
-      const packed = await press.pack(kinds, named, async () => fromBitmap(await decode(file, settings.flipY ?? true), kinds));
-      if (packed) return packed;
-    }
-  }
-  const whole = plain(await new THREE.TextureLoader().loadAsync(url), kinds[0]!, named);
-  return kinds.map(() => whole);
+  const file = await download(url, patience);
+  const packed = press?.open
+    && await press.pack(kinds, named, async () => fromBitmap(await decode(file, settings.flipY ?? true), kinds));
+  if (packed) return packed;
+  const one = await whole(file, kinds[0]!, named);
+  return kinds.map(() => one);
 }
 
-/** Load a picture, and hold it packed if the card can. Fails only if there is no such picture. */
-export async function loadPicture(url: string, kind: Kind, settings: Settings = {}): Promise<THREE.Texture> {
-  return (await loadParts(url, [kind], settings))[0]!;
+/**
+ * Load a picture, and hold it packed if the card can. Fails if there is no such
+ * picture, or it is too long coming; what then is for the caller to say.
+ */
+export async function loadPicture(url: string, kind: Kind, settings: Settings = {}, patience = PATIENT): Promise<THREE.Texture> {
+  return (await loadParts(url, [kind], settings, patience))[0]!;
 }
 
 // -------------------------------------------------------- pictures in models
@@ -589,4 +597,29 @@ export async function packLayers(texture: THREE.DataArrayTexture, kind: Kind): P
   if (!packed) return texture;
   texture.dispose();
   return packed[0]!;
+}
+
+// --------------------------------------------------------------- being ready
+
+/**
+ * Put every picture a scene is drawn with on the card now. Left to itself each
+ * one goes when something wearing it first comes into view, and that is in the
+ * middle of a race.
+ */
+export function sendAhead(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+  const pictures = new Set<THREE.Texture>();
+  const look = (value: unknown): void => {
+    if (value instanceof THREE.Texture && !value.isRenderTargetTexture && value.version > 0) pictures.add(value);
+  };
+  scene.traverse((o) => {
+    const { material, customDepthMaterial } = o as THREE.Mesh;
+    for (const m of [material, customDepthMaterial].flat()) {
+      if (!m) continue;
+      Object.values(m).forEach(look);
+      // And those a shader of ours was given, which three only knows about once it is compiled.
+      const { uniforms = {} } = renderer.properties.get(m) as { uniforms?: Record<string, THREE.IUniform> };
+      for (const { value } of Object.values(uniforms)) for (const v of [value].flat()) look(v);
+    }
+  });
+  for (const t of pictures) renderer.initTexture(t);
 }

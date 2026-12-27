@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadBody, loadDetail, type Body } from './bodywork';
+import { download, HASTY } from './download';
 import { bikeHerd } from './bikemodel';
 import { CAR_MODELS, carHerd } from './carmodel';
 import { type BikeHerd, Fleet, type Herd, RiderHerd } from './fleet';
@@ -82,28 +83,20 @@ function flatten(root: THREE.Object3D, name: string): LoadedModel {
   return { name, parts, box, size, scene: root as THREE.Group };
 }
 
-function load(loader: GLTFLoader, url: string, name: string): Promise<LoadedModel> {
-  return new Promise((resolve, reject) => {
-    loader.load(
-      url,
-      (gltf) => {
-        const model = flatten(gltf.scene, name);
-        for (const p of model.parts) {
-          const mat = p.material as THREE.MeshStandardMaterial;
-          // Kenney kits ship unlit-ish materials; nudge them toward the game's
-          // lighting so they sit in the scene properly.
-          if (mat.isMeshStandardMaterial) {
-            mat.roughness = Math.min(1, (mat.roughness ?? 1) * 0.9 + 0.25);
-            mat.metalness = Math.min(mat.metalness ?? 0, 0.15);
-            if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
-          }
-        }
-        resolve(model);
-      },
-      undefined,
-      () => reject(new Error(`failed to load ${url}`)),
-    );
-  });
+async function load(loader: GLTFLoader, url: string, name: string): Promise<LoadedModel> {
+  const file = await download(url, HASTY);
+  const model = flatten((await loader.parseAsync(await file.arrayBuffer(), '')).scene, name);
+  for (const p of model.parts) {
+    const mat = p.material as THREE.MeshStandardMaterial;
+    // Kenney kits ship unlit-ish materials; nudge them toward the game's
+    // lighting so they sit in the scene properly.
+    if (mat.isMeshStandardMaterial) {
+      mat.roughness = Math.min(1, (mat.roughness ?? 1) * 0.9 + 0.25);
+      mat.metalness = Math.min(mat.metalness ?? 0, 0.15);
+      if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+    }
+  }
+  return model;
 }
 
 /** A model the game can do without, and says so in the console if it has to. */

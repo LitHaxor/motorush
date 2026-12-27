@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { clamp } from '../sim/mathx';
 import { makeNoise } from '../sim/noise';
 import type { Rng } from '../sim/types';
+import { download, HASTY, openImage } from './download';
 
 export interface FoliageAtlas {
   conifer: HTMLCanvasElement | null;
@@ -21,14 +22,7 @@ export interface FoliageAtlas {
   blade: HTMLCanvasElement | null;
 }
 
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`failed to load ${url}`));
-    img.src = url;
-  });
-}
+const loadImage = async (url: string): Promise<HTMLImageElement> => openImage(await download(url, HASTY));
 
 /**
  * Combine a colour map and a separate greyscale opacity map into one RGBA
@@ -63,23 +57,25 @@ async function loadCutout(colorUrl: string, alphaUrl: string): Promise<HTMLCanva
   return out;
 }
 
-export async function loadFoliageAtlas(): Promise<FoliageAtlas> {
-  const grab = async (a: string, b: string) => {
-    try {
-      return await loadCutout(a, b);
-    } catch (err) {
-      console.warn('[motorush] foliage atlas unavailable', err);
-      return null;
-    }
-  };
-  const [conifer, broadleaf, oak, maple, blade] = await Promise.all([
-    grab('/textures/conifer_color.png', '/textures/conifer_alpha.png'),
-    grab('/textures/broadleaf_color.png', '/textures/broadleaf_alpha.png'),
-    grab('/textures/oakleaf_color.png', '/textures/oakleaf_alpha.png'),
-    grab('/textures/maple_color.png', '/textures/maple_alpha.png'),
-    grab('/textures/grassblade_color.png', '/textures/grassblade_alpha.png'),
-  ]);
-  return { conifer, broadleaf, oak, maple, blade };
+async function grab(name: string): Promise<HTMLCanvasElement | null> {
+  try {
+    return await loadCutout(`/textures/${name}_color.png`, `/textures/${name}_alpha.png`);
+  } catch (err) {
+    console.warn(`[motorush] no ${name} to make foliage of`, err);
+    return null;
+  }
+}
+
+/** What the verges are made of. */
+export async function loadTurfLeaves(): Promise<Pick<FoliageAtlas, 'broadleaf' | 'blade'>> {
+  const [broadleaf, blade] = await Promise.all([grab('broadleaf'), grab('grassblade')]);
+  return { broadleaf, blade };
+}
+
+/** And what trees are, which is only wanted when there are no photographed ones. */
+export async function loadTreeLeaves(): Promise<Pick<FoliageAtlas, 'conifer' | 'oak' | 'maple'>> {
+  const [conifer, oak, maple] = await Promise.all([grab('conifer'), grab('oakleaf'), grab('maple')]);
+  return { conifer, oak, maple };
 }
 
 /** Part of a sheet, in 0..1 from its top left corner. */
@@ -653,7 +649,7 @@ export interface TurfKit {
   clumps: THREE.BufferGeometry[];
 }
 
-export function buildTurf(atlas: FoliageAtlas, rng: Rng): TurfKit | null {
+export function buildTurf(atlas: Pick<FoliageAtlas, 'broadleaf' | 'blade'>, rng: Rng): TurfKit | null {
   if (!atlas.blade) return null;
   return {
     texture: turfSheet(atlas.blade, atlas.broadleaf, rng),

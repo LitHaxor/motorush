@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { download, HASTY, openImage, PATIENT } from './download';
 import { FORK_TRAVEL, FRONT_AXLE, HEADSTOCK, NOSE_DOWN, REAR_AXLE, STEER_AXIS } from './fit';
 import { keepPictures, packPicture } from './packing';
 
@@ -24,31 +25,14 @@ export interface Body {
 
 let loader: GLTFLoader | null = null;
 
-/**
- * How long to wait for a model, in milliseconds. The race does not start until
- * every one has arrived or been given up on, and a connection that hangs without
- * failing would otherwise hold it up for good.
- */
-const PATIENCE = 40_000;
-
 /** Read one of the files tools/models writes, which are packed. */
-export async function loadPacked(url: string): Promise<GLTF> {
+export async function loadPacked(url: string, patience = PATIENT): Promise<GLTF> {
   loader ??= keepPictures(new GLTFLoader().setMeshoptDecoder(MeshoptDecoder));
-  let timer = 0;
-  try {
-    return await Promise.race([
-      loader.loadAsync(url),
-      new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new Error(`gave up waiting for ${url}`)), PATIENCE);
-      }),
-    ]);
-  } finally {
-    window.clearTimeout(timer);
-  }
+  return loader.parseAsync(await (await download(url, patience)).arrayBuffer(), '');
 }
 
-export async function loadBody(url: string): Promise<Body> {
-  const { scene } = await loadPacked(url);
+export async function loadBody(url: string, patience = PATIENT): Promise<Body> {
+  const { scene } = await loadPacked(url, patience);
   const meshes = new Map<string, THREE.Mesh>();
   let material: THREE.MeshStandardMaterial | undefined;
   scene.updateMatrixWorld(true);
@@ -104,7 +88,8 @@ function flat(): THREE.DataTexture {
 
 export async function loadDetail(): Promise<void> {
   try {
-    const t = await new THREE.TextureLoader().loadAsync('/models/detail.png');
+    const t = new THREE.Texture(await openImage(await download('/models/detail.png', HASTY)));
+    t.needsUpdate = true;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = 8;
     detail.value.dispose();

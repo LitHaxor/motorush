@@ -1,8 +1,7 @@
 // What kerbs, islands, barriers and bridges are made of.
 
 import * as THREE from 'three';
-import { applyPbr, type PbrSet } from './assets';
-import { loadPicture, type Settings } from './packing';
+import { applyPbr, loadSet, type PbrSet } from './assets';
 import { makePavementTexture } from './textures';
 
 /** Metres one photograph covers, on a side. */
@@ -16,19 +15,10 @@ export interface MasonryTextures {
 
 /** Load the photographs. Without them the same things are built in plain grey. */
 export async function loadMasonry(renderer: THREE.WebGLRenderer): Promise<MasonryTextures> {
-  const settings: Settings = {
-    wrapS: THREE.RepeatWrapping,
-    wrapT: THREE.RepeatWrapping,
-    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-  };
+  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const load = async (name: string): Promise<PbrSet | null> => {
     try {
-      const [map, normalMap, armMap] = await Promise.all([
-        loadPicture(`/textures/${name}_diff.jpg`, 'colour', settings),
-        loadPicture(`/textures/${name}_nor_gl.jpg`, 'directions', settings),
-        loadPicture(`/textures/${name}_arm.jpg`, 'data', settings),
-      ]);
-      return { map, normalMap, armMap };
+      return await loadSet(name, new THREE.Vector2(1, 1), anisotropy);
     } catch (err) {
       console.warn(`[motorush] ${name} textures unavailable, using plain grey`, err);
       return null;
