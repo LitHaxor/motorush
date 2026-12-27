@@ -26,7 +26,7 @@ const FIXED_DT = 1 / 60;
 const MAX_SUBSTEPS = 5;
 
 const NEUTRAL: RacerInput = {
-  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, nitrous: false,
 };
 
 /**
@@ -1213,7 +1213,8 @@ class Game {
       ...(import.meta.env.DEV ? { view: () => this.view } : {}),
       fastForward: (seconds, input) => {
         const full: RacerInput = {
-          throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...input,
+          throttle: 1, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+          nitrous: false, ...input,
         };
         const steps = Math.floor(seconds / FIXED_DT);
         for (let i = 0; i < steps; i++) {

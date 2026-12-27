@@ -2,9 +2,10 @@
 // DOM; owns no game state of its own.
 
 import type { World } from '../sim/world';
-import type { SimEvent } from '../sim/types';
+import type { Racer, SimEvent } from '../sim/types';
 import { formatTime, formatGap, formatShortTime, ordinal, mps2kmh, clamp } from '../sim/mathx';
-import { POLICE } from '../sim/config';
+import { NITROUS, POLICE } from '../sim/config';
+import { isBoosting } from '../sim/racer';
 import { standingRows, type StandingRow } from './standings';
 import type { InputManager, AttackSide } from '../input/input';
 
@@ -75,7 +76,8 @@ export class Hud {
   private readonly progress = $('hud-progress');
   private readonly health = $('hud-health');
   private readonly weapon = $('hud-weapon');
-  private readonly boost = $('hud-boost');
+  private readonly nitrous = $('hud-nos');
+  private readonly nitrousState = $('hud-nos-state');
   private readonly speed = $('hud-speed');
   private readonly pursuit = $('hud-pursuit');
   private readonly bust = $('hud-bust');
@@ -94,8 +96,13 @@ export class Hud {
   private readonly board = $('hud-board');
 
   private flashTimer = 0;
+  private nitrousLevel = -1;
   /** One row per rider, kept and rewritten rather than rebuilt every frame. */
   private boardRows = new Map<number, BoardRow>();
+
+  constructor() {
+    this.root.style.setProperty('--nos-relight', String(NITROUS.relight));
+  }
 
   setVisible(visible: boolean): void {
     this.root.hidden = !visible;
@@ -161,6 +168,7 @@ export class Hud {
           case 'right': applySteer(); break;
           case 'throttle': input.setTouch({ throttle: down ? 1 : 0 }); break;
           case 'brake': input.setTouch({ brake: down ? 1 : 0 }); break;
+          case 'nitrous': input.setTouch({ nitrous: down }); break;
           case 'attack-left': if (down) input.queueAttack(-1 as AttackSide); break;
           case 'attack-right': if (down) input.queueAttack(1 as AttackSide); break;
           default: break;
@@ -221,7 +229,7 @@ export class Hud {
     if (p.weapon !== 'fist') {
       this.weapon.textContent = `${p.weapon.toUpperCase()} ${Math.ceil(p.weaponTimer)}s`;
     }
-    this.boost.hidden = p.boostTimer <= 0;
+    this.updateNitrous(p);
 
     this.speed.textContent = String(Math.round(mps2kmh(p.speed)));
 
@@ -251,6 +259,27 @@ export class Hud {
       this.flashTimer -= dt;
       if (this.flashTimer <= 0) this.flash.classList.remove('is-hit');
     }
+  }
+
+  /**
+   * The tank, as a row of cells beside the speed and as a level on the touch
+   * button. One number on the HUD feeds both; the stylesheet does the rest.
+   */
+  private updateNitrous(p: Racer): void {
+    const lit = isBoosting(p);
+    const spent = p.nitrousSpent && !lit;
+    // In steps finer than a pixel of it, or a full tank would restyle the HUD on
+    // every frame to say it was still full.
+    const level = Math.round(p.nitrous * 250);
+    if (level !== this.nitrousLevel) {
+      this.nitrousLevel = level;
+      this.root.style.setProperty('--nos', String(level / 250));
+      this.nitrous.setAttribute('aria-valuenow', String(Math.round(level / 2.5)));
+    }
+    this.root.classList.toggle('is-firing', lit);
+    this.root.classList.toggle('is-spent', spent);
+    const state = lit ? 'FIRING' : spent ? 'REFILLING' : p.nitrous >= 1 ? 'FULL' : '';
+    if (this.nitrousState.textContent !== state) this.nitrousState.textContent = state;
   }
 
   /**
@@ -341,9 +370,11 @@ export class Hud {
           break;
         case 'pickup':
           if (e.racer === player) {
-            const label = e.kind === 'health' ? 'PATCHED UP' : e.kind === 'club' ? 'GOT A CLUB' : 'NITRO!';
-            this.toast(label, e.kind === 'boost' ? 'cool' : 'good');
+            this.toast(e.kind === 'health' ? 'PATCHED UP' : 'GOT A CLUB', 'good');
           }
+          break;
+        case 'nearMiss':
+          if (e.racer === player) this.toast('CLOSE ONE! +NOS', 'cool');
           break;
         case 'placeChange':
           if (e.place < e.from) this.toast(`${ordinal(e.place)} PLACE`, 'hot');

@@ -1,5 +1,8 @@
 // Turning the host's world into something that fits down a wire, and back.
 
+import { NITROUS } from '../sim/config';
+import { fillNitrous } from '../sim/nitrous';
+import { isBoosting } from '../sim/racer';
 import { CAR_TYPES } from '../sim/traffic';
 import type { Pedestrian } from '../sim/pedestrians';
 import type { Car, Pickup, Racer } from '../sim/types';
@@ -23,6 +26,9 @@ export function captureRacers(racers: readonly Racer[]): RacerSnapshot[] {
     riderPhase: r.riderPhase,
     attackDir: r.attackDir,
     attackTimer: round(r.attackTimer, 2),
+    nitrous: round(r.nitrous, 2),
+    // However they came by it: a clean launch throws the same flame.
+    firing: isBoosting(r),
     place: r.place,
     finishTime: r.finishTime == null ? null : round(r.finishTime, 2),
   }));
@@ -201,6 +207,8 @@ export function applyRacers(
     racer.riderPhase = s.riderPhase;
     racer.attackDir = s.attackDir;
     racer.attackTimer = s.attackTimer;
+    racer.nitrous = s.nitrous;
+    racer.firing = s.firing;
     racer.place = s.place;
     racer.finishTime = s.finishTime;
   }
@@ -275,6 +283,15 @@ export function reconcileLocalRacer(
     if (Math.abs(snapshot.s - racer.s) <= Math.max(snapMetres, racer.speed * OWNED_LAG_SECONDS)) {
       return;
     }
+  }
+
+  // The host counts our tank too, and it is the host's count that decides
+  // whether it believes how fast we say we are going - so the two must not
+  // drift. Its copy is a round trip old, though, and pulling ours towards that
+  // while either end thinks it is burning would hand back what we had just
+  // spent. They settle up once the valve is shut.
+  if (!racer.firing && !snapshot.firing && racer.nitrousRest > NITROUS.refillDelay) {
+    fillNitrous(racer, (snapshot.nitrous - racer.nitrous) * (1 - Math.exp(-3 * Math.max(0, dt))));
   }
 
   // The host owns everything that is not our own motion.
@@ -364,6 +381,8 @@ export function lerpRacers(
       state: a.state,
       riderPhase: a.riderPhase,
       attackDir: a.attackDir,
+      nitrous: a.nitrous + (b.nitrous - a.nitrous) * k,
+      firing: a.firing,
       // A swing that is already under way runs down smoothly; one that has
       // only just started belongs to the frame it started in.
       attackTimer: b.attackTimer > a.attackTimer

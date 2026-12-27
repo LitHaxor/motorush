@@ -76,6 +76,10 @@ export function createRacer({
     weapon: 'fist',
     weaponTimer: 0,
     boostTimer: 0,
+    nitrous: 1,
+    firing: false,
+    nitrousSpent: false,
+    nitrousRest: 99,
 
     // Bookkeeping / visuals
     wheelAngle: 0,
@@ -97,6 +101,8 @@ export function createRacer({
 }
 
 export const isRiding = (r: Racer): boolean => r.state === 'ride';
+/** Going harder than the engine can on its own, however it came by it. */
+export const isBoosting = (r: Racer): boolean => r.firing || r.boostTimer > 0;
 export const isRacing = (r: Racer): boolean => r.state === 'ride' || r.state === 'down';
 
 /** Returns true if this damage put them on zero. */
@@ -162,15 +168,11 @@ export function giveWeapon(r: Racer, type: WeaponType = 'club'): void {
   r.weaponTimer = COMBAT.weaponDuration;
 }
 
-export function giveBoost(r: Racer): void {
-  r.boostTimer = BIKE.boostDuration;
-}
-
 /** Speed ceiling for this racer right now, accounting for surface and state. */
 export function speedCap(r: Racer, track: Track): number {
   let cap = BIKE.maxSpeed * r.speedScale;
   if (track.isOffRoad(r.lateral, r.s)) cap *= BIKE.offroadGrip;
-  if (r.boostTimer > 0) cap *= BIKE.boostMultiplier;
+  if (isBoosting(r)) cap *= BIKE.boostMultiplier;
   if (r.stagger > 0) cap *= 0.86;
   // Riding hurt costs you top end - keeps fights meaningful.
   const hurt = r.health / r.maxHealth;

@@ -15,6 +15,7 @@ mentioning. Punch your rivals off their bikes, dodge oncoming traffic at
 | ----------------------- | ---------------- | ------------------ | -------------- |
 | Throttle                | `W` / `↑`        | RT or A            | GAS            |
 | Brake                   | `S` / `↓`        | LT                 | BRAKE          |
+| Nitrous (hold)          | `Shift` / `N`    | Y                  | NOS            |
 | Steer                   | `A` `D` / `←` `→`| Left stick         | ◀ ▶            |
 | Punch left / right      | `Q` / `E`        | LB / RB            | ✊ ✊           |
 | Punch nearest rider     | `F`              | —                  | —              |
@@ -29,6 +30,12 @@ the start and you lose it.
 chevrons painted ahead show the line, coloured by your speed now against the
 speed to be doing there: green is fine, amber is close, red means brake. Take one
 too fast and the tyres let go, and you run wide into the barrier.
+
+**Nitrous:** every bike carries a tank, and it fills itself back up. Hold the
+button to burn it - about three seconds from full - and let go to stop. It
+refills faster the faster you ride, and in lumps for passing a car with less
+than a metre to spare and for a punch that lands. Run it dry and it stays shut
+until it is a quarter full.
 
 **Going down:** crash and you tumble — how far depends on how fast you were
 going. Your rider gets up and runs back to the bike on their own; hold the
@@ -71,6 +78,7 @@ src/
 │   ├── pace.ts       How fast each metre can be ridden, and by what line
 │   ├── physics.ts    Arcade handling: speed, steering, cornering drift
 │   ├── combat.ts     Wind-up → strike → recovery melee
+│   ├── nitrous.ts    The tank: burning it, refilling it, near misses
 │   ├── traffic.ts    Recycled car pool + collision resolution
 │   ├── ai.ts         Rival and police brains
 │   └── world.ts      Orchestrator; step(dt, input) → SimEvent[]

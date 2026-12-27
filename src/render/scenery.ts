@@ -904,7 +904,6 @@ export function buildScenery(
 const PICKUP_STYLE: Record<PickupKind, { color: number; emissive: number }> = {
   health: { color: 0x25d366, emissive: 0x0f7a38 },
   club: { color: 0xd98b3a, emissive: 0x7a4715 },
-  boost: { color: 0x3aa8ff, emissive: 0x0f5c9e },
 };
 
 export interface PickupRig {

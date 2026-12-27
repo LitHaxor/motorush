@@ -190,7 +190,6 @@ button { font-family: inherit; cursor: pointer; }
   background: rgba(0,0,0,0.55); border: 1px solid var(--edge);
 }
 .pill--weapon { color: #ffbe6b; border-color: rgba(255,190,107,0.5); }
-.pill--boost { color: var(--cool); border-color: rgba(58,168,255,0.5); }
 
 .speedo { display: flex; align-items: baseline; gap: 6px; }
 .speedo__value {
@@ -201,6 +200,48 @@ button { font-family: inherit; cursor: pointer; }
   text-shadow: 0 4px 0 rgba(0,0,0,0.55), 0 0 30px rgba(255,90,31,0.4);
 }
 .speedo__unit { font-size: 12px; letter-spacing: 0.2em; color: var(--muted); }
+
+/* --- nitrous ---
+ *
+ * A row of cells under the speed. The HUD sets --nos, 0 to 1, and says whether
+ * it is firing or run dry; the button on a touch screen reads the same three.
+ */
+.nos { width: clamp(130px, 19vw, 232px); }
+.nos__label {
+  display: flex; justify-content: space-between;
+  font-size: 11px; letter-spacing: 0.16em; color: var(--muted); margin-bottom: 4px;
+}
+.nos__state { color: var(--cool); font-weight: 800; }
+.nos__track {
+  position: relative; height: 12px; border-radius: 4px; overflow: hidden;
+  background: rgba(255,255,255,0.14); border: 1px solid rgba(0,0,0,0.4);
+}
+.nos__fill {
+  position: absolute; inset: 0;
+  background: linear-gradient(90deg, #1658c4, var(--cool) 55%, #bfe7ff);
+  clip-path: inset(0 calc((1 - var(--nos, 1)) * 100%) 0 0);
+}
+/* The gaps between the cells, over full and empty alike. */
+.nos__track::after {
+  content: ''; position: absolute; inset: 0;
+  background: repeating-linear-gradient(90deg,
+    transparent 0 calc(10% - 2px), rgba(6,8,12,0.75) calc(10% - 2px) 10%);
+}
+.is-firing .nos__track { border-color: var(--cool); box-shadow: 0 0 18px rgba(58,168,255,0.75); }
+.is-firing .nos__fill {
+  background: linear-gradient(90deg, var(--cool), #eaf7ff 70%, var(--hot-2));
+  animation: nosBurn 0.09s infinite alternate;
+}
+.is-firing .nos__state { color: #eaf7ff; }
+@keyframes nosBurn { to { filter: brightness(1.35); } }
+/* Shut until it is back over the line. */
+.is-spent .nos__fill { background: linear-gradient(90deg, #7a1620, var(--danger)); }
+.is-spent .nos__state { color: #ff8a8a; }
+.nos__track::before {
+  content: ''; position: absolute; z-index: 1; top: 0; bottom: 0; width: 2px;
+  left: calc(var(--nos-relight, 0.25) * 100%); background: var(--ink); opacity: 0;
+}
+.is-spent .nos__track::before { opacity: 0.9; }
 
 /* --- pursuit --- */
 .pursuit {
@@ -300,13 +341,14 @@ button { font-family: inherit; cursor: pointer; }
   touch-action: none;
 }
 .touch__pad--left { left: calc(16px + var(--safe-l)); }
-/* A fixed 2x2 block under the right thumb: punches on top, brake and gas
-   beneath. Flex-wrapping put three across and stranded GAS on a row of its
-   own, jammed into the very corner. */
+/* A fixed block under the right thumb: punches on top; brake, nitrous and gas
+   beneath, gas in the corner and nitrous a roll of the thumb away from it.
+   Flex-wrapping stranded GAS on a row of its own, jammed into the very corner. */
 .touch__pad--right {
   right: calc(16px + var(--safe-r));
   display: grid;
-  grid-template-columns: repeat(2, auto);
+  grid-template-columns: repeat(3, auto);
+  align-items: end;
   gap: 10px;
   width: auto;
 }
@@ -324,6 +366,22 @@ button { font-family: inherit; cursor: pointer; }
 .touch__btn--gas { background: rgba(37,211,102,0.28); font-size: 13px; height: 84px; }
 .touch__btn--brake { font-size: 11px; }
 .touch__btn--punch { font-size: 22px; }
+.touch__btn--punch:first-child { grid-column: 2; }
+/* Fills up like the tank it empties. */
+.touch__btn--nos {
+  font-size: 13px; height: 84px;
+  background: linear-gradient(0deg,
+    rgba(58,168,255,0.5) calc(var(--nos, 1) * 100%), rgba(10,13,20,0.6) 0);
+}
+.touch__btn--nos:active, .touch__btn--nos.is-down {
+  border-color: var(--cool);
+  background: linear-gradient(0deg,
+    rgba(150,215,255,0.8) calc(var(--nos, 1) * 100%), rgba(10,13,20,0.6) 0);
+}
+.is-spent .touch__btn--nos {
+  background: linear-gradient(0deg,
+    rgba(255,45,61,0.45) calc(var(--nos, 1) * 100%), rgba(10,13,20,0.6) 0);
+}
 
 /* The reconnect meter: how much of the recovery window is left before the
    race is called unrecoverable. */
@@ -791,6 +849,11 @@ button { font-family: inherit; cursor: pointer; }
   .speedo__value { font-size: 40px; }
 
   .touch__btn { width: 60px; height: 60px; }
+  .nos { width: 130px; }
+}
+@media (max-width: 380px) {
+  /* Five buttons across the bottom of the narrowest phones. */
+  .touch__btn { width: 52px; }
 }
 
 /*
@@ -827,7 +890,8 @@ button { font-family: inherit; cursor: pointer; }
   .board { width: 150px; font-size: 9px; gap: 1px; }
   .board__row { padding: 1px 5px; gap: 4px; }
   .touch__btn { width: 58px; height: 58px; }
-  .touch__btn--gas { height: 74px; }
+  .touch__btn--gas, .touch__btn--nos { height: 74px; }
+  .nos { width: 130px; }
 
   /* Clear of the pads rather than underneath them: the condition bar was
      running straight through the steering buttons and the speed readout was

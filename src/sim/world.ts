@@ -4,12 +4,15 @@
 // list of events. Nothing in here touches the DOM or Three.js, which is what
 // makes the whole thing unit-testable under plain Node.
 
-import { BIKE, DIFFICULTY, RIVALS, POLICE, TRACK, CRASH, type DifficultyPreset } from './config';
+import {
+  BIKE, DIFFICULTY, RIVALS, POLICE, TRACK, CRASH, NITROUS, type DifficultyPreset,
+} from './config';
 import type { RiderClaim } from '../net/protocol';
 import { clamp, makeRng } from './mathx';
 import { Track } from './track';
-import { createRacer, isRiding, RIDER_COLORS, knockDown } from './racer';
-import { stepRacer, NEUTRAL_INPUT } from './physics';
+import { createRacer, isBoosting, isRiding, RIDER_COLORS, knockDown } from './racer';
+import { stepRacer, tickRider, NEUTRAL_INPUT } from './physics';
+import { fillNitrous, NearMisses } from './nitrous';
 import { resolveSwings, startAttack, canAttack } from './combat';
 import { TrafficSystem, collideWithTraffic, collideRacers } from './traffic';
 import { generatePickups, collectPickups } from './pickups';
@@ -41,9 +44,11 @@ export const COUNTDOWN_TIME = 3.6;
  * How much faster than a motorcycle a claimed position may imply.
  *
  * Room for the ordinary overshoot of prediction and for a downhill run, and
- * no room at all for teleporting up the road.
+ * no room at all for teleporting up the road - or for riding as though the
+ * nitrous were lit when it is not, which is why this is less than what nitrous
+ * is worth. See `claimLimit`.
  */
-const CLAIM_SPEED_SLACK = 1.35;
+const CLAIM_SPEED_SLACK = 1.2;
 /** The longest silence a single claim may be asked to cover, in seconds. */
 const CLAIM_MAX_GAP = 0.5;
 /** Slack in metres, so a claim is not refused over rounding. */
@@ -191,6 +196,7 @@ export class World implements AiWorldView {
   standings: Racer[] = [];
 
   private lastLight = 4;
+  private readonly nearMisses = new NearMisses();
   /**
    * Whether the rest of the grid keeps racing once your own race has ended.
    *
@@ -655,6 +661,17 @@ export class World implements AiWorldView {
   }
 
   /**
+   * The fastest this rider could honestly be going, in m/s.
+   *
+   * The tank is counted here from the button they say they are holding, not
+   * taken on trust, so holding it for ever buys a tankful and no more.
+   */
+  private claimLimit(r: Racer): number {
+    const lately = isBoosting(r) || r.nitrousRest < NITROUS.overrun;
+    return BIKE.maxSpeed * (lately ? BIKE.boostMultiplier : 1) * CLAIM_SPEED_SLACK;
+  }
+
+  /**
    * Take a rider's word for where their own bike is - within reason.
    *
    * The rider holding the handlebars has the only version of their bike that
@@ -683,9 +700,10 @@ export class World implements AiWorldView {
 
     // Far enough to be impossible, rather than merely surprising: a frame can
     // be late, so this allows for a gap in the stream rather than one tick.
-    const reach = BIKE.maxSpeed * CLAIM_SPEED_SLACK * Math.max(dt, CLAIM_MAX_GAP);
+    const limit = this.claimLimit(r);
+    const reach = limit * Math.max(dt, CLAIM_MAX_GAP);
     if (Math.abs(claim.s - r.s) > reach + CLAIM_SLACK) return false;
-    if (claim.speed > BIKE.maxSpeed * CLAIM_SPEED_SLACK || claim.speed < -1) return false;
+    if (claim.speed > limit || claim.speed < -1) return false;
     // Off the road entirely is a claim to be somewhere there is no road.
     if (claim.lateral > this.track.limitAt(claim.s, 1) + CLAIM_SLACK
       || -claim.lateral > this.track.limitAt(claim.s, -1) + CLAIM_SLACK) {
@@ -849,12 +867,15 @@ export class World implements AiWorldView {
     const believed = new Set<number>();
     if (remoteClaims) {
       for (const [id, claim] of remoteClaims) {
-        if (id === this.localRacer.id) continue;
+        const r = this.racers.find((x) => x.id === id);
+        if (!r || r === this.localRacer) continue;
         if (!this.acceptClaim(id, claim, dt)) continue;
         believed.add(id);
+        // Before the next claim is judged, so that lighting it and going faster
+        // for it can arrive in the same frame, as they do.
+        tickRider(r, remoteInputs?.get(id) ?? NEUTRAL_INPUT, dt);
         // A rider may own their bike, but nobody owns the finish line.
-        const r = this.racers.find((x) => x.id === id);
-        if (r) this.stampFinish(r, events);
+        this.stampFinish(r, events);
       }
     }
 
@@ -874,6 +895,7 @@ export class World implements AiWorldView {
     // --- interactions --------------------------------------------------------
     for (const e of resolveSwings(field)) {
       events.push(e);
+      if (e.type === 'hit') fillNitrous(e.attacker, NITROUS.punch);
       if (e.type === 'hit' && e.attacker === this.localRacer) {
         this.addHeat(e.victim.kind === 'cop' ? POLICE.copHitHeat : POLICE.hitHeat);
       }
@@ -888,6 +910,7 @@ export class World implements AiWorldView {
       dt, this.localRacer.s, this.elapsed, field, this.localRacer.speed, ridden,
     );
     events.push(...collideWithTraffic(field, this.traffic));
+    events.push(...this.nearMisses.check(field, this.traffic.cars));
     events.push(...collideRacers(field));
     // Only the authority decides who hit a tree.
     //
@@ -952,7 +975,7 @@ export class World implements AiWorldView {
       const input: RacerInput =
         r.kind === 'player'
           ? { ...NEUTRAL_INPUT }
-          : { throttle: 0.5, brake: 0, steer: 0, attackLeft: false, attackRight: false };
+          : { ...NEUTRAL_INPUT, throttle: 0.5 };
       stepRacer(r, this.track, input, dt, ctx);
     }
     this.traffic.step(dt, this.localRacer.s, this.elapsed);

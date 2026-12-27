@@ -10,7 +10,10 @@ export interface TouchState {
   steer: number;
   throttle: number;
   brake: number;
+  nitrous: boolean;
 }
+
+const HANDS_OFF: Readonly<TouchState> = { steer: 0, throttle: 0, brake: 0, nitrous: false };
 
 const KEYMAP = {
   throttle: ['KeyW', 'ArrowUp'],
@@ -19,14 +22,17 @@ const KEYMAP = {
   right: ['KeyD', 'ArrowRight'],
   attackLeft: ['KeyQ', 'Comma', 'KeyZ'],
   attackRight: ['KeyE', 'Period', 'KeyC'],
-  attackAuto: ['KeyF', 'KeyJ', 'ShiftLeft'],
+  attackAuto: ['KeyF', 'KeyJ'],
+  // N as well as Shift: Windows takes five taps of Shift as a request for
+  // Sticky Keys and puts a dialog over the race, and nothing here can stop it.
+  nitrous: ['ShiftLeft', 'ShiftRight', 'KeyN'],
 } as const;
 
 export class InputManager {
   private readonly held = new Set<string>();
   /** Attack directions queued this frame; 0 means "pick a side for me". */
   private pendingAttacks: AttackSide[] = [];
-  private touch: TouchState = { steer: 0, throttle: 0, brake: 0 };
+  private touch: TouchState = { ...HANDS_OFF };
   private gamepadIndex: number | null = null;
   private prevGamepadButtons: boolean[] = [];
   private disposed = false;
@@ -50,7 +56,21 @@ export class InputManager {
     return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
   }
 
+  /**
+   * Let go of a Shift whose release we were never told about.
+   *
+   * It is the one key here the system watches too, and it can keep the keyup to
+   * itself: with both held, Windows only reports the second one to come up. But
+   * every other key says whether Shift is down, so the next one puts it right.
+   */
+  private checkShift(e: KeyboardEvent): void {
+    if (e.shiftKey !== false) return;
+    this.held.delete('ShiftLeft');
+    this.held.delete('ShiftRight');
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
+    this.checkShift(e);
     // Let the browser keep its own shortcuts (reload, devtools, ...).
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // Typing beats driving: leave the keystroke to the field.
@@ -81,6 +101,7 @@ export class InputManager {
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.checkShift(e);
     this.held.delete(e.code);
   };
 
@@ -88,13 +109,13 @@ export class InputManager {
   private readonly onFocusIn = (e: FocusEvent): void => {
     if (InputManager.isTyping(e.target)) {
       this.held.clear();
-      this.touch = { steer: 0, throttle: 0, brake: 0 };
+      this.touch = { ...HANDS_OFF };
     }
   };
 
   private readonly onBlur = (): void => {
     this.held.clear();
-    this.touch = { steer: 0, throttle: 0, brake: 0 };
+    this.touch = { ...HANDS_OFF };
   };
 
   private readonly onGamepadConnected = (e: GamepadEvent): void => {
@@ -164,6 +185,9 @@ export class InputManager {
     if (lt > 0.05) input.brake = Math.max(input.brake, lt);
     if (pad.buttons[0]?.pressed) input.throttle = 1;
 
+    // Y: the thumb has it free, and lighting it opens the throttle by itself.
+    if (pad.buttons[3]?.pressed) input.nitrous = true;
+
     // Shoulder buttons punch; edge-detect so holding does not spam swings.
     const edges: [number, AttackSide][] = [[4, -1], [5, 1], [2, -1], [1, 1]];
     for (const [index, side] of edges) {
@@ -184,6 +208,7 @@ export class InputManager {
       steer: 0,
       attackLeft: false,
       attackRight: false,
+      nitrous: this.touch.nitrous || this.anyHeld(KEYMAP.nitrous),
     };
 
     if (this.anyHeld(KEYMAP.throttle)) input.throttle = 1;

@@ -6,6 +6,7 @@ import {
 } from '../../src/net/snapshot';
 import { decode } from '../../src/net/protocol';
 import type { CarSnapshot, RacerSnapshot, StateMessage } from '../../src/net/protocol';
+import type { Racer } from '../../src/sim/types';
 
 const car = (id: number, over: Partial<CarSnapshot> = {}): CarSnapshot => ({
   id, s: 0, lateral: 0, speed: 20, dir: 1, brake: 0, swerve: 0.2,
@@ -14,8 +15,8 @@ const car = (id: number, over: Partial<CarSnapshot> = {}): CarSnapshot => ({
 
 const racer = (id: number, over: Partial<RacerSnapshot> = {}): RacerSnapshot => ({
   id, s: 0, lateral: 0, speed: 0, lean: 0, health: 100, hop: 0,
-  state: 'ride', riderPhase: 'standing', attackDir: 0, attackTimer: 0, place: 1,
-  finishTime: null, ...over,
+  state: 'ride', riderPhase: 'standing', attackDir: 0, attackTimer: 0,
+  nitrous: 1, firing: false, place: 1, finishTime: null, ...over,
 });
 
 const frame = (seq: number, time: number, racers: RacerSnapshot[], cars: CarSnapshot[] = []): StateMessage =>
@@ -659,5 +660,55 @@ describe('a guest on a slow link is still smooth', () => {
     expect(me.state).toBe('ride');
     expect(me.finishTime).toBeNull();
     expect(me.s).toBe(700);
+  });
+});
+
+describe('nitrous over the wire', () => {
+  it('shows everybody the flame and the tank behind it', () => {
+    const host = new World({ seed: 4 });
+    const guest = new World({ seed: 4 });
+    Object.assign(host.rivals[0], { firing: true, nitrous: 0.427 });
+    applyRacers(guest.racers, captureRacers(host.racers));
+    expect(guest.rivals[0].firing).toBe(true);
+    expect(guest.rivals[0].nitrous).toBe(0.43);
+    expect(guest.rivals[1].firing).toBe(false);
+  });
+
+  it('shows a launch boost as the same flame', () => {
+    const w = new World({ seed: 4 });
+    w.rivals[2].boostTimer = 1;
+    expect(captureRacers(w.racers).map((r) => r.firing).indexOf(true)).toBe(w.rivals[2].id);
+  });
+
+  it('runs the tank down smoothly between frames, and cuts the flame when it was cut', () => {
+    const from = [racer(1, { nitrous: 0.6, firing: true })];
+    const to = [racer(1, { nitrous: 0.4, firing: false })];
+    const [mid] = lerpRacers(from, to, 0.5);
+    expect(mid.nitrous).toBeCloseTo(0.5);
+    expect(mid.firing).toBe(true);
+  });
+
+  /** Hold the host's word for our own tank over us for this many seconds. */
+  const settle = (me: Racer, shot: Partial<RacerSnapshot>, seconds: number): void => {
+    for (let i = 0; i < seconds * 60; i++) {
+      reconcileLocalRacer(me, racer(me.id, { s: me.s, ...shot }), 1 / 60, { owned: true });
+    }
+  };
+
+  it('settles our tank to the host\'s count, which is the one that is believed', () => {
+    const me = Object.assign(new World({ seed: 4 }).localRacer, { nitrous: 0.8, nitrousRest: 5 });
+    settle(me, { nitrous: 0.5 }, 3);
+    expect(me.nitrous).toBeCloseTo(0.5, 2);
+  });
+
+  it('does not hand back what we are burning because the host has not heard yet', () => {
+    const me = new World({ seed: 4 }).localRacer;
+    Object.assign(me, { nitrous: 0.5, firing: true, nitrousRest: 0 });
+    settle(me, { nitrous: 1 }, 1);
+    expect(me.nitrous).toBe(0.5);
+    // Nor just after, while its frames still have us lit.
+    Object.assign(me, { firing: false, nitrousRest: 5 });
+    settle(me, { nitrous: 0.7, firing: true }, 1);
+    expect(me.nitrous).toBe(0.5);
   });
 });

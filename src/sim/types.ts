@@ -10,7 +10,7 @@ export type RacerState = 'ride' | 'down' | 'finished' | 'busted';
  */
 export type RiderPhase = 'tumble' | 'standing' | 'running' | 'lifting' | 'mounting';
 export type WeaponType = 'fist' | 'club' | 'baton';
-export type PickupKind = 'health' | 'club' | 'boost';
+export type PickupKind = 'health' | 'club';
 /**
  * How YOUR race is going: the three endings are yours alone, which is exactly
  * what made them the wrong thing to put on the wire.
@@ -46,12 +46,16 @@ export interface RacerInput {
   steer: number;
   attackLeft: boolean;
   attackRight: boolean;
+  /** Held, not pressed: it burns for as long as it is down. */
+  nitrous: boolean;
 }
 
 export interface AiState {
   planTimer: number;
   desiredLateral: number;
   braking: number;
+  /** Whether the last plan wanted the nitrous lit. */
+  nitrous: boolean;
   attackUrge: number;
   giveUpTimer: number;
   bustProgress: number;
@@ -89,7 +93,16 @@ export interface Racer {
   swingResolved: boolean;
   weapon: WeaponType;
   weaponTimer: number;
+  /** Seconds left of the launch boost off a clean start. */
   boostTimer: number;
+  /** What is in the nitrous tank, 0..1. */
+  nitrous: number;
+  /** Burning right now. */
+  firing: boolean;
+  /** Run dry, and shut until it is back to NITROUS.relight. */
+  nitrousSpent: boolean;
+  /** Seconds since it last burned. */
+  nitrousRest: number;
 
   wheelAngle: number;
   bumpCooldown: number;
@@ -200,6 +213,7 @@ export type SimEvent =
   | { type: 'pickup'; racer: Racer; pickup: Pickup; kind: PickupKind }
   | { type: 'finish'; racer: Racer }
   | { type: 'placeChange'; place: number; from: number }
+  | { type: 'nearMiss'; racer: Racer; car: Car }
   | { type: 'copSpawn'; cop: Racer }
   | { type: 'copGiveUp'; cop: Racer; reason: 'beaten' | 'outrun' }
   | { type: 'pedestrianHit'; racer: Racer; pedestrian: PedestrianRef; impact: number }

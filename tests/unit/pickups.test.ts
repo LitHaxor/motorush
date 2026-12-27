@@ -3,7 +3,7 @@ import { Track } from '../../src/sim/track';
 import { makeRng } from '../../src/sim/mathx';
 import { createRacer } from '../../src/sim/racer';
 import { generatePickups, collectPickups, PICKUP_TYPES } from '../../src/sim/pickups';
-import { PICKUPS, TRACK, COMBAT, BIKE } from '../../src/sim/config';
+import { PICKUPS, TRACK, COMBAT } from '../../src/sim/config';
 
 const track = new Track({ seed: 8, length: 3000 });
 
@@ -44,12 +44,6 @@ describe('pickups', () => {
     collectPickups([r], [{ id: 0, s: 100, lateral: 0, type: 'club', taken: false }]);
     expect(r.weapon).toBe('club');
     expect(r.weaponTimer).toBe(COMBAT.weaponDuration);
-  });
-
-  it('starts the boost timer', () => {
-    const r = createRacer({ id: 1, s: 100, lateral: 0 });
-    collectPickups([r], [{ id: 0, s: 100, lateral: 0, type: 'boost', taken: false }]);
-    expect(r.boostTimer).toBe(BIKE.boostDuration);
   });
 
   it('can only be taken once, by one rider', () => {

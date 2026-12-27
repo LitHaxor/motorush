@@ -5,7 +5,8 @@ import { TRACK } from '../../src/sim/config';
 import type { RacerInput } from '../../src/sim/types';
 
 const INPUT = (over: Partial<RacerInput> = {}): RacerInput => ({
-  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...over,
+  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+  nitrous: false, ...over,
 });
 
 describe('roadside obstacles', () => {

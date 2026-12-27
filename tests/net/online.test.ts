@@ -22,7 +22,7 @@ const sessionFor = (uid: string): NetSession =>
   ({ db: dbFor(uid), uid } as unknown as NetSession);
 
 const INPUT: RacerInput = {
-  throttle: 1, brake: 0, steer: 0.25, attackLeft: false, attackRight: false,
+  throttle: 1, brake: 0, steer: 0.25, attackLeft: false, attackRight: false, nitrous: false,
 };
 
 /** Links that deliver to each other, standing in for a real connection. */

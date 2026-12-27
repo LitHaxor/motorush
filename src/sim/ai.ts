@@ -3,7 +3,7 @@
 // Each AI re-plans its target lane a few times a second (staggered per rider so
 // the cost is spread across frames) and steers toward it in between.
 
-import { RIVALS, TRACK, BIKE, POLICE } from './config';
+import { RIVALS, TRACK, BIKE, NITROUS, POLICE } from './config';
 import { clamp } from './mathx';
 import { corneringDrift, steerAuthority } from './physics';
 import { smoothstep } from './centreline';
@@ -61,6 +61,7 @@ export function copParkInput(cop: Racer, targetS: number, targetLateral: number)
     steer,
     attackLeft: false,
     attackRight: false,
+    nitrous: false,
   };
 }
 
@@ -80,6 +81,7 @@ export function createAiState(rng: Rng): AiState {
     planTimer: rng.range(0, PLAN_INTERVAL),
     desiredLateral: 0,
     braking: 0,
+    nitrous: false,
     attackUrge: 0,
     giveUpTimer: 0,
     bustProgress: 0,
@@ -155,7 +157,45 @@ function planLane(r: Racer, world: AiWorldView, ai: AiState): void {
     }
   }
   ai.desiredLateral = bestLateral;
-  ai.braking = clearAhead(r.s, r.lateral, traffic) < 26 ? 1 : 0;
+  const clear = clearAhead(r.s, r.lateral, traffic);
+  ai.braking = clear < 26 ? 1 : 0;
+  ai.nitrous = Math.min(clear, clearAhead(r.s, bestLateral, traffic)) >= NITROUS.aiRoom
+    && worthLighting(r, world);
+}
+
+/**
+ * Can everything as far as they need be ridden with it lit? The pace already
+ * allows for slowing down to the next corner, so this is all there is to ask.
+ */
+function straightAhead(r: Racer, track: Track): boolean {
+  for (let m = 0; m <= NITROUS.aiRoom; m += 22) {
+    if (track.pace.speedAt(r.s + m) < BIKE.maxSpeed * BIKE.boostMultiplier) return false;
+  }
+  return true;
+}
+
+/**
+ * Is there anybody to use it on, and road to use it in?
+ *
+ * Decided with the lane rather than every tick, so a rider lights it and stays
+ * on it instead of flickering over the edge of one of these rules.
+ */
+function worthLighting(r: Racer, world: AiWorldView): boolean {
+  if (r.nitrousSpent || (!r.firing && r.nitrous < NITROUS.aiLight)) return false;
+  if (world.track.isOffRoad(r.lateral, r.s) || !straightAhead(r, world.track)) return false;
+
+  const behind = world.chased.s - r.s;
+  if (r.kind === 'cop') return isRiding(world.chased) && behind > NITROUS.copGap;
+  // The rest of the field is there to be raced. One that lights it to vanish
+  // over the horizon is one you never see again.
+  if (r !== world.chased && behind < -NITROUS.aiLead) return false;
+  return world.racers.some((other) => {
+    if (other === r || !isRiding(other)) return false;
+    const gap = other.s - r.s;
+    return gap > 0
+      ? gap > NITROUS.aiClose && gap < NITROUS.aiChase
+      : gap > -NITROUS.aiEscape;
+  });
 }
 
 /** Rubber banding keeps the pack in play without making it obvious. */
@@ -192,6 +232,7 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
     steer: 0,
     attackLeft: false,
     attackRight: false,
+    nitrous: false,
   };
   const ai = r.ai;
   if (!ai || !isRiding(r)) return input;
@@ -230,6 +271,7 @@ export function aiInput(r: Racer, world: AiWorldView, dt: number): RacerInput {
     input.throttle = 0;
     input.brake = Math.max(input.brake, clamp((r.speed - safe) / 4, 0.15, 1));
   }
+  input.nitrous = ai.nitrous && input.brake === 0;
 
   // --- steering ----------------------------------------------------------
   let desired = ai.desiredLateral;

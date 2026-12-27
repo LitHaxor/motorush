@@ -110,8 +110,59 @@ export const BIKE = {
   slopeFactor: 3.2,
   /** Top speed multiplier allowed while descending. */
   downhillOverspeed: 1.1,
+  /** Top speed while nitrous is burning, or off a clean launch. */
   boostMultiplier: 1.26,
-  boostDuration: 3.2,
+};
+
+/**
+ * Every bike carries a tank that refills itself. Holding the button burns it;
+ * riding well - fast, close, and with your fists - is what fills it again.
+ */
+export const NITROUS = {
+  /** Seconds a full tank lasts. */
+  burnTime: 3.2,
+  /** How much harder the bike pulls while it is lit. */
+  accelGain: 1.7,
+  /**
+   * What is over the ordinary top speed when the valve shuts goes into the wind
+   * at this rate, m/s². Gentler than `BIKE.scrub`, which is the ground's doing:
+   * at that, letting go of the button would stop you harder than the brakes.
+   */
+  bleed: 12,
+  /**
+   * How long after a burn a rider can still honestly be going faster than an
+   * engine alone would take them, in seconds. Just over what `bleed` needs.
+   */
+  overrun: 2.6,
+  /** Seconds after the valve shuts before the tank starts to fill. */
+  refillDelay: 1.2,
+  /** Tanks per second, standing still and flat out. */
+  refill: [0.025, 0.075] as [number, number],
+  /** An emptied tank stays shut until it is back to this. */
+  relight: 0.25,
+  /** Put back for passing a car with less than `missGap` metres to spare... */
+  nearMiss: 0.14,
+  missGap: 0.95,
+  /** ...if you were closing on it at least this fast, m/s. */
+  missSpeed: 14,
+  /** Put back for a punch that lands. */
+  punch: 0.12,
+
+  // --- how the computer riders use theirs ---------------------------------
+  /** They save up at least this much before lighting it. */
+  aiLight: 0.55,
+  /** Metres of straight and of empty lane they want in front of them. */
+  aiRoom: 110,
+  /** Somebody this far up the road is worth chasing... */
+  aiChase: 160,
+  /** ...until they are this near, when it would only carry you past. */
+  aiClose: 60,
+  /** Somebody this close behind is worth getting away from. */
+  aiEscape: 28,
+  /** A rival already this far clear of you leaves it alone. */
+  aiLead: 50,
+  /** A patrol only lights it to close a gap, never to sit on your tail. */
+  copGap: 55,
 };
 
 export const COMBAT = {
@@ -340,7 +391,7 @@ export const RIVALS = {
 export const PICKUPS = {
   spacing: [220, 480] as [number, number],
   healthAmount: 30,
-  weights: { health: 0.4, club: 0.32, boost: 0.28 },
+  weights: { health: 0.56, club: 0.44 },
   radius: 2.6,
 };
 
@@ -356,10 +407,14 @@ export interface DifficultyPreset {
   police: number;
 }
 
+// Nitrous gives a rival a way back to you, so the field rides closer together
+// than it used to and everybody spends longer over the police's idea of a speed
+// limit. Aggression and police came down for the harder two when it went in,
+// which leaves about as many finished races as there were before.
 export const DIFFICULTY: Record<DifficultyKey, DifficultyPreset> = {
   easy: { label: 'ROOKIE', rivalSkill: 0.9, traffic: 0.65, aggression: 0.6, distance: RACE_DISTANCE, police: 1.4 },
-  normal: { label: 'RASHER', rivalSkill: 1.0, traffic: 0.9, aggression: 1.0, distance: RACE_DISTANCE, police: 1.8 },
-  hard: { label: 'OUTLAW', rivalSkill: 1.02, traffic: 1.05, aggression: 1.4, distance: RACE_DISTANCE, police: 2.0 },
+  normal: { label: 'RASHER', rivalSkill: 1.0, traffic: 0.9, aggression: 0.75, distance: RACE_DISTANCE, police: 1.45 },
+  hard: { label: 'OUTLAW', rivalSkill: 1.02, traffic: 1.05, aggression: 1.0, distance: RACE_DISTANCE, police: 1.5 },
 };
 
 export const POLICE = {

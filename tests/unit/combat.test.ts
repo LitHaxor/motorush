@@ -4,14 +4,14 @@ import {
   canAttack, startAttack, isInReach, resolveSwings, weaponDamage, swingProgress,
 } from '../../src/sim/combat';
 import { COMBAT, HEALTH } from '../../src/sim/config';
-import { stepRacer } from '../../src/sim/physics';
+import { NEUTRAL_INPUT, stepRacer } from '../../src/sim/physics';
 import { Track } from '../../src/sim/track';
 import type { Racer } from '../../src/sim/types';
 
 const track = new Track({ seed: 2, length: 1000 });
 /** Run the swing forward to the frame where it actually connects. */
 const advanceToStrike = (rs: Racer[]) => {
-  for (const r of rs) stepRacer(r, track, { throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false }, COMBAT.windup + 0.001);
+  for (const r of rs) stepRacer(r, track, NEUTRAL_INPUT, COMBAT.windup + 0.001);
   return resolveSwings(rs);
 };
 

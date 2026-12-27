@@ -657,7 +657,7 @@ export class GameView {
         case 'pickup': {
           const rig = this.pickupRigs.get(e.pickup.id);
           if (rig) rig.root.visible = false;
-          const tint = e.kind === 'health' ? 0x25d366 : e.kind === 'boost' ? 0x3aa8ff : 0xd98b3a;
+          const tint = e.kind === 'health' ? 0x25d366 : 0xd98b3a;
           this.particles.burst(this.worldPos(e.racer, 1.1), tint);
           break;
         }

@@ -42,7 +42,6 @@
         </div>
         <div class="pills">
           <span class="pill pill--weapon" id="hud-weapon" hidden>CLUB</span>
-          <span class="pill pill--boost" id="hud-boost" hidden>NITRO</span>
         </div>
       </div>
 
@@ -50,6 +49,10 @@
         <div class="speedo">
           <span class="speedo__value" id="hud-speed">0</span>
           <span class="speedo__unit">KM/H</span>
+        </div>
+        <div class="nos" id="hud-nos" role="meter" aria-label="Nitrous" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+          <div class="nos__label"><span>NOS</span><span class="nos__state" id="hud-nos-state"></span></div>
+          <div class="nos__track"><div class="nos__fill"></div></div>
         </div>
       </div>
 
@@ -79,6 +82,7 @@
           <button class="touch__btn touch__btn--punch" data-touch="attack-left" aria-label="Punch left">✊</button>
           <button class="touch__btn touch__btn--punch" data-touch="attack-right" aria-label="Punch right">✊</button>
           <button class="touch__btn touch__btn--brake" data-touch="brake" aria-label="Brake">BRAKE</button>
+          <button class="touch__btn touch__btn--nos" data-touch="nitrous" aria-label="Nitrous">NOS</button>
           <button class="touch__btn touch__btn--gas" data-touch="throttle" aria-label="Throttle">GAS</button>
         </div>
       </div>
@@ -186,6 +190,7 @@
             <dl class="keys">
               <div><dt>W / ↑</dt><dd>Throttle</dd></div>
               <div><dt>S / ↓</dt><dd>Brake</dd></div>
+              <div><dt>Shift / N</dt><dd>Nitrous (hold)</dd></div>
               <div><dt>A D / ← →</dt><dd>Steer</dd></div>
               <div><dt>Q / E</dt><dd>Punch left / right</dd></div>
               <div><dt>F</dt><dd>Punch nearest rider</dd></div>
@@ -193,7 +198,7 @@
               <div><dt>P / Esc</dt><dd>Pause</dd></div>
               <div><dt>M</dt><dd>Mute</dd></div>
             </dl>
-            <p class="hint">Gamepad and touch are supported. Hold the throttle as the lights go out for a launch boost.</p>
+            <p class="hint">Gamepad and touch are supported. Hold the throttle as the lights go out for a launch boost. The nitrous tank refills itself, faster at speed, and for near misses and punches that land.</p>
           </div>
         </div>
       </section>

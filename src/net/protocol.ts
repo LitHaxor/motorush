@@ -90,6 +90,10 @@ export interface RacerSnapshot {
    * for no reason anybody could see. One number a rider a frame.
    */
   attackTimer: number;
+  /** What is in their nitrous tank, 0..1. */
+  nitrous: number;
+  /** Lit right now, so everybody sees the flame. */
+  firing: boolean;
   place: number;
   /**
    * When they crossed the line, on the host's race clock. Null until they do.
@@ -249,6 +253,8 @@ export function decode(raw: string): NetMessage | null {
           riderPhase: oneOf(r.riderPhase, RIDER_PHASES, 'standing'),
           attackDir: dir(r.attackDir),
           attackTimer: Math.max(0, num(r.attackTimer)),
+          nitrous: clamp01(r.nitrous),
+          firing: bool(r.firing),
           place: num(r.place, 1),
           finishTime: typeof r.finishTime === 'number' && Number.isFinite(r.finishTime)
             ? r.finishTime
@@ -323,6 +329,7 @@ export function decode(raw: string): NetMessage | null {
         steer: Math.min(1, Math.max(-1, num(i.steer))),
         attackLeft: bool(i.attackLeft),
         attackRight: bool(i.attackRight),
+        nitrous: bool(i.nitrous),
       },
     };
   }

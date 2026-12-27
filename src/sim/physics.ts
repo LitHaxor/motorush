@@ -2,9 +2,10 @@
 // target exponentially, steering is a direct lateral rate scaled by speed, and
 // corners push you toward the outside quadratically.
 
-import { HOP, BIKE, CRASH, HEALTH, TRACK } from './config';
+import { HOP, BIKE, CRASH, HEALTH, NITROUS, TRACK } from './config';
 import type { Car } from './types';
 import { clamp, damp } from './mathx';
+import { tickNitrous } from './nitrous';
 import { isRiding, knockDown, remount, damageRacer, speedCap } from './racer';
 import type { Track } from './track';
 import type { Racer, RacerInput, SimEvent } from './types';
@@ -37,6 +38,7 @@ export const NEUTRAL_INPUT: Readonly<RacerInput> = Object.freeze({
   steer: 0,
   attackLeft: false,
   attackRight: false,
+  nitrous: false,
 });
 
 export interface StepContext {
@@ -83,6 +85,21 @@ function regenerate(r: Racer, dt: number): void {
 }
 
 /**
+ * Everything about a rider that runs on the clock rather than on the road.
+ *
+ * Apart from the motion because a rider on another machine moves their own bike
+ * and says where it is, and is not integrated here at all - but their punch
+ * still has to land, their club wear out and their tank fill, and those are
+ * counted here.
+ */
+export function tickRider(r: Racer, input: Readonly<RacerInput>, dt: number): void {
+  tickTimers(r, dt);
+  regenerate(r, dt);
+  // The brake shuts the valve: nobody means both.
+  tickNitrous(r, input.nitrous && !(input.brake > 0.2), dt);
+}
+
+/**
  * Advance one racer by `dt`. Returns events (crashes etc.) so the caller can
  * drive audio/FX without the sim knowing anything about them.
  */
@@ -94,8 +111,7 @@ export function stepRacer(
   ctx: StepContext = {},
 ): SimEvent[] {
   const events: SimEvent[] = [];
-  tickTimers(r, dt);
-  regenerate(r, dt);
+  tickRider(r, input, dt);
 
   if (r.state === 'down') {
     // The bike carries its speed down the road and bleeds it off slowly, so a
@@ -176,7 +192,9 @@ export function stepRacer(
   if (!isRiding(r)) return events;
 
   const cap = speedCap(r, track);
-  const throttle = clamp(input.throttle ?? 0, 0, 1);
+  // Lighting it is opening it: a thumb that slides off GAS onto NOS is asking
+  // for more, not for none.
+  const throttle = r.firing ? 1 : clamp(input.throttle ?? 0, 0, 1);
   const brake = clamp(input.brake ?? 0, 0, 1);
   const steer = clamp(input.steer ?? 0, -1, 1);
 
@@ -184,7 +202,8 @@ export function stepRacer(
   if (throttle > 0) {
     const target = cap * throttle;
     if (r.speed < target) {
-      r.speed = damp(r.speed, target, BIKE.accelRate * (0.65 + 0.35 * throttle), dt);
+      const pull = BIKE.accelRate * (r.firing ? NITROUS.accelGain : 1);
+      r.speed = damp(r.speed, target, pull * (0.65 + 0.35 * throttle), dt);
     } else {
       r.speed -= BIKE.coastDecel * 0.6 * dt;
     }
@@ -200,7 +219,9 @@ export function stepRacer(
 
   // A descent can carry you past the normal cap, but only so far.
   const ceiling = slope < 0 ? cap * BIKE.downhillOverspeed : cap * 1.02;
-  r.speed = Math.max(0, r.speed > ceiling ? Math.max(ceiling, r.speed - BIKE.scrub * dt) : r.speed);
+  const burnt = r.nitrousRest < NITROUS.overrun && !track.isOffRoad(r.lateral, r.s);
+  const shed = (burnt ? NITROUS.bleed : BIKE.scrub) * dt;
+  r.speed = Math.max(0, r.speed > ceiling ? Math.max(ceiling, r.speed - shed) : r.speed);
   if (r.speed > r.bestSpeed) r.bestSpeed = r.speed;
 
   // --- lateral ---------------------------------------------------------

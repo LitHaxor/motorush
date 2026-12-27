@@ -1,16 +1,16 @@
-// Roadside pickups: health, a club to swing, and a nitro boost.
+// Roadside pickups: health, and a club to swing.
 
 import { PICKUPS, TRACK, HEALTH } from './config';
-import { isRiding, giveWeapon, giveBoost } from './racer';
+import { isRiding, giveWeapon } from './racer';
 import { clamp } from './mathx';
 import type { Track } from './track';
 import type { Pickup, PickupKind, Racer, Rng, SimEvent } from './types';
 
-export const PICKUP_TYPES: readonly PickupKind[] = ['health', 'club', 'boost'];
+export const PICKUP_TYPES: readonly PickupKind[] = ['health', 'club'];
 
 function rollType(rng: Rng): PickupKind {
   const w = PICKUPS.weights;
-  const total = w.health + w.club + w.boost;
+  const total = w.health + w.club;
   let roll = rng() * total;
   for (const type of PICKUP_TYPES) {
     roll -= w[type];
@@ -48,10 +48,8 @@ export function collectPickups(racers: readonly Racer[], pickups: readonly Picku
       p.taken = true;
       if (p.type === 'health') {
         r.health = Math.min(r.maxHealth, r.health + PICKUPS.healthAmount);
-      } else if (p.type === 'club') {
-        giveWeapon(r, 'club');
       } else {
-        giveBoost(r);
+        giveWeapon(r, 'club');
       }
       events.push({ type: 'pickup', racer: r, pickup: p, kind: p.type });
       break;

@@ -1,13 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { World, COUNTDOWN_TIME } from '../../src/sim/world';
 import { knockDown } from '../../src/sim/racer';
-import { POLICE, DIFFICULTY, CRASH } from '../../src/sim/config';
+import { BIKE, POLICE, DIFFICULTY, CRASH, NITROUS } from '../../src/sim/config';
 import { parkSpotBeside } from '../../src/sim/ai';
 import type { DifficultyKey, Racer, RacerInput, SimEvent } from '../../src/sim/types';
 
 const DT = 1 / 60;
 const INPUT = (over: Partial<RacerInput> = {}): RacerInput => ({
-  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false, ...over,
+  throttle: 0, brake: 0, steer: 0, attackLeft: false, attackRight: false,
+  nitrous: false, ...over,
 });
 
 /** Run out the countdown. Returns everything the sim emitted along the way. */
@@ -1178,6 +1179,72 @@ describe('World: a rider owns their own bike', () => {
     expect(w.acceptClaim(them.id, claimAt(them.s + 1, 400), DT)).toBe(false);
     expect(w.acceptClaim(them.id, claimAt(them.s + 1, 0, 500), DT)).toBe(false);
     expect(w.acceptClaim(them.id, claimAt(Number.NaN, 0), DT)).toBe(false);
+  });
+
+  describe('with the nitrous lit', () => {
+    const FLAT_OUT = BIKE.maxSpeed * BIKE.boostMultiplier * BIKE.downhillOverspeed;
+
+    /** Ride somebody else's bike at `speed` for `seconds`; how much of it was believed. */
+    function ride(w: World, them: Racer, speed: number, seconds: number, nitrous: boolean): number {
+      let believed = 0;
+      const ticks = Math.round(seconds * 60);
+      for (let i = 0; i < ticks; i++) {
+        const to = them.s + speed * DT;
+        const held = new Map([[them.id, INPUT({ throttle: 1, nitrous })]]);
+        w.step(DT, INPUT(), held, new Map([[them.id, claimAt(to, them.lateral, speed)]]));
+        if (them.s === to) believed++;
+      }
+      return believed / ticks;
+    }
+    const race = (): { w: World; them: Racer } => {
+      const w = new World({ seed: 61 });
+      startRace(w);
+      for (const car of w.traffic.cars) car.active = false;
+      return { w, them: w.rivals[0] };
+    };
+
+    it('believes the fastest a boosted bike can honestly go, and the run down after', () => {
+      const { w, them } = race();
+      ride(w, them, 80, 0.2, true);
+      expect(ride(w, them, FLAT_OUT, 2, true)).toBe(1);
+      expect(them.firing).toBe(true);
+      expect(ride(w, them, FLAT_OUT, 1, false)).toBe(1);
+    });
+
+    it('does not believe that speed from a rider who never lit it', () => {
+      const { w, them } = race();
+      expect(ride(w, them, FLAT_OUT, 1, false)).toBe(0);
+    });
+
+    it('stops believing a rider whose tank would have run dry', () => {
+      // The button held for ever. The tank is counted here, not taken on trust,
+      // so it buys a tankful and what it takes to slow down again.
+      const { w, them } = race();
+      expect(ride(w, them, FLAT_OUT, NITROUS.burnTime, true)).toBeGreaterThan(0.95);
+      ride(w, them, FLAT_OUT, NITROUS.overrun + 0.1, true);
+      expect(them.nitrousSpent).toBe(true);
+      expect(ride(w, them, FLAT_OUT, 0.5, true)).toBe(0);
+    });
+  });
+
+  it('still counts a claimed rider\'s punch, club and tank', () => {
+    // Moving their own bike is all they do for themselves. Skipping the rest
+    // with it left a guest's arm wound up for ever and never landing.
+    const w = new World({ seed: 61 });
+    startRace(w);
+    for (const car of w.traffic.cars) car.active = false;
+    const [them, victim] = [w.rivals[0], w.rivals[1]];
+    for (const r of w.rivals) r.s = 900;
+    Object.assign(them, { s: 300, lateral: 2, weapon: 'club', weaponTimer: 5, nitrous: 0.5 });
+    expect(w.requestAttackFor(them.id, 1)).toBe(true);
+    for (let i = 0; i < 30; i++) {
+      Object.assign(victim, { s: them.s + 0.5, lateral: 4, speed: 30, state: 'ride' });
+      w.step(DT, INPUT(), new Map([[them.id, INPUT({ throttle: 1 })]]),
+        new Map([[them.id, claimAt(them.s + 0.5, 2, 30)]]));
+    }
+    expect(them.hitsLanded).toBe(1);
+    expect(them.weaponTimer).toBeCloseTo(4.5, 1);
+    expect(them.nitrous).toBeGreaterThan(0.5);
   });
 
   it('does not simulate a bike it has just been told about', () => {

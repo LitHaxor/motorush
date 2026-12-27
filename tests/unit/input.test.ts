@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { InputManager } from '../../src/input/input';
 
 /** A stand-in for window that records what got bound. */
@@ -59,6 +59,68 @@ describe('the racing line key', () => {
     win.fire('keydown', { ...key('KeyL'), repeat: true });
     win.fire('keydown', key('KeyL', textField));
     expect(presses).toBe(1);
+  });
+});
+
+describe('holding the nitrous', () => {
+  const shift = (code: string, shiftKey: boolean) => ({ ...key(code), shiftKey });
+
+  it('burns for as long as either Shift, or N, is down', () => {
+    for (const code of ['ShiftLeft', 'ShiftRight', 'KeyN']) {
+      win.fire('keydown', shift(code, code !== 'KeyN'));
+      expect(input.sample().nitrous).toBe(true);
+      win.fire('keyup', shift(code, false));
+      expect(input.sample().nitrous).toBe(false);
+    }
+  });
+
+  it('is not a punch, which is what left Shift used to be', () => {
+    win.fire('keydown', shift('ShiftLeft', true));
+    expect(input.consumeAttacks()).toEqual([]);
+  });
+
+  it('leaves the other keys alone while Shift is held', () => {
+    win.fire('keydown', shift('ShiftLeft', true));
+    win.fire('keydown', shift('KeyW', true));
+    win.fire('keydown', shift('KeyD', true));
+    expect(input.sample()).toMatchObject({ throttle: 1, steer: 1, nitrous: true });
+  });
+
+  it('lets go when the window does', () => {
+    win.fire('keydown', shift('ShiftLeft', true));
+    win.fire('blur', {});
+    expect(input.sample().nitrous).toBe(false);
+  });
+
+  it('lets go of a Shift whose release never arrived', () => {
+    // Windows, with both held: one keyup between the two of them.
+    win.fire('keydown', shift('ShiftLeft', true));
+    win.fire('keydown', shift('ShiftRight', true));
+    win.fire('keyup', shift('ShiftRight', false));
+    expect(input.sample().nitrous).toBe(false);
+
+    // Or the system kept it, and the first we hear is another key without it.
+    win.fire('keydown', shift('ShiftLeft', true));
+    win.fire('keydown', shift('KeyW', false));
+    expect(input.sample()).toMatchObject({ throttle: 1, nitrous: false });
+  });
+
+  it('works from a thumb, and lets go with everything else', () => {
+    input.setTouch({ nitrous: true });
+    expect(input.sample().nitrous).toBe(true);
+    win.fire('blur', {});
+    expect(input.sample().nitrous).toBe(false);
+  });
+
+  it('works from Y on a gamepad', () => {
+    const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+    vi.stubGlobal('navigator', { getGamepads: () => [{ axes: [0, 0], buttons }] });
+    win.fire('gamepadconnected', { gamepad: { index: 0 } });
+    expect(input.sample().nitrous).toBe(false);
+    buttons[3].pressed = true;
+    expect(input.sample()).toMatchObject({ nitrous: true, throttle: 0 });
+    expect(input.consumeAttacks()).toEqual([]);
+    vi.unstubAllGlobals();
   });
 });
 
