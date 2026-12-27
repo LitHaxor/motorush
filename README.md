@@ -7,7 +7,7 @@ mentioning. Punch your rivals off their bikes, dodge oncoming traffic at
 
 ![built with Three.js](https://img.shields.io/badge/three.js-r169-black)
 ![typescript](https://img.shields.io/badge/typescript-strict-3178c6)
-![tests](https://img.shields.io/badge/tests-99%20unit%20%2B%2026%20e2e-success)
+![tests](https://img.shields.io/badge/tests-1%2C225%20unit%20%2B%2060%20e2e-success)
 
 ## Playing
 
@@ -31,6 +31,10 @@ chevrons painted ahead show the line, coloured by your speed now against the
 speed to be doing there: green is fine, amber is close, red means brake. Take one
 too fast and the tyres let go, and you run wide into the barrier.
 
+**Auto brake** slows you for whatever is coming, even with the throttle held, and is
+on until you switch it off in the menu. Holding the arrow into a bend takes you round
+it either way, and no further than the inside of it.
+
 **Nitrous:** every bike carries a tank, and it fills itself back up. Hold the
 button to burn it - about three seconds from full - and let go to stop. It
 refills faster the faster you ride, and in lumps for passing a car with less
@@ -45,6 +49,9 @@ throttle to make them hustle.
 comes after you. Stay alongside one for two seconds and you're **BUSTED**.
 Outrun them by 185 m, or knock them down three times, and they give up.
 
+**How it ends:** in slow motion, whichever way it does. First over the line sits up and
+spreads their arms. A tap, `Enter`, `Space` or `Esc` moves on.
+
 ## Running it
 
 ```bash
@@ -57,9 +64,9 @@ npm run preview    # serve the built bundle on :4173
 ### Tests
 
 ```bash
-npm test           # 99 unit tests (headless simulation, node)
+npm test           # 1,225 unit tests (headless simulation, node)
 npm run coverage   # coverage gate: 80% lines / 75% branches
-npm run test:e2e   # 26 Playwright tests, desktop + mobile
+npm run test:e2e   # 60 Playwright tests, desktop + mobile
 npm run test:all   # unit -> build -> e2e
 ```
 
@@ -87,10 +94,12 @@ src/
 │   └── world.ts      Orchestrator; step(dt, input) → SimEvent[]
 ├── between.ts  Draws the race part of the way between two steps, on any screen
 ├── forecast.ts Picks the next road so that it does not look like the last
+├── intro.ts    The film behind the menu: what it is of, and staging it
 ├── render/     Three.js layer. Reads sim state, never writes it.
 │   └── physics/      What a crash looks like, in Jolt: bodies, bikes, cars, clutter
 ├── audio/      Web Audio synthesis (no sound files)
 ├── input/      Keyboard, gamepad and touch merged into one input
+│   └── assist.ts     What is made of it in a corner: held to the bend, and slowed for it
 └── ui/         HUD and screen overlays (plain DOM)
     └── minimap.ts    The road ahead from above: what is on the map, then the drawing of it
 ```
@@ -136,6 +145,20 @@ skies (`weather.ts`). At night nearly all the light is lamps. A headlight does m
 the work out of town, and what lies beyond it - paint, signs, studs on the barrier -
 throws its light back (`throwBack` in `headlamps.ts`). To look at one on purpose, add
 `?offline=1&hour=night&weather=rain` to the address.
+
+**The film behind the menu.** Scenes of six to ten seconds, five or so to a road: a race,
+a patrol close behind, a way through the traffic, a fight, nitrous, a jump, and now and
+then a crash (`intro.ts`). Each has a place, weather and an hour of its own, and every
+third is by night. A road already built can be put at any hour (`setSky` in `view.ts`)
+in a frame or two; another road takes a second, so that happens under a fade, and only
+once the menu has been left alone. Anybody who asks for less motion gets a painting.
+
+**The last of a race.** `endings.ts` has the finish and the arrest and `aftermath.ts` the
+beating. Each says where the camera is, how fast time goes and when to put the word up,
+and there is a clock on all of them: whatever goes wrong, the board comes.
+
+**Help in the corners.** It is done to the player's input before the race sees it, so the
+simulation, the rivals and everybody else in the room know nothing about it.
 
 **Pictures.** A megabyte of leaves is thirty-eight on the graphics card, so the
 card is asked to pack every picture down to a quarter while the loading screen is
