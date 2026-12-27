@@ -100,6 +100,9 @@ export const cardGeometry = (): THREE.BufferGeometry => {
   return geo;
 };
 
+/** Metres across a spray of leaves, the most of a tree that ever changes at once. */
+const CLUMP = 0.45;
+
 const DECLARE = `
 varying vec2 vNear;
 varying vec2 vNext;
@@ -107,6 +110,7 @@ varying float vBetween;
 varying vec3 vRight;
 varying vec3 vToEye;
 varying float vRise;
+varying vec2 vClump;
 `;
 
 // Turned about its own root to face whoever is looking - which, while shadows
@@ -131,6 +135,7 @@ vNext = FRAME(mod(side + 1.0, ${VIEWS}.0));
 vRight = right;
 vToEye = toEye;
 vRise = position.y;
+vClump = position.xy * stretch / ${CLUMP.toFixed(2)};
 `;
 
 // The world position is worked out above, so three must not apply the instance
@@ -140,8 +145,10 @@ vec4 mvPosition = viewMatrix * vec4(transformed, 1.0);
 gl_Position = projectionMatrix * mvPosition;
 `;
 
-// Between two photographs, some pixels take one and some the other. Fading
-// between them shows two trees at once.
+// Between two photographs, some of the tree is one and some the other. Fading
+// between them shows two trees at once, and choosing pixel by pixel draws the
+// nearest ones through a printer's screen. So it goes over a spray of leaves at a
+// time, each in its own moment and in its own place on the tree.
 const CUT_OUT = `
 float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 vec2 cardUv = grain < smoothstep(0.3, 0.7, vBetween) ? vNext : vNear;

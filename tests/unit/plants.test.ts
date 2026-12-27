@@ -36,6 +36,19 @@ describe('photographed plants', () => {
       expect(shader.fragmentShader).toContain('outlineMap');
     }
   });
+
+  it('change from one photograph to the next by leaves, not by pixels', () => {
+    // Chosen by where a pixel is on the screen, a near tree half way between two
+    // was a mesh of dots with the sky showing through.
+    const { surface, shadow } = cardMaterials({ colour: new THREE.Texture(), facing: new THREE.Texture(), outline: new THREE.Texture() });
+    for (const [material, lib] of [[surface, THREE.ShaderLib.physical], [shadow, THREE.ShaderLib.depth]] as const) {
+      const shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} };
+      material.onBeforeCompile(shader as never, null as never);
+      const choice = shader.fragmentShader.slice(shader.fragmentShader.indexOf('vec2 cardUv'), shader.fragmentShader.indexOf('discard'));
+      expect(choice).toContain('vClump');
+      expect(shader.fragmentShader).not.toContain('gl_FragCoord');
+    }
+  });
 });
 
 describe('the forest behind the roadside trees', () => {
