@@ -8,9 +8,10 @@
 import { type APIRequestContext, type Browser, type Page, expect, test } from '@playwright/test';
 import type {} from '../../src/main';
 import { GAME_VERSION } from '../../src/net/version';
+import { gameAt } from './helpers';
 
 // Online is the default; the flag here only points it at the local emulator.
-const ONLINE = '/?emulator=1';
+const ONLINE = gameAt('emulator=1');
 
 /**
  * Every rider is a whole browser running a software-GL WebGL scene, and a
@@ -94,6 +95,18 @@ const racing = (page: Page) =>
   page.waitForFunction(() => window.motorush?.mode() === 'racing', null, { timeout: 30_000 });
 
 const online = (page: Page) => page.evaluate(() => window.motorush!.online());
+
+/** From now on, how many times this browser has built a race. */
+async function countBuilds(page: Page): Promise<() => Promise<number>> {
+  await page.evaluate(() => {
+    const seen = window as unknown as { __rbView: { rebuild(w: unknown): void }; builds: number };
+    const view = seen.__rbView;
+    const build = view.rebuild.bind(view);
+    seen.builds = 0;
+    view.rebuild = (w) => { seen.builds++; build(w); };
+  });
+  return () => page.evaluate(() => (window as unknown as { builds: number }).builds);
+}
 
 const snapshot = (page: Page) =>
   page.evaluate(() => {
@@ -372,12 +385,16 @@ test.describe('an online match', () => {
     await inLobby(host);
     await guest.click('#btn-quick');
     await inLobby(guest);
+    const built = await countBuilds(host);
     await host.click('#btn-launch');
     await Promise.all([racing(host), racing(guest)]);
 
     await guest.waitForFunction(() => (window.motorush!.online()?.buffered ?? 0) > 0, null, {
       timeout: 30_000,
     });
+    // One flag, one race. The owner hears of its own twice over.
+    await host.waitForTimeout(2500);
+    expect(await built()).toBe(1);
 
     // The host takes the win, so the guest comes home behind somebody - which
     // is how it was reported and the case where a rider is left waiting with

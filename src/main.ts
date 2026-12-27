@@ -111,6 +111,16 @@ function emulatorRequested(): boolean {
   return urlFlag('emulator');
 }
 
+/** `?quality=low` or `high`, for a machine that knows better than we do. */
+function pictureAsked(): 'low' | 'high' | 'auto' {
+  try {
+    const asked = new URLSearchParams(window.location.search).get('quality');
+    return asked === 'low' || asked === 'high' ? asked : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
 function urlFlag(name: string): boolean {
   try {
     return new URLSearchParams(window.location.search).get(name) === '1';
@@ -212,6 +222,8 @@ class Game {
    * ridden, because the room still said it had started.
    */
   private racedAt: number | null = null;
+  /** Whether the room has been back in the lobby since then. */
+  private flagDown = true;
   /**
    * Which race the world we are holding was built for.
    *
@@ -285,7 +297,7 @@ class Game {
   async boot(): Promise<void> {
     this.screens.show('loading');
     try {
-      this.view = await GameView.create(this.canvas, this.world);
+      this.view = await GameView.create(this.canvas, this.world, { quality: pictureAsked() });
       this.view.onThunder = (delay) => this.audio.thunder(delay);
       this.view.onBlind = (blind) => this.setBlind(blind);
       this.screens.setBlind(this.view.blind);
@@ -427,6 +439,7 @@ class Game {
 
     this.online = online;
     this.mode = 'lobby';
+    this.flagDown = true;
     online.onRoom((room) => {
       if (!room) {
         // The owner closed the tab and took the room with them. Mid-race that
@@ -449,9 +462,20 @@ class Game {
           if (this.mode !== 'lobby' && this.mode !== 'menu') this.applySeatNames();
           return;
         }
+        // The owner hears of its own flag twice: once from this browser, with a
+        // guess at the time, and once from the server with the right one. Taken
+        // for another race, it built the whole of it again and put its own riders
+        // back on the grid a second or two after they had left it.
+        if (online.isHost && !this.flagDown) {
+          if (this.worldRound === this.racedAt) this.worldRound = room.startedAt;
+          this.racedAt = room.startedAt;
+          return;
+        }
+        this.flagDown = false;
         void this.beginOnlineRace(room.startedAt);
         return;
       }
+      this.flagDown = true;
       // Flag down: the room is a waiting room again, and the owner can drop it
       // a second time. Anyone already back in the lobby wants to see who is
       // still here for the next one.

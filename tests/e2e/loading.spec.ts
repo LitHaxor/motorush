@@ -2,7 +2,7 @@
 // has to end in a race.
 
 import { test, expect } from '@playwright/test';
-import { startRace } from './helpers';
+import { gameAt, startRace } from './helpers';
 
 /** One of everything, each of which stands or falls by a different piece of code. */
 const ONE_OF_EACH = [
@@ -20,7 +20,7 @@ test('a race starts even if some of the files never answer', async ({ page }) =>
   // Taken, and never answered: neither an error nor a file.
   for (const file of ONE_OF_EACH) await page.route(`**/${file}`, () => { held++; });
 
-  await page.goto('/?offline=1');
+  await page.goto(gameAt('offline=1'));
   await page.waitForFunction(() => window.motorush?.ready() === true, null, { timeout: 150_000 });
   expect(held).toBe(ONE_OF_EACH.length);
   await startRace(page, { seed: 5 });
@@ -32,7 +32,7 @@ test('a race starts even if none of them exist', async ({ page }) => {
   const thrown: string[] = [];
   page.on('pageerror', (e) => thrown.push(e.message));
   await page.route(/\/(textures|plants|sky|models|town|people)\//, (route) => route.fulfill({ status: 404 }));
-  await page.goto('/?offline=1');
+  await page.goto(gameAt('offline=1'));
   await page.waitForFunction(() => window.motorush?.ready() === true, null, { timeout: 90_000 });
   await startRace(page, { seed: 5 });
   expect(thrown).toEqual([]);
