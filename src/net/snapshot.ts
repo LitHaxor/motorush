@@ -89,11 +89,15 @@ export function capturePickups(pickups: readonly Pickup[]): number[] {
  * One way only: a pickup does not come back, so a guest never needs telling
  * that one has reappeared, and an id missing from a frame means nothing more
  * than that nobody has touched it yet.
+ *
+ * Returns the ones that have only just gone.
  */
-export function applyPickups(pickups: readonly Pickup[], taken: readonly number[]): void {
-  if (!taken.length) return;
+export function applyPickups(pickups: readonly Pickup[], taken: readonly number[]): Pickup[] {
+  if (!taken.length) return [];
   const gone = new Set(taken);
-  for (const p of pickups) if (gone.has(p.id)) p.taken = true;
+  const now = pickups.filter((p) => !p.taken && gone.has(p.id));
+  for (const p of now) p.taken = true;
+  return now;
 }
 
 /**

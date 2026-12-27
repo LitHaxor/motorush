@@ -17,6 +17,7 @@ import { type NetSession, connect, readConfig } from './net/session';
 import { type JoinMode, type OnlineRace, goOnline } from './net/online';
 import { GRID_SLOTS, VersionMismatch } from './net/lobby';
 import { DIFFICULTY, RIVALS } from './sim/config';
+import { GuestNews } from './net/guestnews';
 import {
   applyCars, applyPeds, applyPickups, applyRacers, reconcileLocalRacer,
 } from './net/snapshot';
@@ -189,6 +190,7 @@ class Game {
    * until a frame actually leaves.
    */
   private pendingSwings: AttackSide[] = [];
+  private guestNews = new GuestNews();
   /** Set while a guest is riding its own simulation because the host is quiet. */
   private localControl = false;
   /** When the link last got a word in edgeways, so it cannot nag. */
@@ -613,6 +615,7 @@ class Game {
     // A guest does not get to decide how its own race ends - the host does,
     // and tells us on the next frame. Offline and on the host, we decide.
     this.world.authority = !(this.online !== null && !this.online.isHost);
+    this.guestNews = new GuestNews();
     this.applySeatNames();
 
     this.view?.rebuild(this.world);
@@ -1013,12 +1016,13 @@ class Game {
     applyRacers(this.world.racers, frame.racers, this.world.localRacer.id);
     // Ours to ride: the host is echoing back what we sent it, so its copy
     // only steps in when the two have genuinely come apart.
+    const health = this.world.localRacer.health;
     if (mine) reconcileLocalRacer(this.world.localRacer, mine, dt, { owned: true });
     // Police are the host's business entirely; a guest just draws whichever
     // patrols it is told about.
     applyRacers(this.world.adoptCops(frame.cops.map((c) => c.id)), frame.cops);
     applyCars(this.world.traffic.cars, frame.cars);
-    applyPickups(this.world.pickups, frame.taken);
+    const taken = applyPickups(this.world.pickups, frame.taken);
     applyPeds(this.world.pedestrians, frame.peds);
 
     // The host owns the race clock too. Without this a guest that joined
@@ -1026,10 +1030,12 @@ class Game {
     // the race end at all - its local rider is never simulated, so it would
     // sit on the start line for ever.
     //
-    // Of everything our own step called, the lights are the only part that is not
-    // the host's to call: they are its lights, but we are the ones watching them.
+    // Of everything our own step called, the lights are the host's too, but we are
+    // the ones watching them.
     const lights: SimEvent[] = events.filter((e) => e.type === 'countdown' || e.type === 'holeshot');
     lights.push(...this.world.followLights(frame.countdown, frame.phase));
+    // And what happens to our own bike, which is ridden here.
+    lights.push(...this.guestNews.read(events, this.world.localRacer, this.world.racers, health, taken, dt));
     if (lights.length) this.dispatch(lights);
 
     // How OUR race ended is written on our own bike. The host's verdict is the
