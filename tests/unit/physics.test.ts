@@ -519,6 +519,25 @@ describe('getting back on', () => {
     }
   });
 
+  it('looks for that room among the cars of the race they are in', () => {
+    const w = new World({ seed: 4 });
+    w.countdown = 0;
+    w.step(1 / 60, input());
+    const r = w.localRacer;
+    const [near, far] = [2, 3].map((lane) => w.track.laneAt(TRACK.laneCentres[lane], 600));
+    for (const other of w.rivals) other.s = 3000;
+    // Pulled up behind them, as a driver does.
+    w.traffic.cars.forEach((c, i) => Object.assign(c, {
+      active: true, dir: 1, laneIndex: 2, s: i ? 1500 + i * 90 : 592, lateral: near, speed: 0, swerve: 0,
+    }));
+    Object.assign(r, { s: 600, lateral: near, speed: 0 });
+    knockDown(r, 0.6);
+    Object.assign(r, { riderPhase: 'mounting', downTimer: 0.01 });
+    w.step(1 / 60, input());
+    expect(r.state).toBe('ride');
+    expect(Math.abs(r.lateral - far)).toBeLessThan(1);
+  });
+
   it('still happens when there is a car in every lane, with the most room there is', () => {
     const [, , near, far] = TRACK.laneCentres;
     const r = createRacer({ id: 1, s: 500, lateral: near });

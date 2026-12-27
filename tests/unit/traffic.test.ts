@@ -146,6 +146,25 @@ describe('TrafficSystem', () => {
     }
   });
 
+  it('stops for them at the mouth of a split too, where its lane moves over', () => {
+    // They were judged by where the car was, and it drifted across into them.
+    const road = new Track({ seed: 6, length: 4000, divided: [{ from: 1000, to: 2200, fork: true, halfWidth: 9 }] });
+    for (const at of [940, 970, 1000]) {
+      for (const [laneIndex, lane] of [[2, 2.25], [3, 6.75]]) {
+        for (const type of CAR_TYPES) {
+          const sys = new TrafficSystem(road, makeRng(77), { density: 1 });
+          only(sys, { s: at - 100, lateral: lane, laneIndex, speed: 24, cruise: 24, type });
+          sys.cars.length = 1;
+          const r = createRacer({ id: 1, s: at, lateral: road.laneAt(lane, at) });
+          for (let i = 0; i < 60 * 15; i++) {
+            sys.step(1 / 60, r.s, i / 60, [r], 0);
+            expect(collideWithTraffic([r], sys), `${type.key} in lane ${laneIndex} at ${at}`).toHaveLength(0);
+          }
+        }
+      }
+    }
+  });
+
   it('does not brake for a rider who is going past, or one it has passed', () => {
     const sys = build();
     const car = only(sys, { s: 100, lateral: 2.25, laneIndex: 2, speed: 20, cruise: 20 });

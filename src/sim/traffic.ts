@@ -359,15 +359,19 @@ export class TrafficSystem {
       // lifts off rather than driving straight through the back of it.
       car.brake = 0;
       if (car.dir === 1) {
+        const stretch = this.stretch(car);
         for (const r of racers) {
           if (!isRiding(r) && r.state !== 'down') continue;
-          if (Math.abs(r.lateral - car.lateral) > TRAFFIC.avoidWidth) continue;
-          const ahead = (r.s - car.s) * this.track.stretch(car.s, car.lateral);
+          const ahead = (r.s - car.s) * stretch;
           if (ahead < 0) continue;
           // From the front bumper, as it is behind another car. From the middle, a
           // truck pulled up with its bonnet in the back of them.
           const gap = ahead - car.type.length / 2 - BIKE_HALF.length;
           if (gap > TRAFFIC.lookAhead) continue;
+          // Where the lane will have taken it by then, not where it is: into a split
+          // it moves over, and somebody stopped there looked to be in the clear.
+          const over = this.middleOf(car.laneIndex, r.s) - this.middleOf(car.laneIndex, car.s);
+          if (Math.abs(r.lateral - car.lateral - over) > TRAFFIC.avoidWidth) continue;
           car.brake = Math.max(car.brake, brakeDemand(gap, car.speed - r.speed));
         }
       }
