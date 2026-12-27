@@ -190,6 +190,7 @@ export class Bits {
       pool.mesh.count = 0;
       pool.next = 0;
     }
+    this.stirring = false;
   }
 
   dispose(): void {

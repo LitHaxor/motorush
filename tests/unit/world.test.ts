@@ -1302,6 +1302,8 @@ describe('World: a rider owns their own bike', () => {
     /** Walk a claimed rider up to and over the flag. Returns what was raised. */
     function claimOverTheLine(w: World, them: Racer): SimEvent[] {
       const events: SimEvent[] = [];
+      // They go down the middle of the road, islands and all.
+      w.obstacles.length = 0;
       let guard = 0;
       while (them.s < w.raceDistance + 2 && guard++ < 20000) {
         const to = Math.min(them.s + 1, w.raceDistance + 2);

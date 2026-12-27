@@ -55,14 +55,16 @@ export const LAYER = {
   ridden: 7,
   /** Keeps a fallen bike on the road, above whatever is drawn along the edge. */
   fence: 8,
+  /** And everybody else on a bridge, where over the parapet is a long way down. */
+  brink: 9,
 } as const;
 export type Layer = (typeof LAYER)[keyof typeof LAYER];
 
-const LAYER_COUNT = 9;
+const LAYER_COUNT = 10;
 const TOUCHES: [Layer, Layer[]][] = [
   [LAYER.ground, [LAYER.person, LAYER.thrown, LAYER.wreck, LAYER.car, LAYER.prop, LAYER.bit]],
-  [LAYER.person, [LAYER.person, LAYER.wreck, LAYER.car, LAYER.prop]],
-  [LAYER.thrown, [LAYER.car, LAYER.prop]],
+  [LAYER.person, [LAYER.person, LAYER.wreck, LAYER.car, LAYER.prop, LAYER.brink]],
+  [LAYER.thrown, [LAYER.car, LAYER.prop, LAYER.brink]],
   [LAYER.wreck, [LAYER.wreck, LAYER.car, LAYER.prop, LAYER.fence]],
   [LAYER.car, [LAYER.car, LAYER.prop]],
   [LAYER.prop, [LAYER.prop, LAYER.ridden]],
@@ -294,7 +296,7 @@ export class PhysicsWorld {
     const moving = new J.BroadPhaseLayer(1);
     const broad = new J.BroadPhaseLayerInterfaceTable(LAYER_COUNT, 2);
     for (let l = 0; l < LAYER_COUNT; l++) {
-      broad.MapObjectToBroadPhaseLayer(l, l === LAYER.ground || l === LAYER.fence ? still : moving);
+      broad.MapObjectToBroadPhaseLayer(l, l === LAYER.ground || l === LAYER.fence || l === LAYER.brink ? still : moving);
     }
     this.look = {
       ray: new J.RRayCast(), settings: new J.RayCastSettings(),

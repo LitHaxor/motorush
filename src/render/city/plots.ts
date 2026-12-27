@@ -15,6 +15,8 @@ export interface Plot {
   hw: number;
   hd: number;
   yaw: number;
+  /** Kept clear rather than built on. */
+  open?: boolean;
 }
 
 /** The pavement round a junction or a roundabout, and a little over. */
@@ -107,6 +109,11 @@ export class Plots {
       }
     }
     return out;
+  }
+
+  /** Every building there is, once each. */
+  buildings(): Set<Plot> {
+    return new Set([...this.built.values()].flat().filter((p) => !p.open));
   }
 
   /** Take a plot if nobody has any of it. `slack` lets neighbours touch. */

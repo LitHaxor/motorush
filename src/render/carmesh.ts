@@ -17,6 +17,8 @@ export interface CarRig {
   braking: number;
   /** Give a recycled car another colour. */
   paint(colour: number): void;
+  /** Knock it in here, this deep, in its own space. Nothing, to beat it out again. */
+  dent?(at: THREE.Vector3 | null, depth?: number): void;
   /** Told every frame how far it has rolled, in metres, and how hard it is braking. */
   drive(rolled: number, brake: number): void;
   dispose(): void;

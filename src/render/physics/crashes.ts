@@ -22,11 +22,10 @@ import { Bits } from './bits';
 import { Garage, Shell, Traffic } from './cars';
 import { Clutter, Loose, PropStore } from './clutter';
 import { Crowd, type People } from './crowd';
-import { ownShape, pushIn } from './dent';
 import { loadJolt, PhysicsWorld, STEP, type Contact, type JoltModule, type Tag } from './engine';
 import { Flinch } from './flinch';
 import { measure, Person, personFilter } from './person';
-import { Lie, pitchAt, type Spot } from './place';
+import { Lie, pitchAt, type Spot, type Streets } from './place';
 import { placeProps } from './props';
 import { Puppet, type Faller } from './puppet';
 import { Spill, type Throw } from './spill';
@@ -68,6 +67,8 @@ export interface Rigs {
 export interface Standing {
   scenery: readonly Solidity[];
   features: readonly Drawn[];
+  /** The pavements, if there are any towns. */
+  streets: Streets | null;
 }
 
 /** What is remembered about each rider between frames. */
@@ -218,7 +219,7 @@ export class Crashes {
     if (this.broken) return;
     this.race = race;
     this.rigs = rigs;
-    this.lie = new Lie(race.track, race.biomes, ground, this.world);
+    this.lie = new Lie(race.track, race.biomes, ground, this.world, solids.streets);
     this.around = new Surroundings(this.world, this.lie, race.obstacles, solids.scenery, solids.features);
     this.traffic = new Traffic(this.garage, this.lie, this.bits);
     this.clutter = new Clutter(
@@ -271,9 +272,6 @@ export class Crashes {
       this.bits.update(1);
     }
     for (const { spill } of spills) spill.end();
-    const body = new THREE.SphereGeometry(1, 90, 90);
-    for (let i = 0; i < 8; i++) pushIn(ownShape(body), v.set(0, 0, 1), at.set(0, 0, -1), 0.3, 0.8);
-    body.dispose();
     this.bits.clear();
     this.world.tidy();
     this.particles = particles;
@@ -400,7 +398,6 @@ export class Crashes {
     crowd.watch(race.pedestrians, rigs.people, lie, focus, (s) => around.ensure(s));
     const passing = clutter.follow(focus, race.field, crashing);
 
-    traffic.hammer();
     const steps = this.stepsFor(race, dt);
     // Nobody down and nothing rolling: nothing to work out, so nothing is.
     const busy = passing || crowd.busy || spills.length > 0 || traffic.stirring || this.anythingLoose();
@@ -562,7 +559,8 @@ export class Crashes {
       pose[i].copy(rider.skeleton[i]).applyMatrix4(rider.root.matrixWorld);
     }
     const { body, frame, out } = this.kick(r, m, lie!);
-    m.spill = new Spill(lie!, person, wreck, r, m.speed, out);
+    const { kind } = this.against(r);
+    m.spill = new Spill(lie!, person, wreck, r, m.speed, out, kind === 'middle' || kind === 'parapet');
     m.spill.begin(pose, bike, m.speed, body, frame, this.clearOf(r));
     m.seen.s = r.s + m.slip.s;
     m.seen.lateral = r.lateral + m.slip.lateral;
@@ -581,7 +579,7 @@ export class Crashes {
   }
 
   /** What stops somebody going any further sideways here, and which way that is. */
-  private against(r: Racer): { kind: 'rail' | 'kerb' | 'middle' | null; way: number } {
+  private against(r: Racer): { kind: 'rail' | 'kerb' | 'middle' | 'parapet' | null; way: number } {
     const { track } = this.lie!;
     const { s, lateral } = r;
     if (track.medianAt(s) > 0 && Math.abs(lateral) < track.clearOfMiddle(s) + 0.6
@@ -590,6 +588,7 @@ export class Crashes {
     }
     const side = track.sideOf(lateral, s);
     if (track.limitAt(s, side) - side * lateral > 1.6) return { kind: null, way: side };
+    if (this.lie!.isOver(s)) return { kind: 'parapet', way: side };
     return { kind: this.lie!.walled(s, side) ? 'rail' : 'kerb', way: side };
   }
 
@@ -650,9 +649,11 @@ export class Crashes {
       tip(frame, 0.6, jitter(2), jitter(3));
     } else if (impact?.cause === 'barrier') {
       // Over the top of a rail or a kerb, and the bike along it. But off a wall
-      // down the middle you come back: there are lorries on the other side.
-      out = wall.kind === 'middle' ? -wall.way : wall.way;
-      const over = wall.kind === 'middle' ? 1.2 + pace : 2.6 + 2.8 * sev * pace;
+      // down the middle you come back, there being lorries on the other side; and
+      // off the parapet of a bridge, there being nothing.
+      const back = wall.kind === 'middle' || wall.kind === 'parapet';
+      out = back ? -wall.way : wall.way;
+      const over = back ? 1.2 + pace : 2.6 + 2.8 * sev * pace;
       move(body, go * 0.95, out * over, 3.9 + 1.4 * pace);
       tip(body, 2.5, out * over * 1.5, jitter(2));
       move(frame, roll, wall.way * (2.5 + 2 * pace), 0.7 + 0.9 * pace);

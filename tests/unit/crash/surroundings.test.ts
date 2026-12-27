@@ -46,8 +46,15 @@ describe('finding the road from a point in the world', () => {
 
 describe('the solid world', () => {
   let physics: PhysicsWorld;
-  // One with a corner, a roundabout, a street and an expressway on it.
-  const race = new World({ seed: 4 });
+  // One with a corner, a roundabout, a street and a bridge on it.
+  const race = ((): World => {
+    for (let seed = 1; seed < 200; seed++) {
+      const w = new World({ seed });
+      const has = new Set(w.track.features.map((f) => f.kind));
+      if (has.has('turn') && w.track.rings.length && w.track.junctions.length && w.track.bridges.length) return w;
+    }
+    throw new Error('nowhere has everything');
+  })();
   const { track } = race;
   const ground = buildGround(track, race.biomes, null);
   const built = builtAlong(track, ground);
@@ -67,7 +74,7 @@ describe('the solid world', () => {
   /** How high the solid world is here, over the middle of the road. */
   const surface = (s: number, lateral: number, from = 5): number | null => {
     const p = over(s, lateral, from);
-    const met = physics.ray(p.x, p.y, p.z, 0, -from - 30, 0);
+    const met = physics.ray(p.x, p.y, p.z, 0, -from - 70, 0);
     return met && from - met.distance;
   };
   const find = (kind: string) => {
@@ -81,7 +88,7 @@ describe('the solid world', () => {
     let checked = 0;
     for (let s = 40; s < 6900; s += 173) {
       around.ensure(s);
-      if (track.ringAt(s) || track.junctionAt(s, 30)) continue;
+      if (track.ringAt(s) || track.junctionAt(s, 30) || track.bridgeAt(s) > 0) continue;
       for (const lateral of [-32, -24, -8, -4, 2.25, 8, 11.4, 21, 32]) {
         // Boulders and trunks are allowed to be in the way, and so are gantries.
         if (race.obstacles.some((o) => Math.abs(o.s - s) < 3 && Math.abs(o.lateral - lateral) < 3)) continue;
@@ -103,8 +110,9 @@ describe('the solid world', () => {
   it('has a floor everywhere, joins and all', () => {
     const around = build();
     const holes: string[] = [];
-    for (const kind of ['turn', 'roundabout', 'junction']) {
-      const f = find(kind);
+    for (const kind of ['turn', 'roundabout', 'junction', 'bridge']) {
+      const f = kind === 'bridge' ? track.bridges[0]!.feature : find(kind);
+      const deep = kind === 'bridge' ? 60 : 4;
       for (let s = f.from + 0.37; s < f.to; s += 1) {
         // As it would be, for somebody down here that nobody is anywhere near.
         do around.follow(s, [s]); while (!around.settled);
@@ -113,8 +121,9 @@ describe('the solid world', () => {
           // The very middle of a bend, where every line across the road meets,
           // is one spot a hand's breadth wide.
           if (1 + track.curvatureAt(s) * lateral < 0.08) continue;
-          const got = surface(s, lateral, 30);
-          if (got === null || got < -4) holes.push(`${kind} s ${s.toFixed(0)} lateral ${lateral.toFixed(1)}: ${got}`);
+          // Straight down a seam a ray can miss both sides of it. A body cannot.
+          const got = surface(s, lateral, 30) ?? surface(s + 0.04, lateral + 0.06, 30);
+          if (got === null || got < -deep) holes.push(`${kind} s ${s.toFixed(0)} lateral ${lateral.toFixed(1)}: ${got}`);
         }
       }
     }
@@ -192,6 +201,33 @@ describe('the solid world', () => {
       };
       expect(past(LAYER.wreck, 0.3), `bike at ${s}`).toBeLessThan(0);
       expect(past(LAYER.person, 0.15), `rider at ${s}`).toBeGreaterThan(1);
+    }
+    around.dispose();
+  });
+
+  it('lets nobody over the side of a bridge, on the deck or above it', () => {
+    const [bridge] = track.bridges;
+    const around = build();
+    for (const s of [bridge!.from + 6, (bridge!.from + bridge!.to) / 2]) {
+      around.ensure(s);
+      expect(Math.abs(surface(s, 3)!), 'the deck').toBeLessThan(0.05);
+      for (const side of [-1, 1]) {
+        const p = track.toWorld(s, side * 7);
+        const right = new THREE.Vector3(Math.cos(p.heading), 0, -Math.sin(p.heading));
+        for (const [layer, up] of [[LAYER.person, 5], [LAYER.wreck, 3], [LAYER.thrown, 2]] as const) {
+          const thing = physics.solid({
+            shape: physics.box(0.2, 0.2, 0.2), layer, motion: 'loose', mass: 80, swept: true,
+            tag: { surface: 'body', listen: false, owner: null },
+          });
+          thing.place(new THREE.Vector3(p.x, p.y + 1, p.z), new THREE.Quaternion());
+          thing.move(right.clone().multiplyScalar(side * 9).setY(up), new THREE.Vector3());
+          for (let i = 0; i < 70; i++) physics.step();
+          thing.read(at, new THREE.Quaternion());
+          thing.destroy();
+          expect(at.y, `layer ${layer} side ${side}`).toBeGreaterThan(p.y - 0.2);
+          expect(side * locate(track, at.x, at.z, s).lateral).toBeLessThan(track.limitAt(s, side) + 0.1);
+        }
+      }
     }
     around.dispose();
   });

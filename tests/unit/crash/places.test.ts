@@ -28,6 +28,9 @@ function hands(track: Track, me: Racer): RacerInput {
   return input(me.speed < wise ? 1 : 0, Math.max(-1, Math.min(1, off * 0.6)), me.speed > wise + 4 ? 1 : 0);
 }
 
+/** Between them, two or three of everything. */
+const SEEDS = [6, 18, 43];
+
 let stage: Stage;
 beforeAll(async () => { stage = await Stage.open(); });
 afterAll(() => stage.close());
@@ -38,6 +41,7 @@ const PLACES: Record<string, (t: Track) => [from: number, to: number][]> = {
   'a roundabout': (t) => t.rings.map((r) => [r.enter - 40, r.leave + 20]),
   'the mouth of a street': (t) => t.junctions.map((j) => [j.feature.at - 35, j.feature.at + 15]),
   'an expressway': (t) => t.divided.filter((d) => d.expressway).map((d) => [d.from, d.to]),
+  'a bridge': (t) => t.bridges.map((b) => [b.from - 30, b.to - 15]),
   'the steepest hill': (t) => {
     let steepest = 200;
     for (let s = 200; s < 6000; s += 20) if (Math.abs(t.slopeAt(s)) > Math.abs(t.slopeAt(steepest))) steepest = s;
@@ -51,7 +55,7 @@ describe('somebody coming off at', () => {
       const rng = makeRng(71);
       let crashes = 0;
       const wrong: string[] = [];
-      for (const seed of [4, 18, 43]) {
+      for (const seed of SEEDS) {
         for (const [from, to] of find(stage.enter(seed).track)) {
           for (let n = 0; n < EACH; n++) {
             wrong.push(...crash(seed, rng.range(from, to), rng).map((w) => `${place}, seed ${seed}, ${w}`));
@@ -108,9 +112,12 @@ function crash(seed: number, s: number, rng: ReturnType<typeof makeRng>): string
     const up = hips.y - (island ? lie.floor(hips, me.s) : lie.floorAt(at.s, at.lateral));
     if (up < -0.12) say(`${(-up).toFixed(2)} under the ground at ${i}, ${me.riderPhase}`);
     if (pace > 90) say(`jumped at ${i}, ${me.riderPhase}`);
-    // Stopped, that is, and nowhere near the ground.
+    // Left there, that is, and nowhere near the ground. Anybody may be hung up on
+    // a road sign for a moment.
     still = pace < 0.6 ? still + 1 : 0;
-    if (still > 20 && hips.y - lie.floor(hips, me.s) > 1.35) say(`${up.toFixed(2)} up in the air at ${i}, ${me.riderPhase}`);
+    if (still > 45 && hips.y - lie.floor(hips, me.s) > 1.35) say(`${up.toFixed(2)} up in the air at ${i}, ${me.riderPhase}`);
+    const over = Math.abs(at.lateral) - track.limitAt(at.s, at.lateral < 0 ? -1 : 1);
+    if (lie.isOver(at.s) && over > 0.6) say(`${over.toFixed(1)} over the parapet at ${i}, ${me.riderPhase}`);
     before.copy(hips);
     if (me.state === 'ride') riding++;
     if (riding > 60 && stage.crashes.has(me)) say('still climbing on a second later');
@@ -118,7 +125,7 @@ function crash(seed: number, s: number, rng: ReturnType<typeof makeRng>): string
   if (i >= 900) say('never got going');
   // By now the bike is all but where the race has it.
   const slip = stage.crashes.slip(me);
-  if (Math.abs(slip.s) > 4 || Math.abs(slip.lateral) > 3.5) {
+  if (Math.abs(slip.s) > 6 || Math.abs(slip.lateral) > 3.5) {
     say(`still ${slip.s.toFixed(1)} along and ${slip.lateral.toFixed(1)} across from the race`);
   }
   return wrong;

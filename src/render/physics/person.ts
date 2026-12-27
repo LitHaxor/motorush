@@ -82,6 +82,7 @@ const LIMITS = PARTS.map((part) => {
   return spec.kind === 'hinge' ? new HingeLimit(spec) : new SwingLimit(spec, limbOf(part) ? -1 : 1);
 });
 
+const NOWHERE = new THREE.Vector3();
 const X = new THREE.Vector3(1, 0, 0);
 const q = new THREE.Quaternion();
 const m = new THREE.Matrix4();
@@ -278,10 +279,12 @@ export class Person {
 
   /**
    * Let go. `pose` is where the drawn figure is right now, in the world; the
-   * body takes that up as nearly as its bones allow.
+   * body takes that up as nearly as its bones allow. `clear` is how far to one side
+   * to start it, if it is up against something it has to stay on this side of.
    */
-  launch(pose: Skeleton, velocity: THREE.Vector3, spin: THREE.Vector3): void {
+  launch(pose: Skeleton, velocity: THREE.Vector3, spin: THREE.Vector3, clear = NOWHERE): void {
     this.fit(pose);
+    for (const p of this.at) p.add(clear);
     const { bodies } = this.world;
     this.active = true;
     this.age = 0;

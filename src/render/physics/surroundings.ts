@@ -23,6 +23,12 @@ const TRUNK_HEIGHT = 7;
 const RAIL = { half: 0.48, thick: 0.07, span: 6, round: 2.5 };
 /** A bike that rears up over a barrier has this much of nothing to fall back off. */
 const FENCE = { from: 0.9, half: 1.3 };
+/** The same on a bridge, for a rider, who comes off a good deal higher. */
+const BRINK = { from: 0.7, half: 3.5 };
+/** Boxes and posts to make solid in one go. */
+const MOST_STANDING = 36;
+/** What is further than this from the road is never landed on. */
+const STANDING_REACH = 32;
 /** Whatever is drawn beside the road is taken a patch at a time, this far across. */
 const PATCH = 20;
 /** Most triangles to make solid in one frame, or thereabouts. */
@@ -117,7 +123,13 @@ export class Surroundings {
     };
     for (const o of obstacles) if (Math.abs(o.lateral) < REACH) file(this.trunks, o);
     // They were put up by the map, and are wanted by the road.
-    for (const o of standing) file(this.standing, { ...o, s: nearest(lie.track, o.at.x, o.at.z) });
+    for (const o of standing) {
+      const s = nearest(lie.track, o.at.x, o.at.z);
+      const { x, z } = lie.track.sampleAt(s);
+      const wide = Math.min(20, Math.max(o.half[0], o.half[2] ?? 0));
+      const out = lie.track.edgeAt(s, 1) + STANDING_REACH + wide;
+      if ((x - o.at.x) ** 2 + (z - o.at.z) ** 2 < out * out) file(this.standing, { ...o, s });
+    }
     for (const drawn of built) for (const patch of this.cut(drawn)) file(this.patches, patch);
   }
 
@@ -208,7 +220,7 @@ export class Surroundings {
           () => this.layLand(k, -1, solids),
           () => this.layLand(k, 1, solids),
           () => this.standTrunks(k, solids),
-          () => this.standRest(k, solids),
+          ...inLots(this.standing.get(k) ?? [], MOST_STANDING).map((lot) => () => this.standRest(k, lot, solids)),
         ].map((build) => ({ build, size: MOST_AT_ONCE })),
         ...(this.patches.get(k) ?? []).map((patch) => ({
           // Something for the body itself, however few it has.
@@ -335,6 +347,7 @@ export class Surroundings {
     const origin = this.originOf(k);
     const pieces: Piece[] = [];
     const fence: Piece[] = [];
+    const brink: Piece[] = [];
     const from = new THREE.Vector3();
     const to = new THREE.Vector3();
     const at = (s: number, side: number, out: THREE.Vector3): THREE.Vector3 => {
@@ -368,10 +381,15 @@ export class Surroundings {
           const up = from.y - RAIL.half + FENCE.from + FENCE.half;
           fence.push({ shape: world.box(RAIL.thick, FENCE.half, reach), at: [from.x, up, from.z], turn });
         }
+        if (lie.isOver(s)) {
+          const up = from.y - RAIL.half + BRINK.from + BRINK.half;
+          brink.push({ shape: world.box(RAIL.thick, BRINK.half, reach), at: [from.x, up, from.z], turn });
+        }
       }
     }
     this.fixed(solids, origin, pieces, 'metal', 0.25);
     this.fixed(solids, origin, fence, 'air', 0.1, LAYER.fence);
+    this.fixed(solids, origin, brink, 'air', 0.1, LAYER.brink);
   }
 
   private standTrunks(k: number, solids: Solid[]): void {
@@ -392,10 +410,10 @@ export class Surroundings {
     this.fixed(solids, origin, pieces, 'wood', 0.8);
   }
 
-  private standRest(k: number, solids: Solid[]): void {
+  private standRest(k: number, lot: readonly Solidity[], solids: Solid[]): void {
     const { world } = this;
     const origin = this.originOf(k);
-    const pieces = (this.standing.get(k) ?? []).map(({ shape, at, turn, half }): Piece => ({
+    const pieces = lot.map(({ shape, at, turn, half }): Piece => ({
       shape: shape === 'post'
         ? world.cylinder(half[1], half[0], true) : world.box(half[0], half[1], half[2], true),
       at: [at.x - origin.x, at.y - origin.y, at.z - origin.z],
@@ -423,6 +441,10 @@ export class Surroundings {
     for (const [k, chunk] of this.chunks) this.drop(k, chunk);
   }
 }
+
+/** The same things, so many at a time. */
+const inLots = <T>(all: readonly T[], most: number): T[][] =>
+  Array.from({ length: Math.ceil(all.length / most) }, (_, i) => all.slice(i * most, (i + 1) * most));
 
 const STILL = new THREE.Quaternion();
 const dir = new THREE.Vector3();

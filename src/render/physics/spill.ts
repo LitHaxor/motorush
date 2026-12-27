@@ -111,6 +111,8 @@ export class Spill {
     speed: number,
     /** Which way across the road they went, if it was plain: -1 or 1, or 0. */
     out: number,
+    /** Whether what they hit is something nobody goes over. */
+    private readonly staysHere = false,
   ) {
     this.reachS = r.riderThrowTarget || throwDistance(speed);
     const across = Math.abs(r.riderLateralThrow) || 0.6 * CRASH.lateralThrow;
@@ -124,7 +126,7 @@ export class Spill {
     bike.chassis.updateWorldMatrix(true, false);
     bike.chassis.matrixWorld.decompose(v, q, w);
     this.wreck.launch(v, q, frame.velocity, frame.spin, rolling, clear);
-    this.person.launch(pose, body.velocity, body.spin);
+    this.person.launch(pose, body.velocity, body.spin, this.staysHere ? clear : undefined);
   }
 
   /** Where along the road the bike is, as drawn. */
@@ -196,6 +198,21 @@ export class Spill {
     w.set(p.x - v.x, 0, p.z - v.z);
     lean(w, this.person.velocity(v), settling + 0.25, { brake: 26, push: 6, side: 8 }, accel);
     this.person.steer(accel.x * STEP, 0, accel.z * STEP);
+    this.holdBack(r);
+  }
+
+  /** The simplest of the bodies cannot feel a parapet, and has to be told about it. */
+  private holdBack(r: Racer): void {
+    const { track } = this.lie;
+    this.person.centre(v);
+    locate(track, v.x, v.z, r.s, spot);
+    if (!this.lie.isOver(spot.s)) return;
+    const side = spot.lateral < 0 ? -1 : 1;
+    const past = side * spot.lateral - track.limitAt(spot.s, side) + 0.5;
+    if (past <= 0) return;
+    const h = track.headingAt(spot.s);
+    const back = -side * Math.min(2.5, past * 3);
+    this.person.steer(Math.cos(h) * back, 0, -Math.sin(h) * back);
   }
 
   /** After each physics step: nothing may end up under the world. */

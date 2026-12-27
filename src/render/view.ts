@@ -486,7 +486,9 @@ export class GameView {
       if (this.crowd) lit.push(this.crowd.group);
       lampsOnto(lit, this.scenery.towns.glow);
     }
-    this.crashes?.enter(world, ground, { scenery: this.scenery.solids, features: this.features.solids }, {
+    this.crashes?.enter(world, ground, {
+      scenery: this.scenery.solids, features: this.features.solids, streets: this.scenery.towns,
+    }, {
       bikes: this.bikeRigs, riders: this.riderRigs, cars: this.carRigs,
       people: this.crowd ? { get: (id) => this.crowd?.figure(id) } : this.pedRigs,
     });

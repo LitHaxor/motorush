@@ -2,6 +2,7 @@
 // view to see where everything would have been.
 
 import * as THREE from 'three';
+import { makeRng } from '../../../src/sim/mathx';
 import { World } from '../../../src/sim/world';
 import { buildGround } from '../../../src/render/ground';
 import type { BikeRig } from '../../../src/render/bikemesh';
@@ -37,6 +38,9 @@ export function fakeRider(): RiderRig {
   };
 }
 
+/** What scatters the sparks and spins the wreckage is luck. Here it is the same luck every time. */
+const luck = Math.random;
+
 export class Stage {
   readonly scene = new THREE.Scene();
   readonly bikes = new Map<number, BikeRig>();
@@ -53,6 +57,7 @@ export class Stage {
 
   /** A race of our own, or somebody else's to look in on. */
   enter(race: number | World): World {
+    Math.random = makeRng(7);
     this.crashes.leave();
     for (const rider of this.riders.values()) rider.root.removeFromParent();
     this.bikes.clear();
@@ -61,7 +66,7 @@ export class Stage {
     this.world = race instanceof World ? race : new World({ seed: race, difficulty: 'hard' });
     const ground = buildGround(this.world.track, this.world.biomes, null);
     this.crashes.enter(
-      this.world, ground, { scenery: [], features: builtAlong(this.world.track, ground) },
+      this.world, ground, { scenery: [], features: builtAlong(this.world.track, ground), streets: null },
       { bikes: this.bikes, riders: this.riders, cars: this.cars, people: this.people },
     );
     // The crowd as figures with joints, which is all that is asked of them.
@@ -134,6 +139,7 @@ export class Stage {
   }
 
   close(): void {
+    Math.random = luck;
     this.crashes.dispose();
   }
 }

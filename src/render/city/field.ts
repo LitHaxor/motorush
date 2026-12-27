@@ -5,6 +5,7 @@
 // every chair in the city, and the ones behind you are not in it.
 
 import * as THREE from 'three';
+import type { Solidity } from '../physics/surroundings';
 import { copies, ShadowCount, SHADOWS_WITHIN } from './coarse';
 
 export interface Thing {
@@ -67,6 +68,33 @@ export class Field {
     else size.set(scale[0], scale[1], scale[2]);
     matrix.compose(place.set(x, y, z), turn, size).toArray(kept.matrices, kept.matrices.length);
     kept.tints.push(tint[0], tint[1], tint[2]);
+  }
+
+  /**
+   * A box or a post round each of them, for things to run into. Not what lies flat
+   * or hangs overhead; and a lamp is its post, not everything under its arm.
+   */
+  solids(): Solidity[] {
+    const out: Solidity[] = [];
+    for (const { geometry, matrices } of this.things.values()) {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      const { min, max } = geometry.boundingBox!;
+      for (let i = 0; i < matrices.length; i += 16) {
+        matrix.fromArray(matrices, i).decompose(place, turn, size);
+        const tall = (max.y - min.y) * size.y;
+        if (tall < 0.3 || min.y * size.y > 0.6) continue;
+        const post = tall > 2.4;
+        const middle = new THREE.Vector3(
+          post ? 0 : ((min.x + max.x) / 2) * size.x, ((min.y + max.y) / 2) * size.y,
+          post ? 0 : ((min.z + max.z) / 2) * size.z,
+        );
+        out.push({
+          shape: post ? 'post' : 'box', at: middle.applyQuaternion(turn).add(place), turn: turn.clone(),
+          half: post ? [0.11, tall / 2] : [((max.x - min.x) * size.x) / 2, tall / 2, ((max.z - min.z) * size.z) / 2],
+        });
+      }
+    }
+    return out;
   }
 
   /** How many there are of everything, near or not. */

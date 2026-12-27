@@ -4,7 +4,7 @@
 // fleet.ts, along with every other car of the same model.
 
 import * as THREE from 'three';
-import type { Body } from './bodywork';
+import { dentAt, type Body } from './bodywork';
 import { Herd } from './fleet';
 import type { CarType } from '../sim/types';
 import type { CarRig } from './carmesh';
@@ -75,6 +75,7 @@ export function createCarFromModel(herd: Herd, type: CarType, colour: number): C
     headlights,
     braking: 0,
     paint,
+    dent: (at, depth) => dentAt(member.motion, at, depth),
     drive(rolled, brake) {
       this.braking = brake;
       member.motion.x = rolled;

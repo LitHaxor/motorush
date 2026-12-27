@@ -205,6 +205,19 @@ export function letters(): THREE.CanvasTexture {
   return t;
 }
 
+/** Metres round where it was hit that a car is bent. */
+const DENT_REACH = 0.85;
+
+/**
+ * Knock a car in here, this deep, in its own space; or beat it out again. Packed
+ * into the three numbers a car has no other use for: how deep, in whole
+ * centimetres, goes on top of how high up, which is never ten metres.
+ */
+export function dentAt(motion: THREE.Vector4, at: THREE.Vector3 | null, depth = 0): void {
+  if (at) motion.set(motion.x, at.x, Math.round(depth * 100) * 10 + Math.min(9.9, Math.max(0, at.y)), at.z);
+  else motion.set(motion.x, 0, 0, 0);
+}
+
 const VERTEX_HEAD = /* glsl */ `
 attribute vec4 paint;
 attribute vec4 glow;
@@ -263,10 +276,32 @@ void swing(inout vec3 p, inout vec3 n, vec3 about, vec3 axis, float angle) {
 #endif
 
 #ifdef FINISH_CAR
-  // A car's wheels remember their axles, and motion.x is how far it has gone.
+  // A car's wheels remember their axles, and motion.x is how far it has gone. The
+  // rest is where it has been hit, and how hard: see dentAt.
   attribute vec2 _axle;
   void articulate(inout vec3 p, inout vec3 n) {
-    if (_axle.x > 0.0) swing(p, n, vec3(0.0, _axle), vec3(1.0, 0.0, 0.0), -motion.x / _axle.x);
+    if (_axle.x > 0.0) {
+      swing(p, n, vec3(0.0, _axle), vec3(1.0, 0.0, 0.0), -motion.x / _axle.x);
+      return;
+    }
+    float depth = floor(motion.z / 10.0) * 0.01;
+    if (depth == 0.0) return;
+    vec3 at = vec3(motion.y, motion.z - floor(motion.z / 10.0) * 10.0, motion.w);
+    vec3 away = p - at;
+    float r = max(length(away), 1e-4);
+    float near = 1.0 - r / ${DENT_REACH.toFixed(2)};
+    if (near <= 0.0) return;
+    // In toward the middle of the car. Crumpled rather than pressed: each point
+    // goes by its own amount, and the surface tips by how fast that changes.
+    vec3 way = normalize(vec3(-at.x, 0.0, clamp(at.z, -1.1, 1.1) - at.z) + vec3(0.0, 0.0, 1e-4));
+    const vec3 fine = vec3(41.0, 67.0, 53.0);
+    float wave = dot(p, fine);
+    float crease = 0.65 + 0.35 * sin(wave);
+    vec3 slope = away * (-4.0 * depth * near * crease / (r * ${DENT_REACH.toFixed(2)}))
+      + fine * (0.7 * depth * near * near * cos(wave));
+    n = normalize(n - slope * (dot(way, n) / max(0.4, 1.0 + dot(way, slope))));
+    p += way * (2.0 * depth * near * near * crease);
+    p.y -= depth * near * 0.25;
   }
 #endif
 `;

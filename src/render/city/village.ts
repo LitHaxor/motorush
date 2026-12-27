@@ -257,7 +257,7 @@ class VillageBuilder {
       // Keep it open: nobody builds across the lane.
       for (let o = 12; o < long; o += 8) {
         const c = this.stand(b, side, s, o).point(0, 0, 0);
-        plan.plots.claim({ x: c.x, z: c.z, hw: 2.4, hd: 4, yaw: b.yaw }, 8);
+        plan.plots.claim({ x: c.x, z: c.z, hw: 2.4, hd: 4, yaw: b.yaw, open: true }, 8);
       }
       this.parked(b, side, s + rng.pick([-1, 1]) * 3.7, rng.range(12, 30), Math.PI / 2 + (rng.chance(0.5) ? Math.PI : 0));
       for (let o = 24; o < long; o += rng.range(14, 19)) {

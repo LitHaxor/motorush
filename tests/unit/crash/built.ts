@@ -42,7 +42,7 @@ function withCanvas<T>(work: () => T): T {
 export function builtAlong(track: Track, ground: Ground): Drawn[] {
   const plain = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial();
   return withCanvas(() => buildRoadFeatures(
-    track, ground, { asphalt: plain(), gravel: plain(), lawn: plain(), rail: plain() },
+    track, ground, { asphalt: plain(), gravel: plain(), lawn: plain(), land: plain(), rail: plain() },
     { concrete: null, setts: null }, 0, { soaking: {} as Soaking, patches: new THREE.Texture() },
   )).solids;
 }

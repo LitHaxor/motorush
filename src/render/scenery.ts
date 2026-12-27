@@ -631,7 +631,7 @@ export function buildScenery(
     lamps,
     towns,
     murmur: towns?.murmur ?? [],
-    solids,
+    solids: [...solids, ...(towns?.solids ?? [])],
     cull(x, z, radius) {
       towns?.cull(x, z, radius);
       cullScenery(x, z, radius);

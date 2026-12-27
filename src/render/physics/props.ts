@@ -81,7 +81,7 @@ const COUNTRY: Record<string, Group[]> = {
 function plain(track: Track, from: number, side: number): boolean {
   for (let s = from - 4; s <= from + LONG; s += 5) {
     if (track.ringAt(s) || track.junctionAt(s, MOUTH)) return false;
-    if (track.expresswayAt(s) > 0 || Math.abs(track.curvatureAt(s)) > STRAIGHT) return false;
+    if (track.expresswayAt(s) > 0 || track.bridgeAt(s) > 0 || Math.abs(track.curvatureAt(s)) > STRAIGHT) return false;
     if (track.limitAt(s, side) - track.edgeAt(s, side) < ROOM) return false;
   }
   return true;
