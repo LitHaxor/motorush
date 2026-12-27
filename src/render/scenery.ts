@@ -606,7 +606,7 @@ export function buildScenery(
   // and is dropped long before the fog would have taken it.
   const turfed = turfMeshes.flatMap((m) => chunkInstances(m, TURF_CHUNK));
   for (const m of turfed) hideFromMirror(m);
-  group.add(...chunked, ...turfed);
+  for (const mesh of [...chunked, ...turfed]) group.add(mesh);
   const cullScenery = cullByDistance(chunked);
   const cullTurf = cullByDistance(turfed, TURF_REACH);
 
