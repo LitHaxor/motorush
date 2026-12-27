@@ -502,8 +502,12 @@ export class TrafficSystem {
    * car the rider gets up, sets off and hits - and it waits for that one too.
    */
   private wayRound(car: Car, racers: readonly Racer[]): number {
+    if (this.isElsewhere(car)) return 0;
     const lane = this.middleOf(car.laneIndex, car.s);
     const clear = car.type.width / 2 + BIKE_HALF.width + DODGE.room;
+    // Not through the barrier down the middle of an expressway, though.
+    const middle = this.track.barrierAt(car.s)
+      ? -this.track.clearOfMiddle(car.s) - car.type.width / 2 : Infinity;
     let over = 0;
     for (const r of racers) {
       if (r.state !== 'down') continue;
@@ -516,7 +520,7 @@ export class TrafficSystem {
         if (Math.abs(beside) >= clear) continue;
         // Whichever side they are already more on, or the verge if neither.
         const side = Math.abs(beside) > 0.2 ? Math.sign(beside) : Math.sign(lane || 1);
-        const need = side * clear - beside;
+        const need = (lateral + side * clear > middle ? -1 : side) * clear - beside;
         if (Math.abs(need) > Math.abs(over)) over = need;
         car.brake = Math.max(car.brake, brakeDemand(Math.max(0, gap), car.speed - DODGE.pace));
       }
@@ -579,7 +583,9 @@ export function collideWithTraffic(racers: readonly Racer[], traffic: TrafficSys
   const events: SimEvent[] = [];
   for (const r of racers) {
     if (r.state === 'down') {
-      for (const car of traffic.cars) if (car.active) keepApart(r, car);
+      for (const car of traffic.cars) {
+        if (car.active && !traffic.isElsewhere(car)) keepApart(r, car);
+      }
       continue;
     }
     if (!isRiding(r)) continue;

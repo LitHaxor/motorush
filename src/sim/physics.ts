@@ -96,6 +96,27 @@ function stepHop(r: Racer, dt: number): void {
 }
 
 /**
+ * A bike on its side goes straight on, whatever the road does. Out of a bend by
+ * the outside, that is, until it meets what is along the edge there; and it is
+ * kept off the islands in the middle, which are where nobody can get back on.
+ */
+function slide(r: Racer, track: Track, dt: number): void {
+  const round = track.stretch(r.s, r.lateral);
+  const on = r.s + (r.speed * dt) / round;
+  r.lateral += track.carry(r.s, on, r.lateral);
+  r.lateral += (track.curvatureAt(r.s) / round) * r.speed * r.speed * CRASH.slideWide * dt;
+  r.s = on;
+  if (track.isBlocked(r.lateral, r.s)) {
+    r.lateral = Math.sign(r.lateral || 1) * track.clearOfMiddle(r.s);
+  } else if (track.isOutOfBounds(r.lateral, r.s)) {
+    r.lateral = track.clampLateral(r.lateral, r.s);
+  } else {
+    return;
+  }
+  r.speed = damp(r.speed, 0, CRASH.slideGrind, dt);
+}
+
+/**
  * Everything about a rider that runs on the clock rather than on the road.
  *
  * Apart from the motion because a rider on another machine moves their own bike
@@ -131,7 +152,7 @@ export function stepRacer(
     r.speed = damp(r.speed, 0, CRASH.slideDrag, dt);
     // Even sliding on your back, a hill still has an opinion.
     r.speed = Math.max(0, r.speed - GRAVITY * track.slopeAt(r.s) * BIKE.slopeFactor * dt);
-    r.s += (r.speed * dt) / track.stretch(r.s, r.lateral);
+    slide(r, track, dt);
     // Over the rail is one thing. Over the parapet of a bridge is another.
     if (track.bridgeAt(r.s) > 0.5) {
       r.riderLateralThrow = clamp(

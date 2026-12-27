@@ -259,6 +259,13 @@ export const CRASH = {
   slideRetain: 0.55,
   /** How fast the slide scrubs off. Lower means a longer tumble. */
   slideDrag: 2.1,
+  /**
+   * How wide a bike on its side runs out of a bend, as the seconds it has been
+   * going straight on for. There are no tyres under it to take it round.
+   */
+  slideWide: 0.4,
+  /** How fast it scrubs off with a barrier to grind along as well. */
+  slideGrind: 4,
   /** How much longer a heavy crash keeps you down than a light one. */
   severityTimeGain: 0.5,
   /**

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { BIKE_HALF, CRASH } from '../../src/sim/config';
-import { knockDown } from '../../src/sim/racer';
+import { knockDown, remount } from '../../src/sim/racer';
 import type { Car, Racer, RacerInput } from '../../src/sim/types';
 import { World } from '../../src/sim/world';
 import type { RiderClaim } from '../../src/net/protocol';
@@ -114,6 +114,135 @@ describe('being knocked off in mid air', () => {
     expect(me.state).toBe('down');
     expect(me.hop).toBe(0);
     expect(me.hopVel).toBe(0);
+  });
+});
+
+describe('a bike sliding where the road does something', () => {
+  /** A seed with one of these in it, and where. */
+  function find(kind: 'turn' | 'roundabout' | 'junction') {
+    for (let seed = 1; seed < 80; seed++) {
+      const w = race(seed);
+      const f = w.track.features.find((x) => x.kind === kind && (kind !== 'turn' || x.radius < 28));
+      if (f) return { w, f };
+    }
+    throw new Error(`no ${kind}`);
+  }
+  const slide = (w: World, s: number, lateral: number, speed: number) => {
+    const me = w.localRacer;
+    w.traffic.cars.length = 0;
+    Object.assign(me, { s, lateral, speed, state: 'ride' });
+    knockDown(me, 0.9);
+    const line: { s: number; lateral: number }[] = [];
+    while (me.state === 'down' && line.length < 900) {
+      w.step(DT, input({ throttle: 0 }));
+      if (me.state === 'down') line.push({ s: me.s, lateral: me.lateral });
+    }
+    return line;
+  };
+
+  it('goes straight on at a corner, and stops against the outside of it', () => {
+    const { w, f } = find('turn');
+    const arc = f.arcs[0]!;
+    const outside = Math.sign(arc.curvature);
+    // Once it is bending in earnest, and coming off as fast as anybody could be going.
+    const s = arc.from + arc.ease;
+    const line = slide(w, s, 0, 40);
+    const far = line.at(-1)!.s - s;
+    const wide = line.at(-1)!.lateral * outside;
+    // What a straight line does to a circle.
+    const straightOn = (far * far * Math.abs(arc.curvature)) / 2;
+    expect(wide).toBeGreaterThan(1);
+    expect(wide).toBeGreaterThan(straightOn * 0.6);
+    expect(wide).toBeLessThan(straightOn * 1.6);
+
+    // From out by the edge it meets the barrier, and that takes the way off it.
+    const by = outside * (w.track.limitAt(s, outside) - 0.3);
+    const against = slide(w, s, by, 40);
+    for (const p of against) expect(w.track.isOutOfBounds(p.lateral, p.s)).toBe(false);
+    expect(against.at(-1)!.lateral * outside).toBeCloseTo(w.track.limitAt(against.at(-1)!.s, outside), 1);
+    const onRoad = far * w.track.stretch(s, 0);
+    const inGravel = (against.at(-1)!.s - s) * w.track.stretch(s, by);
+    expect(inGravel).toBeLessThan(onRoad * 0.8);
+  });
+
+  it('is never left inside a roundabout, or on the half of the road that has gone', () => {
+    const { w, f } = find('roundabout');
+    const ring = w.track.rings.find((r) => r.feature === f)!;
+    for (let s = ring.enter - 60; s < ring.leave + 30; s += 7) {
+      for (const lane of [-6.75, -2.25, 2.25, 6.75]) {
+        const line = slide(w, s, w.track.clampLateral(w.track.laneAt(lane, s), s), 30);
+        for (const p of line) {
+          expect(p.lateral, `from ${s} lane ${lane} at ${p.s}`)
+            .toBeGreaterThanOrEqual(-w.track.limitAt(p.s, -1) - 0.01);
+          expect(p.lateral).toBeLessThanOrEqual(w.track.limitAt(p.s, 1) + 0.01);
+        }
+        expect(w.localRacer.state).toBe('ride');
+      }
+    }
+  });
+
+  it('is always picked up on clear tarmac, wherever it stopped', () => {
+    for (const seed of [1, 7, 12, 31, 55]) {
+      const w = race(seed);
+      const { track } = w;
+      const me = w.localRacer;
+      for (let s = 20; s < 6300; s += 9) {
+        for (const share of [-1, -0.5, -0.05, 0.05, 0.5, 1]) {
+          const at = share < 0 ? -share * -track.limitAt(s, -1) : share * track.limitAt(s, 1);
+          Object.assign(me, { s, lateral: at, speed: 0, state: 'ride' });
+          knockDown(me, 0.5);
+          remount(me, track);
+          const where = `seed ${seed}, ${share} across at ${s}: put at ${me.lateral}`;
+          expect(track.isOffRoad(me.lateral, me.s), where).toBe(false);
+          expect(track.isBlocked(me.lateral, me.s), where).toBe(false);
+          expect(track.isOutOfBounds(me.lateral, me.s), where).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('is not touched by a car on the far side of a roundabout', () => {
+    const { w, f } = find('roundabout');
+    const me = w.localRacer;
+    w.traffic.cars.length = 1;
+    const ring = w.track.rings.find((r) => r.feature === f)!;
+    const s = (ring.on + ring.off) / 2;
+    // The inside of our half has the same number as the inside of theirs.
+    Object.assign(me, { s, lateral: -1.1, speed: 0, state: 'ride' });
+    knockDown(me, 0.9);
+    const car = park(w, { s: s + 6, speed: 9, cruise: 9, dir: -1, laneIndex: 1 });
+    for (let i = 0; i < 60; i++) {
+      w.step(DT, input({ throttle: 0 }));
+      expect(w.traffic.isElsewhere(car)).toBe(true);
+      expect(car.lateral).toBeCloseTo(w.track.laneAt(-2.25, car.s), 5);
+    }
+    expect(Math.abs(me.s - s)).toBeLessThan(0.5);
+    expect(car.s).toBeLessThan(s);
+  });
+
+  it('is not driven round by way of the barrier on an expressway', () => {
+    for (let seed = 1; seed < 60; seed++) {
+      const w = race(seed);
+      const fast = w.track.divided.find((d) => d.expressway);
+      if (!fast) continue;
+      const me = w.localRacer;
+      w.traffic.cars.length = 1;
+      const s = (fast.from + fast.to) / 2;
+      const lane = w.track.laneAt(-2.25, s);
+      // Lying towards the verge side of the inside lane, so the short way past is the middle.
+      Object.assign(me, { s, lateral: lane - 0.6, speed: 0, state: 'ride' });
+      knockDown(me, 0.9);
+      const car = park(w, { s: s + 60, speed: 20, cruise: 20, dir: -1, laneIndex: 1 });
+      let nearest = Infinity;
+      for (let i = 0; i < 300 && car.s > s - 20; i++) {
+        w.step(DT, input({ throttle: 0 }));
+        nearest = Math.min(nearest, -car.lateral - car.type.width / 2);
+      }
+      expect(car.s).toBeLessThan(s - 5);
+      expect(nearest).toBeGreaterThanOrEqual(w.track.clearOfMiddle(s) - 0.05);
+      return;
+    }
+    throw new Error('no expressway');
   });
 });
 
