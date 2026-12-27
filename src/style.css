@@ -171,6 +171,25 @@ button { font-family: inherit; cursor: pointer; }
 }
 .progress__fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--hot-2), var(--hot)); transition: width 0.15s linear; }
 
+/* --- map ---
+ *
+ * Under how far you have come, because it is what comes next. The canvas is only
+ * the ink; the glass it is drawn on is here.
+ */
+.map {
+  display: block;
+  width: clamp(190px, 17vw, 260px);
+  height: clamp(190px, 17vw, 260px);
+  border-radius: 14px;
+  border: 1px solid var(--edge);
+  background: rgba(12, 15, 22, 0.76);
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.35), 0 6px 22px rgba(0,0,0,0.35);
+}
+/* Clear of the patrol's panel, which reaches this far across a narrow window. */
+@media (max-width: 960px) {
+  .map { margin-top: 38px; }
+}
+
 .health { min-width: min(38vw, 260px); }
 .health__label { font-size: 11px; letter-spacing: 0.16em; color: var(--muted); margin-bottom: 4px; }
 .health__track { height: 12px; }
@@ -899,6 +918,9 @@ body.is-film .screen--splash .logo { display: flex; font-size: clamp(28px, 9.4vm
     max-width: 52vw;
   }
 
+  /* In the sky beside the running order, and well above the road. */
+  .map { width: min(50vw - 30px, 170px); height: min(50vw - 30px, 170px); margin-top: 0; }
+
   /* Above the touch pads, not behind them. The right pad wraps to two rows of
      66px buttons, so this clears both. */
   .hud__corner--bl,
@@ -961,4 +983,17 @@ body.is-film .screen--splash .logo { display: flex; font-size: clamp(28px, 9.4vm
      behind GAS. */
   .hud__corner--bl { bottom: calc(96px + var(--safe-b)); }
   .hud__corner--br { bottom: calc(166px + var(--safe-b)); }
+
+  /* The right is full from top to bottom, so it goes beside the running order,
+     between the patrol's panel and the condition bar with a club in hand. */
+  .map {
+    position: fixed; margin: 0; right: auto;
+    top: calc(90px + var(--safe-t)); left: calc(176px + var(--safe-l));
+    width: 112px;
+    height: calc(100% - 256px - var(--safe-t) - var(--safe-b));
+  }
+}
+/* Shorter still, and there is nowhere left that is not somebody else's. */
+@media (max-height: 340px) and (orientation: landscape) {
+  .map { display: none; }
 }

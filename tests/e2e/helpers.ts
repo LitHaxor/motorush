@@ -49,3 +49,51 @@ export async function worldState(page: Page) {
     };
   });
 }
+
+/** Everything the HUD can have up at once: a patrol, a club in hand, and a room's connection. */
+export async function crowdTheHud(page: Page): Promise<void> {
+  await page.addStyleTag({ content: '#hud-net[hidden] { display: flex !important; }' });
+  await page.evaluate(() => {
+    const w = window.motorush!.world()!;
+    Object.assign(w.localRacer, { weapon: 'club', weaponTimer: 60 });
+    w.adoptCops([99]);
+    Object.assign(w.cop!, { s: w.localRacer.s - 60, speed: 0 });
+  });
+  await page.locator('#hud-pursuit').waitFor();
+  await page.locator('#hud-weapon').waitFor();
+}
+
+/** Whatever else is on the HUD that the map is over or under, or that it runs off the screen. */
+export async function underMap(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const map = document.getElementById('hud-map')!.getBoundingClientRect();
+    const parts = document.querySelectorAll<HTMLElement>(
+      '.hud__corner > :not(#hud-map), .pursuit, .heat, .touch__btn, .mute',
+    );
+    const hit = [...parts].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0
+        && r.left < map.right && r.right > map.left && r.top < map.bottom && r.bottom > map.top;
+    }).map((el) => el.id || el.className);
+    if (map.left < 0 || map.top < 0 || map.right > innerWidth || map.bottom > innerHeight) hit.push('the edge');
+    return hit;
+  });
+}
+
+/** How much of the map is road, and how much is the rider's own arrow. */
+export async function mapInk(page: Page): Promise<{ road: number; you: number }> {
+  return page.locator('#hud-map').evaluate((canvas: HTMLCanvasElement) => {
+    const { width, height } = canvas;
+    if (!width || !height) return { road: 0, you: 0 };
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, width, height);
+    let road = 0;
+    let you = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const [r, g, b, a] = [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
+      if (a < 250) continue;
+      if (Math.min(r, g, b) > 200) road++;
+      else if (r > 240 && g > 70 && g < 110 && b < 60) you++;
+    }
+    return { road: road / (width * height), you: you / (width * height) };
+  });
+}

@@ -7,6 +7,7 @@ import { formatTime, formatGap, formatShortTime, ordinal, mps2kmh, clamp } from 
 import { NITROUS, POLICE } from '../sim/config';
 import { isBoosting } from '../sim/racer';
 import { standingRows, type StandingRow } from './standings';
+import { Minimap } from './minimap';
 import type { InputManager, AttackSide } from '../input/input';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -94,6 +95,7 @@ export class Hud {
   private readonly netDot = $('hud-net-dot');
   private readonly netText = $('hud-net-text');
   private readonly board = $('hud-board');
+  private readonly map = new Minimap($<HTMLCanvasElement>('hud-map'));
 
   private flashTimer = 0;
   private nitrousLevel = -1;
@@ -106,6 +108,7 @@ export class Hud {
 
   setVisible(visible: boolean): void {
     this.root.hidden = !visible;
+    if (!visible) this.map.clear();
     // Nothing to pause unless a race is on.
     if (this.pauseButton) this.pauseButton.hidden = !visible;
   }
@@ -234,6 +237,7 @@ export class Hud {
     this.speed.textContent = String(Math.round(mps2kmh(p.speed)));
 
     this.updateBoard(world);
+    this.map.update(world, dt);
 
     // --- police ---
     if (world.cop) {
