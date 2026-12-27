@@ -274,10 +274,10 @@ export interface TurfSpec {
 }
 
 export const TURF: readonly TurfSpec[] = [
-  { cell: 0, width: 1.5, height: 0.7, share: 6 },
-  { cell: 1, width: 1.3, height: 1.35, share: 2.8 },
-  { cell: 2, width: 1.2, height: 0.65, share: 1.3 },
-  { cell: 3, width: 1.3, height: 0.8, share: 0.9 },
+  { cell: 0, width: 1.5, height: 0.7, share: 2 },
+  { cell: 1, width: 1.2, height: 1.25, share: 3 },
+  { cell: 2, width: 1.1, height: 0.65, share: 1.6 },
+  { cell: 3, width: 1.2, height: 0.8, share: 1.8 },
 ];
 
 function turfSheet(blade: HTMLCanvasElement, leaf: HTMLCanvasElement | null, rng: Rng): THREE.DataTexture {
@@ -488,7 +488,7 @@ export interface TurfClump {
 }
 
 /** Clumps per metre of road, on each side, where it grows thickest. */
-const TURF_PER_METRE = 5;
+const TURF_PER_METRE = 1.7;
 /** How far from the shoulder it is worth planting. */
 const TURF_REACH = 22;
 
@@ -537,6 +537,24 @@ export function scatterTurf(
  */
 const LEAF_GLOW = 'vec3(1.5, 1.75, 0.45)';
 
+/** Light something thin the same from either side, with the sun coming through. */
+export function leafLight(shader: { fragmentShader: string }): void {
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      '#include <normal_fragment_begin>',
+      THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'),
+    )
+    .replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>
+#if NUM_DIR_LIGHTS > 0
+  vec3 toSun = directionalLights[0].direction;
+  float ahead = saturate(dot(geometryViewDir, -toSun));
+  float leafGlow = (0.26 * saturate(0.3 - dot(normal, toSun)) + 0.9 * ahead * ahead * ahead)
+  * vColor.g * vColor.g;
+  reflectedLight.directDiffuse += leafGlow * diffuseColor.rgb * ${LEAF_GLOW} * directionalLights[0].color
+  * RECIPROCAL_PI;
+#endif`);
+}
+
 /**
  * Cut-out leaves, lit the same from either side, with the sun coming through.
  *
@@ -561,20 +579,7 @@ export function leafMaterial(map: THREE.Texture, { fadeAt = 0 } = {}): THREE.Mes
   transformed *= 1.0 - smoothstep(FADE_AT * 0.6, FADE_AT, distance(rootAt, cameraPosition));
 #endif
 #include <project_vertex>`);
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <normal_fragment_begin>',
-        THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'),
-      )
-      .replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>
-#if NUM_DIR_LIGHTS > 0
-  vec3 toSun = directionalLights[0].direction;
-  float ahead = saturate(dot(geometryViewDir, -toSun));
-  float leafGlow = (0.26 * saturate(0.3 - dot(normal, toSun)) + 0.9 * ahead * ahead * ahead)
-    * vColor.g * vColor.g;
-  reflectedLight.directDiffuse += leafGlow * diffuseColor.rgb * ${LEAF_GLOW} * directionalLights[0].color
-    * RECIPROCAL_PI;
-#endif`);
+    leafLight(shader);
   };
   return material;
 }

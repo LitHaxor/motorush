@@ -31,6 +31,7 @@ import { STANDING, walkPose, type WalkPose } from './walk';
 import { Ragdoll, BikeTumble, scratchSkeleton } from './ragdoll';
 import { createCarMesh, createCarFromModel, disposeCarGeometry, type CarRig } from './carmesh';
 import { buildGround } from './ground';
+import { GrassField } from './grass';
 import { installSoftShadows, penumbraScale, SHADOW, snapToTexels } from './softshadows';
 import { barWobble, CameraShake, ParticleField, roughness } from './effects';
 import {
@@ -106,6 +107,11 @@ const REFERENCE_ASPECT = 16 / 9;
  */
 const MAX_FOV_SCALE = 1.28;
 
+/** How much of the grass a machine that is struggling still draws. */
+const LOW_GRASS = 0.3;
+/** A phone starts at half of it: a million triangles is a lot to hold in a hand. */
+const fullGrass = (): number => (window.matchMedia('(pointer: coarse)').matches ? 0.5 : 1);
+
 /**
  * How much to widen the vertical field of view at this aspect ratio.
  *
@@ -150,6 +156,7 @@ export class GameView {
   private hemi!: THREE.HemisphereLight;
 
   private road: RoadHandle | null = null;
+  private grass: GrassField | null = null;
   private scenery: SceneryHandle | null = null;
   private trackProps: THREE.Group | null = null;
   private water: { group: THREE.Group; dispose(): void } | null = null;
@@ -328,6 +335,10 @@ export class GameView {
     const ground = buildGround(world.track, world.biomes, this.textures.rock?.relief ?? null);
     this.road = buildRoad(world.track, this.preset, this.textures, ground, world.biomes);
     this.scene.add(this.road.group);
+    this.grass = new GrassField(world.track, ground, world.biomes, this.road.patches);
+    this.grass.setShare(this.quality === 'high' ? fullGrass() : LOW_GRASS);
+    this.grass.fill(world.localRacer.s);
+    this.scene.add(this.grass.group);
 
     // The seed, not the world's generator. Drawing from the shared one let the
     // renderer shift the simulation's random sequence - and let two riders in
@@ -457,6 +468,9 @@ export class GameView {
       this.scene.remove(this.road.group);
       this.road.dispose();
       this.road = null;
+      if (this.grass) this.scene.remove(this.grass.group);
+      this.grass?.dispose();
+      this.grass = null;
     }
     if (this.scenery) {
       this.scene.remove(this.scenery.group);
@@ -492,6 +506,7 @@ export class GameView {
     this.sun.castShadow = high;
     this.sun.shadow.mapSize.set(SHADOW.size, SHADOW.size);
     this.bloom.enabled = high;
+    this.grass?.setShare(high ? fullGrass() : LOW_GRASS);
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh && !high) m.castShadow = false;
@@ -596,6 +611,7 @@ export class GameView {
     this.sky.update(this.time);
     this.updateCamera(dt, playerInput);
     this.updateSun();
+    this.grass?.update(this.world.localRacer.s, this.time);
 
     const start = performance.now();
     this.composer.render();

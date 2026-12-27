@@ -115,6 +115,8 @@ export function ribbonGeometry(
 
 export interface RoadHandle {
   group: THREE.Group;
+  /** Where the ground is dry and where it is lush, for grass to follow. */
+  patches: THREE.Texture;
   /** Hide the stretches of land the fog has already swallowed. */
   cull: DistanceCull;
   dispose(): void;
@@ -355,7 +357,8 @@ export function buildRoad(
   for (const sign of [-1, 1]) {
     const geo = railGeometry(track, (s) => sign * (track.edgeAt(s) + track.shoulder), 0.42, 0.95, SPLIT_STEP);
     const rail = new THREE.Mesh(geo, railMat);
-    rail.castShadow = true;
+    // The posts cast; the rail does not. It has no thickness, so what it throws
+    // is a line too fine for the shadow map, which breaks up into specks.
     rail.receiveShadow = true;
     rail.name = `guardrail-${sign > 0 ? 'right' : 'left'}`;
     group.add(rail);
@@ -379,6 +382,7 @@ export function buildRoad(
 
   return {
     group,
+    patches,
     cull: cullByDistance(land),
     dispose() {
       for (const d of disposables) d.dispose();

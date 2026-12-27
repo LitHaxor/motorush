@@ -127,7 +127,7 @@ describe('turf', () => {
 
   it('is thousands of copies of a few clumps', () => {
     const clumps = plant();
-    expect(clumps.length).toBeGreaterThan(6000);
+    expect(clumps.length).toBeGreaterThan(2000);
     expect(new Set(clumps.map((c) => c.kind)).size).toBe(TURF.length);
     expect(TURF.length).toBeLessThanOrEqual(5);
     for (const { spec } of TURF.map((spec) => ({ spec }))) {
