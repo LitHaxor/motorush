@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { download, HASTY } from '../download';
-import { caughtUp, packStack, sizes, type Kind, type Settings } from '../packing';
+import { caughtUp, keepFull, packStack, sizes, type Kind, type Settings } from '../packing';
 
 /** One picture file, and the squares cut out of it. Each square is a layer. */
 export interface Sheet {
@@ -25,6 +25,8 @@ export interface LayerOptions {
   /** What a layer is if its picture does not arrive, 0..255 a channel. */
   blank: readonly [number, number, number, number];
   repeat?: boolean;
+  /** Told which files never came, or are not pictures, for a caller that would sooner do without than have it flat. */
+  missing?(sheet: number): void;
 }
 
 const colourSpaceOf = (kinds: readonly Kind[]): THREE.ColorSpace =>
@@ -93,13 +95,23 @@ async function fill(renderer: THREE.WebGLRenderer, stack: WebGLTexture, pictures
 export async function loadLayers(
   renderer: THREE.WebGLRenderer, sheets: readonly Sheet[], options: LayerOptions,
 ): Promise<THREE.Texture[]> {
-  const { width, height, kinds, repeat = true } = options;
-  const files = await Promise.all(sheets.map((s) => download(s.url, HASTY).catch((err) => {
-    console.warn('[motorush] town picture unavailable, using flat colour', err);
+  const { width, height, kinds, repeat = true, missing } = options;
+  const without = (i: number, err: unknown): null => {
+    console.warn('[motorush] picture unavailable, using flat colour', sheets[i]!.url, err);
+    missing?.(i);
     return null;
-  })));
-  if (files.every((f) => !f)) throw new Error('no pictures at all');
-  const open = async (): Promise<ImageBitmap[]> => (await Promise.all(sheets.map((s, i) => cut(files[i]!, s, options)))).flat();
+  };
+  const files = await Promise.all(sheets.map((s, i) => download(s.url, HASTY).catch((err) => without(i, err))));
+  const open = async (): Promise<ImageBitmap[]> => {
+    const all = await Promise.all(sheets.map((s, i) => cut(files[i]!, s, options).catch((err) => {
+      if (!files[i]) throw err;
+      // It came, but it is not a picture. That is no reason to lose the rest of the stack.
+      files[i] = without(i, err);
+      return cut(null, s, options);
+    })));
+    if (files.every((f) => !f)) throw new Error('no pictures at all');
+    return all.flat();
+  };
   const wrap = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   const settings: Settings = {
     wrapS: wrap, wrapT: wrap, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()), name: sheets[0]!.url,
@@ -129,8 +141,12 @@ export async function loadLayers(
   tex.needsUpdate = true;
   renderer.initTexture(tex);
 
-  const held = (renderer.properties.get(tex) as { __webglTexture?: WebGLTexture }).__webglTexture;
-  if (!held) throw new Error('no texture to fill');
-  await fill(renderer, held, pictures);
+  const pour = async (from: readonly ImageBitmap[]): Promise<void> => {
+    const { __webglTexture: held } = renderer.properties.get(tex) as { __webglTexture?: WebGLTexture };
+    if (!held) throw new Error('no texture to fill');
+    await fill(renderer, held, from);
+  };
+  keepFull(renderer, tex, async () => pour(await open()));
+  await pour(pictures);
   return kinds.map(() => tex);
 }

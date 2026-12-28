@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import people from './people.json';
 import type { GlowField } from './glow';
 import { GLOW_GLSL } from './glow';
-import { copies } from './coarse';
+import { copies, stand } from './coarse';
 import { download, HASTY } from '../download';
 import { loadLayers } from './layers';
 
@@ -173,7 +173,6 @@ export class Crowd {
   private readonly drawn = new Map<number, Copies>();
   private readonly material = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
   private readonly shadow = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  private readonly matrix = new THREE.Matrix4();
 
   constructor(private readonly kit: PeopleKit, glow: GlowField) {
     this.group.name = 'crowd';
@@ -213,8 +212,8 @@ export class Crowd {
   /** Put everybody near the camera into the draw, each at their moment. */
   update(camera: THREE.Camera, time: number, walking: readonly Person[]): void {
     for (const { near, far } of this.drawn.values()) near.mesh.count = far.mesh.count = 0;
-    for (const p of this.standing) this.place(p, camera, time);
-    for (const p of walking) this.place(p, camera, time);
+    this.place(this.standing, camera, time);
+    this.place(walking, camera, time);
     for (const { near, far } of this.drawn.values()) {
       for (const { mesh, pose } of [near, far]) {
         mesh.visible = mesh.count > 0;
@@ -225,26 +224,33 @@ export class Crowd {
     }
   }
 
-  private place(p: Person, camera: THREE.Camera, time: number): void {
+  /** All of them in one go: handing the numbers over a person at a time leaves a heap of them to clear up. */
+  private place(all: readonly Person[], camera: THREE.Camera, time: number): void {
     const eye = camera.position;
     const e = camera.matrixWorld.elements;
-    const dx = p.x - eye.x;
-    const dz = p.z - eye.z;
-    const far = dx * dx + dz * dz;
-    // Out of sight, or well behind and too far to throw a shadow into view.
-    if (far > FAR * FAR || -dx * e[8]! - dz * e[10]! < -9) return;
-    const both = this.drawn.get(p.who);
-    if (!both) return;
-    const { mesh, pose } = far < NEAR * NEAR ? both.near : both.far;
-    if (mesh.count >= COPIES) return;
-    const clip = clipOf(p.who, p.pose);
-    const at = ((time + p.phase) * clip.fps) % clip.frames;
-    const now = Math.floor(at);
-    const i = mesh.count++;
-    const c = Math.cos(p.yaw) * p.tall;
-    const s = Math.sin(p.yaw) * p.tall;
-    this.matrix.set(c, 0, s, p.x, 0, p.tall, 0, p.y, -s, 0, c, p.z, 0, 0, 0, 1).toArray(mesh.instanceMatrix.array, i * 16);
-    pose.setXYZW(i, clip.row + now, clip.row + ((now + 1) % clip.frames), at - now, p.who + Math.min(0.99, p.shade));
+    for (const p of all) {
+      const dx = p.x - eye.x;
+      const dz = p.z - eye.z;
+      const far = dx * dx + dz * dz;
+      // Out of sight, or well behind and too far to throw a shadow into view.
+      if (far > FAR * FAR || -dx * e[8]! - dz * e[10]! < -9) continue;
+      const both = this.drawn.get(p.who);
+      if (!both) continue;
+      const { mesh, pose } = far < NEAR * NEAR ? both.near : both.far;
+      if (mesh.count >= COPIES) continue;
+      const clip = clipOf(p.who, p.pose);
+      const at = ((time + p.phase) * clip.fps) % clip.frames;
+      const now = Math.floor(at);
+      const i = mesh.count++;
+      const c = Math.cos(p.yaw) * p.tall;
+      const s = Math.sin(p.yaw) * p.tall;
+      stand(mesh.instanceMatrix.array, i * 16, c, s, p.tall, p);
+      const moment = pose.array;
+      moment[i * 4] = clip.row + now;
+      moment[i * 4 + 1] = clip.row + ((now + 1) % clip.frames);
+      moment[i * 4 + 2] = at - now;
+      moment[i * 4 + 3] = p.who + Math.min(0.99, p.shade);
+    }
   }
 
   dispose(): void {

@@ -170,6 +170,27 @@ export async function caughtUp(gl: WebGL2RenderingContext): Promise<boolean> {
   return done;
 }
 
+/** Pictures being put back on a card that was lost. */
+const returning: Promise<void>[] = [];
+
+/**
+ * Have a texture filled again whenever three makes it afresh: when the card has been
+ * lost and found, or a setting on it is changed. For those that three makes room for
+ * and we fill, which it would otherwise leave empty.
+ */
+export function keepFull(renderer: THREE.WebGLRenderer, texture: THREE.Texture, again: () => Promise<unknown>): void {
+  const held = (): unknown => (renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture;
+  let full = held();
+  texture.onUpdate = () => {
+    const now = held();
+    if (now === full) return;
+    full = now;
+    returning.push(again().then(
+      () => {}, (err) => console.warn(`[motorush] could not put ${texture.name || 'a picture'} back`, err),
+    ));
+  };
+}
+
 // ----------------------------------------------------------------- the press
 
 /** A picture ready to go on the card. */
@@ -192,8 +213,6 @@ class Press {
   private readonly good = new WeakSet<WebGLProgram>();
   private free = HANDS;
   private readonly waiting: (() => void)[] = [];
-  /** Pictures being put back on a card that was lost. */
-  readonly returning: Promise<void>[] = [];
   /** Shut for good if the card turns out not to be trusted with it. */
   open: boolean;
 
@@ -293,7 +312,7 @@ class Press {
         if (off > NONSENSE) this.shut(why);
         throw new Error(why);
       });
-      made.forEach((texture, i) => this.keepFull(texture, kinds[i]!, source));
+      made.forEach((texture, i) => keepFull(this.renderer, texture, () => this.again(texture, kinds[i]!, source)));
       return made;
     } catch (err) {
       console.info(`[motorush] holding ${settings.name ?? 'a picture'} in full`, err);
@@ -479,30 +498,16 @@ class Press {
     return texture;
   }
 
-  /**
-   * Three makes a texture afresh when the card has been lost and found again, or
-   * when a setting on it is changed. Ours is then empty, and is packed again.
-   */
-  private keepFull(texture: THREE.Texture, kind: Kind, source: () => Promise<Source>): void {
-    let full = this.held(texture);
-    texture.onUpdate = () => {
-      const now = this.held(texture);
-      if (now === full) return;
-      full = now;
-      const again = async (): Promise<void> => {
-        const letGo = await this.hand();
-        try {
-          const from = await source();
-          await this.allReady([kind], !!from.layers);
-          await this.fill([texture], [kind], from);
-        } finally {
-          letGo();
-        }
-      };
-      this.returning.push(
-        again().catch((err) => console.warn(`[motorush] could not put ${texture.name || 'a picture'} back`, err)),
-      );
-    };
+  /** Pack a picture again, into a texture that has been emptied. */
+  private async again(texture: THREE.Texture, kind: Kind, source: () => Promise<Source>): Promise<void> {
+    const letGo = await this.hand();
+    try {
+      const from = await source();
+      await this.allReady([kind], !!from.layers);
+      await this.fill([texture], [kind], from);
+    } finally {
+      letGo();
+    }
   }
 }
 
@@ -658,7 +663,7 @@ export async function packStack(
  * they have, what wears them is lit by nonsense, and the glow spreads it about.
  */
 export async function picturesBack(): Promise<void> {
-  await Promise.all(press?.returning.splice(0) ?? []);
+  await Promise.all(returning.splice(0));
 }
 
 /**

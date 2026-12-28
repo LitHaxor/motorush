@@ -1,6 +1,6 @@
 // Hiding what the fog has already swallowed.
 
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 export type DistanceCull = (cameraX: number, cameraZ: number, radius: number) => void;
 
@@ -32,4 +32,39 @@ export function cullByDistance(
       meshes[i].visible = dx * dx + dz * dz <= limit * limit;
     }
   };
+}
+
+/**
+ * Cut a long strip into so many lengths, each with bounds of its own.
+ *
+ * A strip that runs the whole course has a sphere round it kilometres across, which
+ * is in view whichever way anybody looks, so all seven kilometres were drawn to show
+ * the three hundred metres in front. The lengths share every corner with the whole
+ * and only divide up its triangles, so there is nothing more to keep and no seam.
+ */
+export function inLengths(whole: THREE.BufferGeometry, wanted: number): THREE.BufferGeometry[] {
+  const { index } = whole;
+  const triangles = index ? index.count / 3 : 0;
+  const pieces = Math.min(Math.round(wanted), triangles);
+  if (!index || pieces < 2) return [whole];
+  const position = whole.getAttribute('position');
+  const corner = new THREE.Vector3();
+  const box = new THREE.Box3();
+  return Array.from({ length: pieces }, (_, i) => {
+    const from = Math.floor((i * triangles) / pieces) * 3;
+    const to = Math.floor(((i + 1) * triangles) / pieces) * 3;
+    const piece = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(whole.attributes)) piece.setAttribute(name, a);
+    piece.setIndex(new THREE.BufferAttribute(index.array.slice(from, to), 1));
+    box.makeEmpty();
+    for (let k = from; k < to; k++) box.expandByPoint(corner.fromBufferAttribute(position, index.getX(k)));
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    // Round the corners themselves, not the box they fit in.
+    sphere.radius = 0;
+    for (let k = from; k < to; k++) {
+      sphere.radius = Math.max(sphere.radius, corner.fromBufferAttribute(position, index.getX(k)).distanceTo(sphere.center));
+    }
+    piece.boundingSphere = sphere;
+    return piece;
+  });
 }
