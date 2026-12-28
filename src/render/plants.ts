@@ -12,8 +12,8 @@ import { makeNoise } from '../sim/noise';
 import type { Rng } from '../sim/types';
 import type { TreeSpecies } from './foliage';
 import { matte } from './matte';
-import { HASTY } from './download';
-import { loadParts, loadPicture } from './packing';
+import { loadLayers } from './city/layers';
+import type { Kind } from './packing';
 import sizes from './plants.json';
 
 /** How much of the height of its frame each plant fills. */
@@ -53,7 +53,24 @@ export interface PlantPictures {
   outline: THREE.Texture;
 }
 
-export type PlantLibrary = Map<string, PlantPictures>;
+/** Which stack of pictures a plant is in, and how far down it. */
+export interface Filed {
+  pictures: PlantPictures;
+  layer: number;
+}
+
+export type PlantLibrary = Map<string, Filed>;
+
+/**
+ * The pictures of one size go in one stack, so that every tree out of it is drawn
+ * with one material. Each kind of tree used to have its own, which was ten draws for
+ * every patch of a wood and half of all there were.
+ */
+export const STACKS: readonly { width: number; height: number; plants: readonly string[] }[] = [
+  { width: 3072, height: 2304, plants: ['island_a', 'jacaranda'] },
+  { width: 2560, height: 1920, plants: ['fir_a', 'fir_b', 'fir_c', 'island_b', 'small_tree'] },
+  { width: 1792, height: 1344, plants: ['bush_a', 'bush_b', 'bush_c'] },
+];
 
 /** What a species can be, out of the plants there are pictures of. */
 export const variantsIn = (library: ReadonlyMap<string, unknown>, species: TreeSpecies): Variant[] =>
@@ -65,27 +82,30 @@ export const variantsIn = (library: ReadonlyMap<string, unknown>, species: TreeS
  * and the woods are drawn ones instead.
  */
 export async function loadPlants(renderer: THREE.WebGLRenderer): Promise<PlantLibrary | null> {
-  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const names = new Set(Object.values(SPECIES).flat().map((v) => v.plant));
   const library: PlantLibrary = new Map();
-  await Promise.all([...names].map(async (name) => {
-    const [colour, parts] = await Promise.allSettled([
-      loadPicture(`/plants/${name}_c.webp`, 'colour', { anisotropy }, HASTY),
-      loadParts(`/plants/${name}_n.webp`, ['pair', 'cutout'], { anisotropy }, HASTY),
-    ]);
-    if (colour.status === 'fulfilled' && parts.status === 'fulfilled') {
-      const [facing, outline] = parts.value;
-      library.set(name, { colour: colour.value, facing: facing!, outline: outline! });
+  const made: THREE.Texture[] = [];
+  await Promise.all(STACKS.map(async ({ width, height, plants }) => {
+    const lost = new Set<number>();
+    const stack = (which: 'c' | 'n', kinds: readonly Kind[]): Promise<THREE.Texture[]> => loadLayers(
+      renderer, plants.map((name) => ({ url: `/plants/${name}_${which}.webp` })),
+      { width, height, kinds, blank: [0, 0, 0, 0], repeat: false, missing: (i) => lost.add(i) },
+    );
+    const [colour, parts] = await Promise.allSettled([stack('c', ['colour']), stack('n', ['pair', 'cutout'])]);
+    for (const got of [colour, parts]) if (got.status === 'fulfilled') made.push(...got.value);
+    if (colour.status === 'rejected' || parts.status === 'rejected') {
+      console.warn(`[motorush] no ${plants.join(', ')} in the woods today`, colour, parts);
       return;
     }
-    console.warn(`[motorush] no ${name} in the woods today`, colour, parts);
-    if (colour.status === 'fulfilled') colour.value.dispose();
-    if (parts.status === 'fulfilled') for (const t of parts.value) t.dispose();
+    const pictures: PlantPictures = { colour: colour.value[0]!, facing: parts.value[0]!, outline: parts.value[1]! };
+    plants.forEach((name, layer) => {
+      if (lost.has(layer)) console.warn(`[motorush] no ${name} in the woods today`);
+      else library.set(name, { pictures, layer });
+    });
   }));
   const bare = (Object.keys(SPECIES) as TreeSpecies[]).filter((s) => !variantsIn(library, s).length);
   if (!bare.length) return library;
   console.warn(`[motorush] no photographs of any ${bare.join(' or ')}, so the trees are drawn ones`);
-  for (const pictures of library.values()) for (const t of Object.values(pictures) as THREE.Texture[]) t.dispose();
+  for (const t of new Set(made)) t.dispose();
   return null;
 }
 
@@ -112,6 +132,7 @@ varying vec3 vRight;
 varying vec3 vToEye;
 varying float vRise;
 varying vec2 vClump;
+flat varying float vLayer;
 `;
 
 // Turned about its own root to face whoever is looking - which, while shadows
@@ -137,6 +158,8 @@ vRight = right;
 vToEye = toEye;
 vRise = position.y;
 vClump = position.xy * stretch / ${CLUMP.toFixed(2)};
+// A card has no thickness, so how thick it is says which picture it wears.
+vLayer = floor(length(own) + 0.5) - 1.0;
 `;
 
 // The world position is worked out above, so three must not apply the instance
@@ -151,6 +174,8 @@ gl_Position = projectionMatrix * mvPosition;
 // nearest ones through a printer's screen. So it goes over a spray of leaves at a
 // time, each in its own moment and in its own place on the tree.
 const CUT_OUT = `
+// A stack is the other way up from a picture by itself.
+#define OF(uv) vec3(uv.x, 1.0 - uv.y, vLayer), dFdx(vNear) * vec2(1.0, -1.0), dFdy(vNear) * vec2(1.0, -1.0)
 vec2 cardUv = vNear;
 if (vBetween > 0.62) cardUv = vNext;
 else if (vBetween > 0.38) {
@@ -162,13 +187,13 @@ else if (vBetween > 0.38) {
   spray = mix(0.5, spray, smoothstep(0.25, 0.5, vRise));
   if (spray < (vBetween - 0.38) / 0.24) cardUv = vNext;
 }
-vec2 across = dFdx(vNear) * vec2(textureSize(outlineMap, 0));
-vec2 downward = dFdy(vNear) * vec2(textureSize(outlineMap, 0));
+vec2 across = dFdx(vNear) * vec2(textureSize(outlineMap, 0).xy);
+vec2 downward = dFdy(vNear) * vec2(textureSize(outlineMap, 0).xy);
 float shrunk = max(0.0, 0.5 * log2(max(dot(across, across), dot(downward, downward))));
 // The picture above this one on the sheet has its trunk along the shared edge,
 // and in a shrunken copy that leaks over.
 if (vRise > 1.0 - 0.0035 * exp2(shrunk)) discard;
-float there = textureGrad(outlineMap, cardUv, dFdx(vNear), dFdy(vNear)).OUTLINE;
+float there = textureGrad(outlineMap, OF(cardUv)).OUTLINE;
 // Shrunken copies fade at the edges; thicken them so far-off trees keep leaves.
 // A trace is not a leaf, though: thickened, it is a speck in the sky.
 if (there < 0.17 || there * (1.0 + shrunk * 0.22) < 0.42) discard;
@@ -180,9 +205,10 @@ export function cardMaterials({ colour, facing, outline }: PlantPictures): {
 } {
   // Which channel of its picture the outline is in: see PlantPictures.
   const defines = { OUTLINE: outline === facing ? 'b' : 'r' };
-  const surface = matte(new THREE.MeshStandardMaterial({ map: colour, roughness: 0.9, metalness: 0 }));
+  const surface = matte(new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }));
   surface.defines = { ...surface.defines, ...defines };
   surface.onBeforeCompile = (shader) => {
+    shader.uniforms.colourMap = { value: colour };
     shader.uniforms.facingMap = { value: facing };
     shader.uniforms.outlineMap = { value: outline };
     shader.vertexShader = shader.vertexShader
@@ -190,10 +216,10 @@ export function cardMaterials({ colour, facing, outline }: PlantPictures): {
       .replace('#include <begin_vertex>', PLACE)
       .replace('#include <project_vertex>', PROJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2D facingMap;\nuniform sampler2D outlineMap;`)
+      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2DArray colourMap;\nuniform sampler2DArray facingMap;\nuniform sampler2DArray outlineMap;`)
       .replace('#include <map_fragment>', `${CUT_OUT}
-vec2 lean = textureGrad(facingMap, cardUv, dFdx(vNear), dFdy(vNear)).xy * 2.0 - 1.0;
-diffuseColor.rgb *= textureGrad(map, cardUv, dFdx(vNear), dFdy(vNear)).rgb * 2.1;`)
+vec2 lean = textureGrad(facingMap, OF(cardUv)).xy * 2.0 - 1.0;
+diffuseColor.rgb *= textureGrad(colourMap, OF(cardUv)).rgb * 2.1;`)
       .replace('#include <normal_fragment_begin>', `
 vec3 leafFacing = vRight * lean.x + vec3(0.0, lean.y, 0.0) + vToEye * sqrt(max(0.05, 1.0 - dot(lean, lean)));
 vec3 normal = normalize((viewMatrix * vec4(leafFacing, 0.0)).xyz);
@@ -219,7 +245,7 @@ vec3 nonPerturbedNormal = normal;`)
       .replace('#include <begin_vertex>', PLACE)
       .replace('#include <project_vertex>', PROJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2D outlineMap;`)
+      .replace('#include <common>', `#include <common>${DECLARE}\nuniform sampler2DArray outlineMap;`)
       .replace('#include <map_fragment>', CUT_OUT);
   };
   return { surface, shadow };
@@ -301,18 +327,19 @@ export interface PlantSpot {
   tint: number;
 }
 
-/** One mesh for each photographed plant, holding every copy of it. */
+/** One mesh for each stack of pictures, holding every plant that is in it. */
 export function plantTrees(
   library: PlantLibrary, spots: readonly PlantSpot[],
 ): { meshes: THREE.InstancedMesh[]; dispose(): void } {
-  const byPlant = new Map<string, { spot: PlantSpot; variant: Variant }[]>();
+  const byStack = new Map<PlantPictures, { spot: PlantSpot; variant: Variant; layer: number }[]>();
   const known = new Map((Object.keys(SPECIES) as TreeSpecies[]).map((s) => [s, variantsIn(library, s)]));
   for (const spot of spots) {
     const variants = known.get(spot.species)!;
     const variant = variants[Math.min(variants.length - 1, Math.floor(spot.pick * variants.length))]!;
-    const list = byPlant.get(variant.plant) ?? [];
-    list.push({ spot, variant });
-    byPlant.set(variant.plant, list);
+    const { pictures, layer } = library.get(variant.plant)!;
+    const list = byStack.get(pictures) ?? [];
+    list.push({ spot, variant, layer });
+    byStack.set(pictures, list);
   }
 
   const card = cardGeometry();
@@ -323,16 +350,16 @@ export function plantTrees(
   const size = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
   const colour = new THREE.Color();
-  for (const [plant, list] of byPlant) {
-    const { surface, shadow } = cardMaterials(library.get(plant)!);
+  for (const [pictures, list] of byStack) {
+    const { surface, shadow } = cardMaterials(pictures);
     disposables.push(surface, shadow);
     const mesh = new THREE.InstancedMesh(card, surface, list.length);
     mesh.customDepthMaterial = shadow;
     mesh.castShadow = true;
-    list.forEach(({ spot, variant }, i) => {
+    list.forEach(({ spot, variant, layer }, i) => {
       // The frame is square and the plant does not fill it.
-      const frame = (spot.height * variant.tall) / PLANTS[plant]!;
-      size.set(frame, frame, 1);
+      const frame = (spot.height * variant.tall) / PLANTS[variant.plant]!;
+      size.set(frame, frame, 1 + layer);
       matrix.compose(spot.at, turn.setFromAxisAngle(up, spot.rot), size);
       mesh.setMatrixAt(i, matrix);
       const [r, g, b] = variant.tint;

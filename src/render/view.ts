@@ -1813,10 +1813,9 @@ export class GameView {
     for (const g of this.turf?.clumps ?? []) g.dispose();
     this.turf?.texture.dispose();
     for (const photo of this.skies.values()) photo.dispose();
-    for (const { colour, facing } of this.plants?.values() ?? []) {
-      colour.dispose();
-      facing.dispose();
-    }
+    // Several plants to a stack, and sometimes one picture for two uses.
+    const pictures = [...(this.plants?.values() ?? [])].flatMap((p) => Object.values(p.pictures) as THREE.Texture[]);
+    for (const t of new Set(pictures)) t.dispose();
     this.post.dispose();
     disposeCarGeometry();
     this.renderer.dispose();
