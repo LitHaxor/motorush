@@ -573,7 +573,12 @@ export class Track {
       out.curvature = 0;
       return out;
     }
-    const { i, t } = this.indexAt(s);
+    // What `indexAt` does, without an object to say it in: this is asked hundreds
+    // of times a frame. It has to come out the same to the last digit, or two
+    // riders in a room would be on different roads.
+    const f = s / this.step;
+    const i = Math.min(this.count - 2, Math.floor(f));
+    const t = f - i;
     const j = i + 1;
     out.x = this.xs[i] + (this.xs[j] - this.xs[i]) * t;
     out.y = this.ys[i] + (this.ys[j] - this.ys[i]) * t;
