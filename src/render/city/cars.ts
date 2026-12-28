@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ModelLibrary } from '../models';
-import { coarser, copies, ShadowCount, SHADOWS_WITHIN, simplifierReady } from './coarse';
+import { coarser, copies, ShadowCount, SHADOWS_WITHIN, simplifierReady, stand } from './coarse';
 import type { GlowField } from './glow';
 import { GLOW_GLSL } from './glow';
 
@@ -86,6 +86,8 @@ export interface TownCar {
   lamps: number;
   /** How far it has rolled, in metres. */
   rolled: number;
+  /** How far off it was when last looked at. */
+  gap?: number;
 }
 
 function dress(source: THREE.MeshStandardMaterial, paints: boolean, glow: GlowField, clock: { value: number }, night: { value: number }): THREE.MeshStandardMaterial {
@@ -172,11 +174,9 @@ export class CarPark {
   readonly parked: TownCar[] = [];
   private readonly rows = new Map<CarName, [Row, Row]>();
   private readonly dressed = new Map<THREE.Material, THREE.MeshStandardMaterial>();
-  private readonly matrix = new THREE.Matrix4();
   /** Every car near enough to draw, and how far off: nearest first. */
   private readonly seen: TownCar[] = [];
-  private readonly gaps = new Map<TownCar, number>();
-  private readonly nearest = (a: TownCar, b: TownCar): number => this.gaps.get(a)! - this.gaps.get(b)!;
+  private readonly nearest = (a: TownCar, b: TownCar): number => a.gap! - b.gap!;
 
   constructor(private readonly kit: CarKit, private readonly glow: GlowField, private readonly clock: { value: number }, private readonly night: { value: number }) {
     this.group.name = 'town-cars';
@@ -221,13 +221,16 @@ export class CarPark {
     return both;
   }
 
-  private look(car: TownCar, eye: THREE.Vector3, fx: number, fz: number): void {
-    const dx = car.x - eye.x;
-    const dz = car.z - eye.z;
-    const gap = Math.sqrt(dx * dx + dz * dz);
-    if (gap > REACH || dx * fx + dz * fz < -12) return;
-    this.seen.push(car);
-    this.gaps.set(car, gap);
+  /** All of them in one go: handing the numbers over a car at a time leaves a heap of them to clear up. */
+  private look(cars: readonly TownCar[], eye: THREE.Vector3, fx: number, fz: number): void {
+    for (const car of cars) {
+      const dx = car.x - eye.x;
+      const dz = car.z - eye.z;
+      const gap = Math.sqrt(dx * dx + dz * dz);
+      if (gap > REACH || dx * fx + dz * fz < -12) continue;
+      car.gap = gap;
+      this.seen.push(car);
+    }
   }
 
   update(camera: THREE.Camera, moving: readonly TownCar[]): void {
@@ -236,24 +239,23 @@ export class CarPark {
     const e = camera.matrixWorld.elements;
     const { seen } = this;
     seen.length = 0;
-    for (const car of this.parked) this.look(car, eye, -e[8]!, -e[10]!);
-    for (const car of moving) this.look(car, eye, -e[8]!, -e[10]!);
+    this.look(this.parked, eye, -e[8]!, -e[10]!);
+    this.look(moving, eye, -e[8]!, -e[10]!);
     // Nearest first: if there is not room for all of them it is the far ones
     // that go, and the shadows only want the front of the list.
     seen.sort(this.nearest);
     for (const car of seen) {
-      const gap = this.gaps.get(car)!;
+      const gap = car.gap!;
       const row = this.rows.get(car.name)?.[gap < ROUGH_FROM ? 0 : 1];
       if (!row || row.count >= COPIES) continue;
       const i = row.count++;
       if (gap < SHADOWS_WITHIN) row.near = row.count;
       const c = Math.cos(car.yaw);
       const s = Math.sin(car.yaw);
-      this.matrix.set(c, 0, s, car.x, 0, 1, 0, car.y, -s, 0, c, car.z, 0, 0, 0, 1);
       for (let part = 0; part < row.meshes.length; part++) {
         const mesh = row.meshes[part]!;
-        this.matrix.toArray(mesh.instanceMatrix.array, i * 16);
-        if (row.paints[part]) mesh.instanceColor!.setXYZ(i, car.colour[0], car.colour[1], car.colour[2]);
+        stand(mesh.instanceMatrix.array, i * 16, c, s, 1, car);
+        if (row.paints[part]) mesh.instanceColor!.array.set(car.colour, i * 3);
       }
       row.running.setXY(i, car.lamps, car.rolled);
     }

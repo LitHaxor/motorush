@@ -82,3 +82,28 @@ export function copies(
   mesh.frustumCulled = false;
   return mesh;
 }
+
+/**
+ * Write down one copy of something standing upright: turned by an angle whose cosine
+ * and sine these are, both already times its size, and `tall` times as high.
+ */
+export function stand(
+  out: THREE.TypedArray, from: number, c: number, s: number, tall: number, at: { x: number; y: number; z: number },
+): void {
+  out[from] = c;
+  out[from + 1] = 0;
+  out[from + 2] = -s;
+  out[from + 3] = 0;
+  out[from + 4] = 0;
+  out[from + 5] = tall;
+  out[from + 6] = 0;
+  out[from + 7] = 0;
+  out[from + 8] = s;
+  out[from + 9] = 0;
+  out[from + 10] = c;
+  out[from + 11] = 0;
+  out[from + 12] = at.x;
+  out[from + 13] = at.y;
+  out[from + 14] = at.z;
+  out[from + 15] = 1;
+}

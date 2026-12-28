@@ -12,7 +12,7 @@ import {
 import { applyPbr, type GroundTextures } from './assets';
 import { soak, type Soaking } from './weather';
 import { paveCities } from './city/land';
-import { cullByDistance, type DistanceCull } from './cull';
+import { cullByDistance, inLengths, type DistanceCull } from './cull';
 import { PAINT_BACK, throwBack } from './headlamps';
 import {
   PADDY, paddyLevel, ROW, START_RUNUP, type ElevateFn, type Ground, type Paddy,
@@ -63,6 +63,12 @@ export function withKerbFaces(bands: Band[], drop: number | ((s: number) => numb
     { ...last, lift: drop },
   ];
 }
+
+/**
+ * Metres of road in one piece of it. Shorter leaves less out of sight to draw and
+ * takes more telling: at this, three or four pieces of each strip are in view.
+ */
+const LENGTH = 500;
 
 /** How far the island between two carriageways stands over the tarmac. */
 const MEDIAN_KERB = 0.06;
@@ -314,15 +320,24 @@ export function buildRoad(
       ? [{ lateral: outerEdge(-1), u: across(-1) }, { lateral: innerEdge(-1), u: 0.5 }]
       : [{ lateral: innerEdge(1), u: 0.5 }, { lateral: outerEdge(1), u: across(1) }];
 
+  const strips: THREE.Mesh[] = [];
+  /** Put a strip down in lengths, so that only those in sight are drawn. */
+  const lay = (whole: THREE.BufferGeometry, material: THREE.Material, long: number, name = ''): THREE.Mesh[] =>
+    inLengths(whole, long / LENGTH).map((geometry) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      mesh.receiveShadow = true;
+      strips.push(mesh);
+      group.add(mesh);
+      disposables.push(geometry);
+      return mesh;
+    });
+
   for (const sign of [-1, 1]) {
     // Ours goes all the way round a roundabout; the other half does not.
     for (const { from, to } of sign < 0 ? laid(-1) : between(-START_RUNUP, track.length, [])) {
       const geo = ribbonGeometry(track, carriageway(sign), half * 2, undefined, SPLIT_STEP, from, to);
-      const mesh = new THREE.Mesh(geo, roadMat);
-      mesh.receiveShadow = true;
-      mesh.name = 'asphalt';
-      group.add(mesh);
-      disposables.push(geo);
+      lay(geo, roadMat, to - from, 'asphalt');
     }
   }
   disposables.push(roadMat);
@@ -358,11 +373,10 @@ export function buildRoad(
   for (const sign of [-1, 1]) {
     for (const { from, to } of between(-START_RUNUP, track.length, [...fast, ...(sign < 0 ? elsewhere(track, -1) : rings)])) {
       const geo = ribbonGeometry(track, lined(sign), half * 2, () => 0.015, SPLIT_STEP, from, to);
-      const markings = new THREE.Mesh(geo, markMat);
-      markings.renderOrder = 1;
-      markings.name = 'markings';
-      group.add(markings);
-      disposables.push(geo);
+      for (const markings of lay(geo, markMat, to - from, 'markings')) {
+        markings.renderOrder = 1;
+        markings.receiveShadow = false;
+      }
     }
   }
   disposables.push(markMat, markTex);
@@ -381,10 +395,7 @@ export function buildRoad(
       : [{ lateral: inner, u: 0 }, { lateral: outer, u: 1 }];
     for (const { from, to } of between(-START_RUNUP, track.length, vergeless(track, sign))) {
       const geo = ribbonGeometry(track, bands, 8, () => -0.025, SPLIT_STEP, from, to);
-      const mesh = new THREE.Mesh(geo, dirtMat);
-      mesh.receiveShadow = true;
-      group.add(mesh);
-      disposables.push(geo);
+      lay(geo, dirtMat, to - from);
     }
   }
   disposables.push(dirtMat);
@@ -413,11 +424,7 @@ export function buildRoad(
     for (const range of grassRanges) {
       if (range.to - range.from < 1) continue;
       const geo = ribbonGeometry(track, bands, 6, height, SPLIT_STEP, range.from, range.to);
-      const median = new THREE.Mesh(geo, medianMat);
-      median.receiveShadow = true;
-      median.name = 'median';
-      group.add(median);
-      disposables.push(geo);
+      lay(geo, medianMat, range.to - range.from, 'median');
     }
 
     // A grass central reservation is right on a country road and wrong down a
@@ -435,11 +442,7 @@ export function buildRoad(
         const from = Math.max(0, seg.from - 20);
         const to = Math.min(track.length, seg.to + 20);
         const cityGeo = ribbonGeometry(track, bands, 6, height, SPLIT_STEP, from, to);
-        const paved = new THREE.Mesh(cityGeo, cityMat);
-        paved.receiveShadow = true;
-        paved.name = 'median-city';
-        group.add(paved);
-        disposables.push(cityGeo);
+        lay(cityGeo, cityMat, to - from, 'median-city');
       }
       disposables.push(cityMat, cityTex);
     }
@@ -458,13 +461,9 @@ export function buildRoad(
     const none = [...vergeless(track, sign), ...streets(biomes)];
     for (const { from, to } of between(-START_RUNUP, track.length, none)) {
       const geo = railGeometry(track, (s) => sign * track.limitAt(s, sign), 0.42, 0.95, SPLIT_STEP, from, to);
-      const rail = new THREE.Mesh(geo, railMat);
       // The posts cast; the rail does not. It has no thickness, so what it throws
       // is a line too fine for the shadow map, which breaks up into specks.
-      rail.receiveShadow = true;
-      rail.name = `guardrail-${sign > 0 ? 'right' : 'left'}`;
-      group.add(rail);
-      disposables.push(geo);
+      lay(geo, railMat, to - from, `guardrail-${sign > 0 ? 'right' : 'left'}`);
     }
   }
   disposables.push(railMat, railTex);
@@ -488,7 +487,7 @@ export function buildRoad(
     group,
     materials: { asphalt: roadMat, gravel: dirtMat, lawn: medianMat, land: grassMat, rail: railMat },
     patches,
-    cull: cullByDistance(land),
+    cull: cullByDistance([...land, ...strips]),
     dispose() {
       for (const d of disposables) d.dispose();
     },
